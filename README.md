@@ -1,388 +1,102 @@
-# AnkhCore Control Center
+# AnkhCore Control Center 4.0 Beta
 
-A Windows desktop application that combines **system monitoring, maintenance, customization,
-application management and recovery** in one place. Native C++ (Win32), built for 64-bit
-Windows 10 and Windows 11.
+**One glass control center for Windows 10 and 11:** monitoring, maintenance, customization, an AI assistant that
+speaks Egyptian Arabic and English, window animations, icon themes and recovery. Native C++ (Win32, Direct2D), 64-bit.
 
 ![AnkhCore tour](docs/images/tour.gif)
 
-> **Status:** Beta. Some features depend on your Windows version, hardware and third-party
-> components; those dependencies are stated next to each feature below.
+### [Download AnkhCore 4.0 Beta](https://github.com/ankhcore/AnkhCore/releases/tag/v4.0.0)
 
-## Anubis - the window-animation engine
+> **Beta.** The installer is **not code-signed**, so Windows may warn before running it. Some features depend on your
+> Windows version, hardware and third-party components. The screenshots and recordings on this page come from earlier
+> versions; 4.0 looks different in places.
 
-**Anubis - Windows Animations** (version 3.6) is AnkhCore's own Windhawk mod. It animates the four things
-a window does - **minimize, restore, open and close** - and the Alt+Tab switch, and it goes far beyond a
-fade or a slide:
+## Install
 
-- **20 numbered effects**, written for Anubis: Thanos Snap, Shatter, Pixel Collapse and Rebuild, Vortex
-  (a window that twists into a spiral galaxy), Singularity, Pixel Implosion, Side Collapse, Digital Glitch
-  in three flavours (RGB Split, Spectrum, Signal Corruption), Horizontal and Vertical Disintegration,
-  Pixel Wave, Radial Burst, Digital Evaporation and more.
-- **56 Reality Effects in five families** - the family is part of the name:
-  - **(ANKH)** - the signature family, 20 effects (see below).
-  - **(LIGHT)** - Prism Burst, Rainbow Dispersion, Hologram, VHS Tracking, Glitch Burst and others.
-  - **(3D)** - genuine 3D facet rendering: Tile Flip (the window splits into cards that flip one after
-    another) and Split Spin (strips spinning about their own axes while flying apart into depth).
-  - **(MATERIAL)** - Spectral Ripple, Color Bleed, Datamosh, Pixel Sort, Chromatic Wave, Spectrum Slice,
-    Liquid Glass, Glass Morph.
-  - **(SPACE)** - Prism Vortex, Portal Transition, Plasma Transition and more.
-- **The AnkhCore Signature Library** - eight embedded Egyptian and cyber symbols (Cyber Anubis, Royal Winged
-  Anubis, Anubis Ring Guardian, Horus Emblem, Cyber Ankh, Solar Winged Scarab, Eye Pyramid and Pharaoh
-  Mask) that appear *inside* the window's own animation, each with its own 3D Shatter, Glitch, RGB,
-  Hologram, Portal or Prism effect. Open a window and an Anubis seal forms; minimize it and a glowing ankh
-  shatters it. As far as the author knows, this is the first time Windows windows have been animated with
-  a branded signature library like this.
-- **Every effect works for every event.** Any effect can be the fixed style, can be ticked into a random
-  pool, and can be chosen per program.
-- **Smart randomness.** Four independent random engines (one per event), *Shuffle* (every effect plays once
-  before any repeats) or *Pure random* (never the same effect twice in a row), "vary each time" (a new
-  direction, focus point and noise pattern for every animation), and **paired restore** - a window comes
-  back with the mirror of the effect it left with.
-- **Per-program identity.** Add `explorer.exe`, Notepad or any program and give it its own animation, or
-  none at all.
-- **Safe and smooth.** The effect is drawn on a ghost window while the real window is never touched, and
-  Reality frames are rendered on all your CPU cores.
+1. Download **`AnkhCore_4.0.0_Beta_Release.zip`** from the release page.
+2. Extract the **whole** zip. The `.ankhcore` files must stay beside the installer.
+3. Run `AnkhCore_Installer.exe` as administrator. It never restarts Windows by itself.
 
-The recordings further down show these effects on a real desktop.
+The single `AnkhCore_Installer.exe` on the release page is for the **in-app update**: it renews the program only.
+It is not a first install.
 
-> **Credit.** Anubis is an independently maintained derivative of *Windows Animations* by ReDrag (MIT
-> licence). The original licence and attribution are preserved; the effects, the Reality and Signature
-> families and the engine above were added by As3aD Elbahary.
+## What's inside
 
-## Change your whole icon set in seconds - no restart, no system files touched
+### Anubis AI
+- Understands plain speech, including Egyptian slang, and knows the bundled Windhawk mods and AnkhCore's pages.
+- Acts without opening pages: switches mods on and off, changes a mod setting (read back, rolled back if it fails),
+  checks and frees memory, scans, and cleans after asking.
+- **Watch, System Detective, Process Hunter and Screen Intelligence:** warns about trouble, explains why the PC is slow
+  with its evidence, shows who is behind a window, and reads the controls of the window behind AnkhCore (never the text
+  inside a field, no screenshots).
+- Memory only of what you tell it, quiet hours, three tones, thermal warnings that never touch the fans.
+- The online model is used only after you agree.
 
-The **Icon Manager** (Windows Studio > Appearance & Themes) switches the icons of the entire system - File
-Explorer, the Start menu, This PC, drives, folders, system dialogs - from one click:
+### Monitoring and hardware
+- Live CPU, graphics, memory, storage, network and fan readings; hardware inventory and reports.
+- **Fan control** with 243 built-in notebook configurations. You confirm the one for your model; "Return to automatic"
+  hands control back to the BIOS. Not every notebook exposes its fans.
+- **Glass desktop Sidebar** and Mini-Monitor, with the opacity, tint and colour of the Sidebar and of its cards in your hands.
 
-- **In about three seconds** on the author's PC, from one icon theme to another.
-- **No restart** and no sign-out. Windows is told the icons changed and repaints them; the page says plainly
-  what was verified and offers *Restart Explorer* if a window still shows the old icons.
-- **No system files are modified.** Windows' own `imageres.dll`, `shell32.dll` and the other icon
-  libraries stay exactly as Microsoft shipped them. A mod redirects the *loading* of those resources in
-  memory to the theme you chose, so **Restore default icons** is instant and nothing can be left broken
-  on disk.
-- **18 icon themes**, each converted by AnkhCore into the form the redirect needs, validated before it is
-  applied, with a recovery point first.
-- The older method of swapping the icon files (which needs a restart) is still there as a secondary
-  recovery option.
+### Dashboard and navigation
+- A free widget board, a navigation circle with live readings, `Ctrl+K` search over every page (Arabic and English),
+  and **Quick Orbit**, a radial launcher on a mouse button or key.
+- Classic and glass themes.
 
-Under the hood this is done by the **Icon Resource Redirect** Windhawk mod, which is third-party work by
-m417z (GPL v3) and ships with AnkhCore. What AnkhCore adds is everything around it: the theme catalogue,
-the conversion of 7TSP-style packs, validation, one-click apply and switch, restore, recovery points and the
-honest status messages. To the author's knowledge, no other tool lets you swap a full Windows icon theme
-this quickly without a restart and without patching system files.
+### Look of Windows
+- **Anubis - Windows Animations:** AnkhCore's own Windhawk mod for minimize, restore, open, close and Alt+Tab.
+  It is a derivative of *Windows Animations* by ReDrag (MIT).
+- **Magic Mods:** 29 Windhawk mods managed from inside AnkhCore.
+- **17 icon themes**, switched without restarting and without patching system files (Icon Resource Redirect by m417z).
+- Themes, wallpapers, cursors, PowerToys controls, After Dark for Windows 10.
 
-## Windows animations in action
-
-With the **Anubis - Windows Animations** mod (managed from Windows Studio > Windhawk), ordinary Windows
-windows get their own open, close, minimize and restore effects. Everything below is a real recording or
-screenshot of the full desktop: the AnkhCore desktop Sidebar on the right, the taskbar at the bottom, and
-the theme applied to the Start menu, File Explorer and the quick settings flyout.
-
-**Start menu** - themed with the same translucent acrylic look
+### Care, apps and recovery
+- Read-only smart scan before anything is cleaned; 29 reversible tweaks; process manager; disk health; repair tools.
+- Port Hunter, crash and boot detective, health trends, mod conflict detector.
+- App updates and uninstall manager; software backup and restore; `.acbackup` settings archives; `.acpreset` look
+  bundles; recovery points and a history with Undo.
 
 ![Start menu](docs/images/start-menu.jpg)
 
-**File Explorer ("This PC")** - open, with the theme and acrylic blur
-
-![File Explorer](docs/images/explorer-open.jpg)
-
-**Quick settings** - Wi-Fi, Bluetooth and the other tiles
-
-![Quick settings](docs/images/quick-settings.jpg)
-
-**Window effects in motion** - the same windows, a different animation each time
-
-![File Explorer effects](docs/images/effects-this-pc.gif)
-
-![Dissolve, 3D flip and ink swirl](docs/images/effects-dissolve-flip-swirl.gif)
-
-![Portal ring, glowing ankh and rainbow border](docs/images/effects-portal-ankh-border.gif)
-
-**Opening and closing windows** - File Explorer ("This PC") and Notepad
+![Window effects](docs/images/effects-dissolve-flip-swirl.gif)
 
 ![Opening and closing windows](docs/images/window-open-close.gif)
 
-**Minimizing and restoring AnkhCore** - four rounds, each with a different effect
-
-![Minimizing and restoring AnkhCore](docs/images/app-minimize-restore.gif)
-
-**Start menu** - opening and closing (animated)
-
-![Start menu animation](docs/images/start-menu.gif)
-
-**The same shell on the second theme** - File Explorer, Start menu, quick settings and the notification centre
-
-![File Explorer, second theme](docs/images/live-this-pc.jpg)
-
-![Start menu, second theme](docs/images/live-start-menu.jpg)
-
-![Quick settings, second theme](docs/images/live-quick-settings.jpg)
-
-![Notification centre and calendar](docs/images/live-notifications.jpg)
-
-**A restore caught mid-effect, and the full desktop**
-
-![Restore effect](docs/images/effect-glitch-restore.jpg)
-
-![Full desktop](docs/images/desktop-full.jpg)
-
-![Full desktop, second theme](docs/images/desktop-full-2.jpg)
-
-![AnkhCore on the second theme](docs/images/desktop-dashboard-2.jpg)
-## Contents
-
-0. Highlights: [Anubis window animations](#anubis---the-window-animation-engine) ·
-   [Instant icon themes](#change-your-whole-icon-set-in-seconds---no-restart-no-system-files-touched) ·
-   [Animations in action](#windows-animations-in-action)
-
-1. [Main navigation](#main-navigation)
-2. [Dashboard](#dashboard)
-3. [Monitor](#monitor)
-4. [Sidebar and Mini-Monitor](#sidebar-and-mini-monitor)
-5. [Windows Studio](#windows-studio)
-6. [Tweaks](#tweaks)
-7. [Optimize & Repair](#optimize--repair)
-8. [Apps Manager](#apps-manager)
-9. [Recovery](#recovery)
-10. [Activity](#activity)
-11. [Settings](#settings)
-12. [Installer](#installer)
-13. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
-14. [Requirements](#requirements)
-15. [About this repository](#about-this-repository)
-
-## Main navigation
-
-Dashboard · Monitor · Sidebar · Windows Studio · Tweaks · Optimize & Repair · Apps Manager ·
-Recovery · Activity · About. The Settings button opens the configuration categories.
-
-## Dashboard
+<details>
+<summary>More screenshots (earlier versions)</summary>
 
 ![Dashboard](docs/images/dashboard.png)
-
-- **Anubis System Health** gauge: reflects the last scan result, a cleanup preview and the first problem found.
-- Live tiles for CPU, graphics, memory, storage, network and fans, with a 60-second system pulse graph.
-- Security and disk summary (antivirus, firewall, UAC, Secure Boot, system disk, disk health / restore points).
-- System summary (Windows version, uptime, theme, theme patch, Windhawk state, icons / cursors).
-- Quick actions: Scan & clean, Repair, Apply theme, Open Windhawk. Scan actions route to System Care.
-
-## Monitor
-
-![Monitor](docs/images/monitor.png)
-
-### System Monitor
-Live system readings, graphs and historical monitoring data.
-
-### Hardware Information
-![Hardware Information](docs/images/hardware-info.png)
-
-Hardware inventory (system, processor, graphics, memory, drives, network adapters, fans), which
-sensors AnkhCore can read, a copyable hardware summary, a hardware report and a device profile.
-Read-only: nothing on this page changes the hardware.
-
-### Network Monitor
-![Network Monitor](docs/images/network-monitor.png)
-
-Adapters, live speed, download / upload history graphs, transfer totals (session, today, since
-boot, lifetime), Wi-Fi signal information, and automatic / all / manual adapter selection.
-
-### Fan Control
-![Fan Control](docs/images/fan-control.png)
-
-AnkhCore includes its own fan-control engine.
-
-- Shows which fans are present and distinguishes values that can be **read** from fans that can be **controlled** on the current PC.
-- **243 built-in notebook configurations**; you choose and confirm the configuration for your computer model.
-- **Minimum fan-speed control** that increases with temperature.
-- **Thermal override** at 92 °C for 8 seconds.
-- **Return to automatic** hands control back to the BIOS.
-- Never lowers fans below the hardware's own behavior.
-- Limits: actual fan writes depend on the notebook's embedded controller. Some Lenovo Legion, ASUS, MSI and Acer models may not expose a supported driverless reader; unsupported hardware is reported as "not exposed" with the reason.
-
-### Startup & Background
-![Startup & Background](docs/images/startup-background.png)
-
-Start with Windows (scheduled task, no service), start minimized to the system tray, and a
-background monitoring engine that keeps the Sidebar and Mini-Monitor running while the window is closed.
-
-### Monitoring Preferences
-Sampling frequency, history length, alerts and thresholds, toast and tray notifications, network adapter selection.
-
-## Sidebar and Mini-Monitor
-
 ![Sidebar](docs/images/sidebar.png)
-
-The Sidebar is a desktop widget docked to a screen edge. It stays part of the desktop without
-reserving screen space or taking mouse input.
-
-- **Sections:** CPU, Graphics, Memory, Storage, Network, Fans.
-- **Detail levels:** Minimal, Standard, Detailed.
-- **Visual styles:** Indicators, Gauges, Numeric values, Graphs. The Network section presents download and upload separately.
-- **Layout:** choose visible sections, change their order, width, height, screen edge and target display.
-- **Appearance:** opacity, material (Solid, Frosted, Acrylic), tint, accent colors, text size, spacing, glow, animation.
-- **Display layer:** Desktop (default), Below windows, Normal, Always on top.
-- **Saved appearance profiles.**
-- **Mini-Monitor:** a small floating system readout with its own appearance configuration.
-
-## Windows Studio
-
+![Fan Control](docs/images/fan-control.png)
 ![Windows Studio](docs/images/windows-studio.png)
-
-### Appearance & Themes
-- **Theme Manager:** the BIB and BIB3 theme families (theme application is Windows 11 only), theme patch check and repair.
-- **Wallpaper Manager:** Anubis / AnkhCore wallpapers, shuffle and interval setting.
-- **Cursor Manager:** AnkhCore cursor schemes, preview, apply, and restore the previous scheme or the Windows default.
-- **Icon Manager:** icon themes applied through Windhawk Resource Redirect, with icon recovery.
-
-### Windhawk
 ![Windhawk](docs/images/windhawk.png)
-
-[Windhawk](https://windhawk.net) is integrated as a tool managed through AnkhCore: mods are listed in
-collapsible categories, with per-mod settings and staged application. No automatic Windhawk update and
-no extra Windhawk shortcuts.
-
-Documented mod catalog (22):
-Anubis - Windows Animations · Icon Resource Redirect · Translucent Windows · Windows 11 Start Menu Styler ·
-Notification Center Styler · File Explorer Styler · Custom Corner Radius · Dynamic Island for Windows ·
-Taskbar Clock Customization · Taskbar Dock Animation · Taskbar Notification Icon Spacing ·
-Taskbar Start Button Colorizer · Taskbar Button Click · WinTips OSD · Overhauled Alt-Tab ·
-Slick Window Arrangement · Mouse Trail · UxTheme Hook · File Operation Styler ·
-Explorer Tree Item Tweaker · Win11 Power Buttons · WinUI Context Menu Animation.
-
-**Anubis - Windows Animations** includes numbered window animation effects, Reality Effects, a
-signature library and random packs. The exact catalog depends on the installed Anubis mod build.
-
-### PowerToys
-![PowerToys](docs/images/powertoys.png)
-
-Setup can install Microsoft PowerToys (skipped when already installed). AnkhCore provides controls for
-**16 PowerToys utilities** by changing each utility's `enabled` flag, and keeps a backup.
-
-### After Dark for Windows 10
-Setup detects the Windows 10 release (1607 through 22H2) and installs a matching After Dark pack where one exists.
-
-## Tweaks
-
-![Tweaks](docs/images/tweaks.png)
-
-29 reversible Windows behavior tweaks (for example telemetry, Device Management WAP Push, retail demo,
-remote registry, Media Player network sharing). Each tweak describes what it changes, and every change can be undone.
-
-## Optimize & Repair
-
-![Optimize & Repair](docs/images/optimize-repair.png)
-
-### System Care (Smart scan)
-One **read-only** scan for:
-- Cleaner items (caches, temporary files) and eight application caches.
-- Broken shortcuts.
-- Application updates and Windows updates.
-
-Each finding carries a classification (**Cleanable**, **Review required**, **In use**, **Protected**), evidence, size and an Ignore action.
-
-- Scanning never deletes files. Cleanable items start selected; Review-required items do not.
-- Space is counted only after a second measurement.
-- **Clean Selected** cleans only what you selected. **Update All / Fix All** performs only supported safe actions.
-- Broken shortcuts are moved to a recovery folder and can be undone.
-
-### Windows Updates
-Detect updates offered by Windows Update, select individual updates, download only the ones you chose, with
-progress, cancel and background download. AnkhCore does **not** install Windows updates, restart Windows,
-or change Windows Update settings, policies or services.
-
-### Process Manager
-List processes, change priority, select CPU cores, efficiency mode, end an ordinary application, automatic
-rules and Restore. Critical and security processes are protected.
-
-### Drivers · Storage · Windows Tools · Repair
-- **Drivers:** driver area under Optimize & Repair.
-- **Storage:** disk health and SMART information through the bundled smartctl 7.5.
-- **Windows Tools:** DISM, SFC and other Windows utilities, plus quick tools such as free up RAM, flush DNS, network tuning, close background apps, disk cleanup and check disk.
-- **Repair:** repair actions, including a scheduled repair after restart.
-
-## Apps Manager
-
+![Optimize and Repair](docs/images/optimize-repair.png)
 ![Apps Manager](docs/images/apps-manager.png)
-
-- **Installed Apps** and **Built-in / Store Apps** inventories.
-- **Uninstall Manager:** select several programs and run each program's own uninstaller one after another, clean supported leftovers, use a recovery folder, and Undo recoverable cleanup.
-- **App Updates** (a private UniGetUI session, separate from Windows Update): Update All or one by one, create a recovery point first, verify afterwards, cancel between programs, Skip this version, Always skip, Restore skip settings.
-
-## Recovery
-
 ![Recovery](docs/images/recovery.png)
+![Portal, ankh and rainbow border](docs/images/effects-portal-ankh-border.gif)
+![Minimize and restore](docs/images/app-minimize-restore.gif)
 
-- **Backup & Migration:** portable `.acbackup` archives with selective restore, settings merge, and automatic pre-change backups.
-- **Software Backup & Restore** (a page of its own under Recovery): back up installed programs and restore them later.
-  - **Backup:** *Scan installed programs*, then tick the programs you want. The list is grouped as **Full copy**
-    (program folder, settings and registry keys are all copied), **Updater + data** (only settings and registry keys;
-    install the program again first, then restore on top) and **Skipped** (system parts and programs with nothing to
-    copy). Filter buttons show the count of each group and *Select this group* ticks one group at once.
-  - **A Back up button that stays at the bottom** of the window, so a program picked far down a long list is one click
-    from *Back up*. A program with nothing to copy is a skip, not a failure.
-  - **Restore** has its own page (*Restore...* next to the backup buttons): open a backup, tick the programs, and press
-    *Restore*, which also stays at the bottom. Every part is checked against its SHA-256 before it is put back; a file
-    that is newer on this PC is kept, anything replaced is saved as `.ankh-before`, and a program that is open blocks
-    its own restore.
-  - **Never copied:** caches, logs, saved passwords, sign-ins, tokens, keys, drivers and Windows parts.
-  - Backup, restore and program updates run in the background: the rest of the window stays usable.
-- **Recovery Points:** create and manage restore points for supported reversible changes.
-- **Recovery History:** a journal of every change AnkhCore made, with Undo for supported operations (individually or all).
+</details>
 
-## Activity
+## Safety and privacy
 
-Operation history and error log, with Export log, Export support bundle (.zip) and Open log folder.
-
-## Settings
-
-Seven categories: **General · Appearance · Performance · Notifications · Updates · Privacy · Advanced.**
-
-Appearance controls: window material (**Acrylic, Frosted, Wallpaper Glass, Solid, Clear Glass**), tint, blur,
-glow, motion and battery behavior.
-- Acrylic / frosted use Windows 11 22H2 or later; older Windows versions get a simulated wallpaper glass.
-- Solid is used when transparency is disabled, high contrast is on, or Battery Saver requires it.
-- Clear Glass makes the window itself see-through and applies a light wallpaper blur inside cards.
-
-## Installer
-
-Supports fresh install, update, repair, clean install and rollback (`--rollback`).
-
-- Pages: Welcome → Options → Install → Completion (Restart Later is the default, Restart Now, Finish). The installer never restarts Windows automatically.
-- Package components (Windhawk, IconThemes, Mods, WindowsAssets, AfterDark, PowerToys, Tools) are verified against a `COMPONENTS.sha256` manifest before installation.
-- New installs use the developer-selected default appearance profile; updates keep your own settings.
-- Backups and personal files are not deleted by any setup mode.
-
-## Safety, privacy and reversibility
-
-- Read first; change only after you choose. Reversible changes have an undo path or a recovery point.
-- No registry cleaning. Documents, Downloads, photos, passwords and browser sessions are never touched.
-- No automatic Windows Update installation or restart, and no change to Windows Update policies.
-- **No telemetry and no location access.** Logs and support bundles stay on your PC (they may contain folder paths).
-- The sensor helper reads hardware information; fan writes happen only after you confirm a configuration.
+- It reads first and changes only what you choose; reversible changes have an undo or a recovery point.
+- No registry cleaning. Documents, photos, passwords and browser sessions are never touched.
+- No automatic Windows Update installation or restart. No telemetry, no location access.
+- AnkhCore checks this repository for new versions and requires an update when one exists.
+- No Windows Defender exclusions are added. If your antivirus flags a file, please report it.
 
 ## Requirements
 
 - 64-bit Windows 10 (1607 or later) or Windows 11. Theme application is Windows 11 only.
-- Administrator rights for Setup; about 1.1 GB of disk space for the full package.
-- Internet access for application updates, Windows Update detection and downloads, and the optional Windhawk compiler.
-- Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
-
-The full reference is in [docs/FEATURES.md](docs/FEATURES.md).
+- Administrator rights for Setup, about 1.1 GB of disk space.
+- Internet access for updates, the online assistant and downloads.
 
 ## About this repository
 
-This repository contains the **application source** only:
-
-- `src/` - application and installer source (UI and engines)
-- `tests/` - unit tests and benchmarks
-- `tools/` - build and test scripts (MSVC)
-- `docs/` - feature reference, requirements, decisions, screenshots
-- `installer/` - third-party notices
-
-Visual effects, Windhawk mods, cursor sets, themes, icon packs, brand artwork and bundled third-party
-tools are **not** included, so a full installer cannot be built from this repository alone.
+It holds documentation, releases and an **older snapshot** of the application source. The current source, the mods,
+themes, artwork and bundled tools are not here, so the 4.0 installer cannot be built from this repository.
+See [CHANGELOG.md](CHANGELOG.md) for what changed and [docs/FEATURES.md](docs/FEATURES.md) for an older reference.
 
 ## Support the project
 
@@ -397,21 +111,16 @@ tools are **not** included, so a full installer cannot be built from this reposi
 ## License
 
 All rights reserved. The source is published for viewing only; see
-`installer/THIRD-PARTY-NOTICES.txt` for third-party components.
+[installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt) for third-party components.
 
 ## Special thanks
 
-AnkhCore is built on top of the work of these projects and their authors. Thank you to:
+- **ReDrag** for *Windows Animations*, the foundation Anubis grew from.
+- **m417z** and the **Windhawk** team (Ramen Software) for Windhawk, *Resource Redirect* and the community mods.
+- **namazso** for **PawnIO**, its hardware modules and **SecureUxTheme**.
+- **The LibreHardwareMonitor contributors**, **Florian K. (Blacktempel)** and **James F. Bellinger** (HidSharp).
+- **The NoteBook FanControl (NBFC) authors and contributors** for the notebook fan configurations.
+- **The theme, cursor and icon-pack creators:** niivu, Mr GRiM, Moonnique, Dark Knight, Mr Blade, Razorsedge and
+  everyone behind BIB, HUD Evolution, Tech Icons, Magnum Dark, Sweet Paranoia and Big Sur 2.
 
-- **ReDrag** - for *Windows Animations*, the foundation Anubis grew from.
-- **m417z** and the **Windhawk** team (Ramen Software) - for Windhawk and the *Resource Redirect* mod that
-  makes instant icon themes possible, and for the community mods AnkhCore manages.
-- **namazso** - for **PawnIO**, its hardware modules and **SecureUxTheme**.
-- **The LibreHardwareMonitor contributors**, **Florian K. (Blacktempel)** and **James F. Bellinger** (HidSharp) -
-  for the sensor libraries behind the hardware readings.
-- **The NoteBook FanControl (NBFC) authors and contributors** - for the notebook fan configurations.
-- **The community theme, cursor and icon-pack creators** - niivu, Mr GRiM, Moonnique, Dark Knight, Mr Blade,
-  Razorsedge and everyone behind BIB, HUD Evolution, Tech Icons, Magnum Dark, Sweet Paranoia and Big Sur 2.
-
-Every component stays under its own licence; see
-[installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt).
+Every component stays under its own licence.

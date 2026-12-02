@@ -2,6 +2,60 @@
 
 All notable changes to AnkhCore Control Center.
 
+## 4.0.0 Beta
+
+Changes since 3.2.0 Beta (the previous published release). Includes the work of 3.3 to 3.9, which were not published here.
+
+### Anubis AI (new)
+- An assistant with its own page, a Dashboard chat card, corner cards and a `Ctrl+K` entry, in Egyptian Arabic and English.
+  The online model is asked for first; your own key is stored encrypted for the Windows account.
+- Understands plain speech and slang; knows all 29 mods (read from their own source files) and every AnkhCore page.
+- Works in the background: mods on and off, mod settings (read back and rolled back on failure), memory status and
+  freeing, scan, clean (asks first), slow-PC check, screen read.
+- Watch (memory, system drive, CPU temperature, hung programs, critical services), Process Hunter, System Detective,
+  Screen Intelligence (UI Automation only, no screenshots, field text never read), Memory of what you tell it.
+- One notification queue with priorities and quiet hours, three tones, thermal states with per-model limits, PC advisor.
+
+### Dashboard and navigation
+- Navigation circle with live readings (movable, resizable, configurable); Classic theme keeps the left menu.
+- Free widget board: drag, resize, choose, add and remove cards; new card looks; System Care and memory freeing on the Dashboard.
+- Work profiles; full page search in Arabic and English from `Ctrl+K`.
+
+### Power tools
+- Quick Orbit radial launcher (new actions, smarter paste and copy, theme colours), clipboard history, Quick Bar,
+  context profiles, workspaces, storage radar, startup watchdog.
+- Port Hunter and per-app connections, crash and boot detective, health trends, `.acpreset` bundles, smart rules,
+  mod conflict detector, developer helpers.
+
+### Look
+- Glass cards with a gradient edge and a hover glow; card tint, card colour and 12/24-hour clock.
+- Sidebar: Start-menu-style glass; its cards have their own opacity, tint and colour, with the presets "Glass sidebar"
+  and "Solid cards".
+- Windhawk page renamed **Magic Mods**, with simpler rows.
+
+### Windhawk, themes and setup
+- 29 mods, updated; Anubis - Windows Animations 6.0 (AnkhCore only).
+- 17 icon themes. `alienware-eclipse` was withdrawn and Amy Dark's `explorer.exe` icons are now Magnum Dark's,
+  because Windows Defender flagged the old files.
+- The Anubis wallpapers are applied at the end of setup.
+
+### Fans
+- Optional read-only HWiNFO source, "Watch only" mode, smoother speed changes below 88 C, best-match configuration is
+  chosen for you (nothing is applied until you press Apply).
+- A maximum you set is lifted only after 97 C or more held for 20 seconds, and returns after 30 seconds below 82 C.
+  Hand-back to the BIOS at critical heat or with no reading is unchanged. Not tested on every model.
+
+### Fixed
+- Setup could wipe saved settings (fan limits, automation and Dashboard choices) during an update.
+- A failed fan-controller read is no longer shown as a made-up percentage.
+- Removing or moving a Quick Orbit wheel item could close AnkhCore.
+- "No release found" is no longer shown as an update failure.
+
+### Verification
+- Installer sandbox test 125/125 (plain and packed); unit tests 2722 passed.
+- UI self-test: 545 passed, 0 failed, 17 on-screen checks (contrast and blur) skipped.
+- Not code-signed. Not tested on every Windows version or hardware.
+
 ## 3.2.0 Beta
 
 Changes since 3.1.0 Beta.
