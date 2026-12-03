@@ -1,8 +1,9 @@
 # AnkhCore Control Center
 
-**One glass control center for Windows 10 and 11:** monitoring, hardware and fans, a desktop Sidebar, Windows
-customization, window animations, tweaks, cleaning and repair, file utilities, app management, backup and recovery,
-and **Anubis AI**, an assistant that speaks Egyptian Arabic and English. Native C++ (Win32, Direct2D), 64-bit.
+**Everything you do to look after a Windows PC, and to make it look the way you like, in one program.**
+AnkhCore shows you what your computer is doing, controls its fans, cleans and repairs it, restyles Windows from the
+icons to the window animations, manages your programs and your backups, and has its own assistant, **Anubis**, that
+does these jobs when you simply ask. For Windows 10 and 11, 64-bit.
 
 Current release: **4.0 Beta**
 
@@ -10,121 +11,117 @@ Current release: **4.0 Beta**
 
 ### [Download AnkhCore 4.0 Beta](https://github.com/ankhcore/AnkhCore/releases/tag/v4.0.0)
 
-> **Beta.** The installer is **not code-signed**, so Windows may warn before running it. Some features depend on your
-> Windows version, hardware and third-party components. The screenshots and recordings here come from earlier versions.
+> **Beta.** The installer is not code-signed, so Windows may warn before running it. Some features depend on your
+> Windows version and hardware. The screenshots and recordings here come from earlier versions.
 
-## Contents
+## What you can do with it
 
-[نبذة بالعربي](#نبذة-بالعربي) · [Install](#install) · [Dashboard and navigation](#dashboard-and-navigation) ·
-[Anubis AI](#anubis-ai) · [Monitor](#monitor) · [Sidebar and Mini Monitor](#sidebar-and-mini-monitor) ·
-[Windows Studio](#windows-studio) · [Anubis window animations](#anubis---windows-animations) ·
-[Windhawk mods](#magic-mods-the-29-bundled-windhawk-mods) · [Icon themes](#icon-themes) · [Quick Orbit](#quick-orbit) ·
-[Tweaks](#tweaks) · [Optimize and Repair](#optimize--repair) · [File utilities](#file-utilities) ·
-[Apps Manager](#apps-manager) · [Recovery](#recovery) · [Activity](#activity) · [Settings](#settings) ·
-[Installer](#installer) · [Safety and privacy](#safety-and-privacy) · [Requirements](#requirements)
-
-## نبذة بالعربي
-
-**عنخ كور** مركز تحكم واحد لويندوز 10 و11:
-
-- **أنوبيس**: مساعد ذكي بيفهم المصري والإنجليزي، بيشغّل ويقفل المودات، يفحص وينضّف، ويقولك الجهاز بطيء ليه.
-- **المراقبة**: المعالج والكارت والرام والتخزين والشبكة والمراوح، مع شريط جانبي زجاجي على سطح المكتب.
-- **شكل الويندوز**: ثيمات وخلفيات ومؤشرات ماوس و17 ثيم أيقونات و29 مود Windhawk، منهم مود أنيميشن أنوبيس.
-- **العناية بالجهاز**: تنظيف، فحص عميق، إصلاح، تقرير صحة، وتعديلات ويندوز بترجع زي ما كانت.
-- **أدوات الملفات**: ترتيب وإعادة تسمية ومكررات ومقارنة ومساحة وفك قفل وصلاحيات وصور وأرشيفات.
-- **البرامج والاستعادة**: تحديث وإزالة، نسخ احتياطي للإعدادات والبرامج، ونقاط استعادة وسجل بالتراجع.
-
-**التثبيت:** نزّل `AnkhCore_4.0.0_Beta_Release.zip`، فك الضغط **كله**، وشغّل `AnkhCore_Installer.exe` كمسؤول.
+| You want to... | AnkhCore does it with |
+|---|---|
+| Know why the PC is slow, hot or full | Dashboard, System Detective, Process Hunter, DeepScan, Storage Radar |
+| See temperatures and usage all the time | Desktop Sidebar, Mini Monitor, alerts |
+| Make a notebook quieter or cooler | Fan Control |
+| Free memory and disk space safely | System Care, Smart Cleaner, AutoCare, Duplicate Finder |
+| Fix Windows problems | Self Repair, Windows Tools, Health Report |
+| Change how Windows looks and moves | Themes, icon themes, wallpapers, cursors, 29 mods, window animations |
+| Do everyday actions from the mouse | Quick Orbit, Quick Bar, Clipboard History |
+| Tidy, rename, compare and convert files | Ten file utilities |
+| Update or remove many programs | Apps Manager |
+| Go back if something goes wrong | Recovery points, backups, history with Undo |
+| Just ask in your own words | Anubis AI |
 
 ## Install
 
-1. Download **`AnkhCore_4.0.0_Beta_Release.zip`**.
-2. Extract the **whole** zip. The `.ankhcore` files must stay beside the installer.
-3. Run `AnkhCore_Installer.exe` as administrator.
+1. Download `AnkhCore_4.0.0_Beta_Release.zip` and extract **all** of it.
+2. Keep the `.ankhcore` files beside the installer and run `AnkhCore_Installer.exe` as administrator.
+3. Choose what to install. Setup checks every component before installing and never restarts Windows by itself.
 
-The single `AnkhCore_Installer.exe` on the release page is for the **in-app update**: it renews the program only.
-It is not a first install.
+The single `AnkhCore_Installer.exe` on the release page is for updating from inside the program; it is not a first
+install. Setup can also repair, clean-install or roll back.
 
-SHA-256 of the zip: `e2077f21eee6022bea21650a4f578ffd81fdccb842f5b4d0dee0a00fbee7409f`
-SHA-256 of the installer: `474d341833342f58eaed60f5d295c7b9600f85018527630bf18d0e211479b435`
+- zip SHA-256: `e2077f21eee6022bea21650a4f578ffd81fdccb842f5b4d0dee0a00fbee7409f`
+- installer SHA-256: `474d341833342f58eaed60f5d295c7b9600f85018527630bf18d0e211479b435`
 
-## Dashboard and navigation
+## Dashboard: your PC at a glance
 
 ![Dashboard](docs/images/dashboard.png)
 
-- A free **widget board**: live telemetry, scan circle, connected devices, studio and security, quick workspace,
-  navigation circle, monitor cards, Anubis chat, "Why is my PC slow?" and work profile. Drag, resize, choose, add,
-  remove and reset.
-- **Navigation circle** with live readings; movable, resizable and configurable. The Classic theme keeps a left menu.
-- **Ctrl+K** searches every page and many jobs, in Arabic (including slang) and English.
-- A System Care card that scans and fixes without leaving the Dashboard.
+- One screen answers "is my PC fine?": live processor, graphics, memory, storage, network and fan readings, health
+  check result, security state and system summary.
+- Build your own: drag cards, resize them, choose what each shows, add or remove them.
+- Scan and fix from the Dashboard itself, free memory, or ask Anubis in the chat card.
+- Move around with the **navigation circle**, which also shows live readings, or with classic menus.
+- Press **Ctrl+K** and type what you want in English or Arabic to jump to it or run it.
 
-Sections: Dashboard, Monitor, Sidebar, Windows Studio, Tweaks, Optimize & Repair, Apps Manager, Recovery, Activity,
-About, Anubis AI, plus Settings from the top bar.
+## Anubis AI: ask, and it is done
 
-## Anubis AI
+- Talk to it in English or Arabic, including everyday Egyptian Arabic.
+- **It acts:** turns effects and mods on or off, changes their settings (and puts them back if the change fails),
+  frees memory, scans, cleans after asking you, and checks why the PC is slow.
+- **It watches:** warns you when memory or the system drive is nearly full, the processor is too hot, a program
+  stops responding or an important Windows service is down. It never closes or changes anything on its own.
+- **It investigates:** *System Detective* explains slowness and says how sure it is; *Process Hunter* lets you point
+  at any window and learn which program it is, who started it, whether it is signed and what it consumes.
+- **It reads the screen when asked:** tells you the buttons and error messages of the window behind it, without
+  screenshots and without reading what you typed.
+- **It remembers only what you tell it**, never passwords or keys, and you can see, export or erase it.
+- Optional extras: quiet hours, tone of voice, spoken-up suggestions, giving the program in front more of the
+  processor, keeping Windhawk windows closed.
+- Simple commands work offline. The online model is used only after you agree.
 
-- A chat page, a Dashboard chat card, cards at the screen corner and a shortcut. Arabic and English.
-- Understands plain speech and knows AnkhCore's pages and the bundled mods (read from the mods' own source files).
-- **Acts for you:** switches mods on or off, changes a mod setting (checked and rolled back if it fails), shows and
-  frees memory, scans, cleans after asking, runs the slow-PC check, reads the screen.
-- **Watch:** memory, system drive space, CPU temperature, programs that stop responding, critical Windows services.
-- **System Detective:** why the PC is slow, with each finding marked Confirmed, Probable or Unverified.
-- **Process Hunter:** pick a window and see the program behind it, who started it, its signature and what it uses.
-- **Screen Intelligence:** names the buttons and error messages of the window behind AnkhCore through Windows UI
-  Automation. No screenshots; text inside fields is not read.
-- **Memory:** only what you tell it to remember; it refuses passwords and keys; you can view, export or erase it.
-- Thermal warnings, a PC advisor, quiet hours, three tones, notification position.
-- The online model is used only after you agree; your own key is stored encrypted for your Windows account.
-
-## Monitor
+## Monitoring and hardware
 
 ![Monitor](docs/images/monitor.png)
 
-- **System Monitor:** live readings, graphs and history.
-- **Hardware Information:** system, processor, graphics, memory, drives, adapters, fans and which sensors can be
-  read; copyable summary and report.
-- **Network Monitor:** adapters, live speed, history, totals, Wi-Fi signal. Port Hunter shows which program uses a port.
-- **Fan Control:** 243 built-in notebook configurations; a best match is suggested and nothing is applied until you
-  press Apply. Minimum and maximum speed, smooth changes, thermal override, "Return to automatic", a watch-only mode
-  and an optional read-only HWiNFO source. Some notebooks do not expose their fans.
-- **Startup & Background:** start with Windows, start in the tray, background monitoring engine.
+- **System Monitor:** live values with history graphs.
+- **Hardware Information:** a full inventory of your computer and its sensors, ready to copy or save as a report.
+- **Network Monitor:** live speed, totals for the session, day and lifetime, Wi-Fi signal, and which program is
+  using which port.
+- **Fan Control:** makes the fans follow the temperature between a minimum and a maximum you set. Picks the best
+  match among 243 notebook configurations (you confirm it), changes speed smoothly, takes over when the machine gets
+  very hot, and hands control back to the BIOS with one button. Not every notebook allows control.
+- **Alerts** for high temperature and usage that ignore momentary spikes.
+- **Startup & Background:** starts with Windows, stays in the tray and keeps monitoring.
 
 ![Fan Control](docs/images/fan-control.png)
 
-## Sidebar and Mini Monitor
+## Desktop Sidebar and Mini Monitor
 
 ![Sidebar](docs/images/sidebar.png)
 
-- Sections for CPU, graphics, memory, storage, network and fans; Minimal, Standard, Detailed or custom.
-- Indicators, gauges, numbers or graphs; order, width, height, edge, monitor, layer, auto-hide, click-through.
-- Glass background and **its own card opacity, tint and colour**; presets "Glass sidebar" and "Solid cards";
-  saved appearance profiles.
-- **Mini Monitor:** a small floating readout.
-- Monitoring preferences: sampling, history, alerts and thresholds.
+- Your readings stay on the desktop even when AnkhCore is closed.
+- Choose the sections, their order, the detail and the drawing style: indicators, gauges, numbers or graphs.
+- Make it glass: set the bar's background and, separately, the opacity and colour of its cards.
+- Put it on any screen and edge, on the desktop or on top, auto-hide it or let clicks pass through.
+- Save whole looks as profiles. The Mini Monitor is a small floating version with its own look.
 
-## Windows Studio
+## Change how Windows looks
 
 ![Windows Studio](docs/images/windows-studio.png)
 
-- **Theme Manager:** AnkhCore's Windows 11 theme families, with theme-patch check and repair.
-- **Wallpaper Manager:** Anubis / AnkhCore wallpapers with shuffle.
-- **Cursor Manager:** cursor schemes with preview and restore.
-- **Icon Manager:** whole-system icon themes with recovery.
-- **Magic Mods:** the Windhawk mods, their settings, and a conflict detector.
-- **PowerToys:** switches for Microsoft PowerToys utilities, with a backup.
-- **Quick Orbit**, **Clipboard History**, **Workspaces** and **Context Profiles** (below).
-- **After Dark for Windows 10** packs, matched to the Windows release by Setup.
+- **Themes:** dark glass Windows 11 themes, with the patch they need checked and repaired for you.
+- **Icon themes:** change every Windows icon in seconds, without a restart and without modifying system files.
+  17 themes: 3D Purple, Alienware Invader, Amy Dark, Big Sur (three), Candy, Coloration, HAL Green,
+  HUD Machine Blue, macOS Elegance, Magnum Dark, Pear Blue Dark, Sweet, Tech, Tela Black and Windows 23.
+  One button brings the Windows icons back.
+- **Wallpapers** that change by themselves, and **cursor sets** with preview and restore.
+- **PowerToys** switches, and After Dark packs for Windows 10.
+- AnkhCore's own look: acrylic, frosted, wallpaper glass, solid or clear, with tint, blur, glow and motion.
 
-## Anubis - Windows Animations
+![Start menu](docs/images/start-menu.jpg)
 
-AnkhCore's own Windhawk mod (6.0) animates minimize, restore, open, close and Alt+Tab:
+![File Explorer](docs/images/explorer-open.jpg)
 
-- 20 numbered effects and 78 Reality Effects in the families (ANKH), (LIGHT), (3D), (MATERIAL), (SPACE), (VOLT)
-  and (MIRROR).
-- Random pools, shuffle, paired restore, per-program animations.
-- Works with Electron, WinUI 3 and UWP windows through its compatibility engine.
-- A derivative of *Windows Animations* by ReDrag (MIT).
+![Quick settings](docs/images/quick-settings.jpg)
+
+## Window animations: Anubis
+
+Windows open, close, minimize, restore and switch with real effects:
+
+- 20 numbered effects and 78 Reality Effects: Egyptian signatures, light, 3D, material, space, electric and mirror.
+- A different effect every time if you like, or one chosen per program. A window can return with the mirror of the
+  effect it left with.
+- Works with modern apps too.
 
 ![Window effects](docs/images/effects-dissolve-flip-swirl.gif)
 
@@ -134,172 +131,100 @@ AnkhCore's own Windhawk mod (6.0) animates minimize, restore, open, close and Al
 
 ![Minimize and restore](docs/images/app-minimize-restore.gif)
 
-## Magic Mods: the 29 bundled Windhawk mods
+## Magic Mods: 29 extras for Windows
 
-| Mod | What it does | Author |
-|---|---|---|
-| Anubis - Windows Animations | Window animations (above) | As3aD Elbahary, from ReDrag's work |
-| AnkhCore Global Acrylic Tuner | Reduces Windows 11 acrylic blur strength | AnkhCore |
-| Resource Redirect | Loads alternative icons and resources without changing system files | m417z |
-| Translucent Windows | Native translucent effects | Undisputed00x |
-| Wobbly Windows | Compiz / KDE style wobbly windows | lalimatyus |
-| Dynamic Island for Windows | A live pill overlay: media, downloads, clipboard, battery | Himanshu |
-| Taskbar Dock Animation Plus | macOS-like hover animation on the taskbar | incconutwo |
-| File Operation Styler | A new look for copy / move / delete dialogs | digART |
-| File Explorer WinUI-Like Content Animation | Page transitions in File Explorer | crazyboyybs |
-| WinUI Context Menu Animation | Animated context menus | crazyboyybs |
-| Windows 11 Start Menu Styler | Restyles the Start menu | m417z |
-| Windows 11 Notification Center Styler | Restyles notifications and quick settings | m417z |
-| Windows 11 File Explorer Styler | Restyles File Explorer | m417z |
-| Taskbar Clock Customization | Custom taskbar clock | m417z |
-| Taskbar tray icon spacing and grid | Tray spacing or a tray grid | m417z |
-| Start button colorizer | Colour and size of the Start button | m417z |
-| Middle click to close on the taskbar | Close programs with the middle button | m417z |
-| Slick Window Arrangement | Smoother window snapping and arranging | m417z |
-| Custom Window Corner Radius | Window corner roundness | m417z |
-| OverhauldedWin Alt+Tab | A modern Alt+Tab switcher | IMiloDev |
-| Windows 11 Accent Window Border | Accent colour on window borders | Guerra24 |
-| Windows 11 Start Menu Power Buttons | Power buttons in the Start menu | Hakuuyosei |
-| Lock Screen Clock Styler | Lock screen clock styles | ali0zdas |
-| Mouse Trail | A trail that follows the pointer | MCheng404 |
-| WinTips OSD | On-screen tips for Caps Lock, copy and paste | DoYouNatureQ |
-| Explorer TreeItem Tweaker | Tweaks the Explorer navigation tree | Languster |
-| Modernize Folder Picker Dialog | Replaces the old "Browse For Folder" | aubymori |
-| Open With - Remove Microsoft Store item | Cleans the "Open with" menu | aubymori |
-| UXTheme hook | Allows custom Windows themes | rounk-ctrl |
+Switch each on or off and adjust it inside AnkhCore; conflicts between mods are pointed out.
 
-Each mod keeps its author's licence. Windhawk is by Ramen Software.
+| Area | What you get |
+|---|---|
+| Animations | Window animations, wobbly windows, smooth File Explorer pages, animated context menus, macOS-style taskbar dock, mouse trail |
+| Glass and shape | Translucent windows, softer or stronger acrylic, corner radius, accent window borders |
+| Start and notifications | Restyled Start menu, extra power buttons, restyled notification centre and quick settings |
+| File Explorer | New styles, a new look for copy and delete progress, a better folder picker, tidier navigation tree and "Open with" menu |
+| Taskbar | Custom clock, tray spacing or grid, coloured Start button, middle-click to close |
+| Comfort | Dynamic Island for media and downloads, modern Alt+Tab, smoother window arranging, on-screen Caps Lock and copy tips, lock screen clock |
+| Foundations | Icon replacement without touching system files, support for custom themes |
 
-![Windhawk](docs/images/windhawk.png)
+![Windhawk mods](docs/images/windhawk.png)
 
-## Icon themes
+## Quick tools at your fingertips
 
-17 themes, switched without a restart and without patching system files (through Resource Redirect), with a recovery
-point and "Restore default icons": 3D Purple, Alienware Invader, Amy Dark, Big Sur, Big Sur Dark, Big Sur Light,
-Candy, Coloration, HAL Green, HUD Machine Blue, macOS Elegance, Magnum Dark, Pear Blue Dark, Sweet, Tech,
-Tela Black and Windows 23.
-
-![Start menu](docs/images/start-menu.jpg)
-
-![File Explorer](docs/images/explorer-open.jpg)
-
-![Quick settings](docs/images/quick-settings.jpg)
-
-## Quick Orbit
-
-A radial launcher on a mouse button or key, with profiles, submenus and your own programs:
-
-- **Capture:** region to clipboard or PNG, full screen, active window, Snipping Tool.
-- **Editing:** copy, paste, cut, undo, redo, select all, find, clear clipboard, recent clips.
-- **Windows:** show desktop, minimize, maximize, close, task view, Task Manager, Explorer, lock, Settings.
-- **Productivity:** emoji panel, calculator, Notepad.
-- **AnkhCore:** Dashboard, Monitor, System Care, Quick Bar, clipboard history, Process Hunter, next profile,
-  workspaces, Storage Radar.
-
-Programs it opens never run as administrator.
-
-## Power tools (off until you turn them on)
-
-- **Clipboard History** with **Quick Bar** (Ctrl+Shift+Space): encrypted for your Windows account; programs that mark
-  content as private are skipped, which cannot cover every sensitive text.
-- **Context Profiles:** Gaming, Battery Saver, Focus and work profiles; fan settings are never changed.
-- **Workspaces:** save the open programs and reopen them in one click.
+- **Quick Orbit:** hold a mouse button or key and a wheel appears around the pointer: screenshots, copy and paste,
+  window actions, Task Manager, calculator, emoji, AnkhCore pages and any program you add.
+- **Clipboard History and Quick Bar** (Ctrl+Shift+Space): find what you copied earlier; stored encrypted.
+- **Workspaces:** save the programs you are working in and reopen them together.
+- **Context Profiles:** gaming, battery, focus and work setups that switch for you and never touch the fans.
 
 ## Tweaks
 
 ![Tweaks](docs/images/tweaks.png)
 
-- Categorized Windows performance, privacy and behaviour tweaks, each with state verification and rollback.
-- Optional Windows services (updates, security, network and audio services are not listed).
-- Startup apps: turn programs off without uninstalling them.
+Speed up and quiet down Windows: performance, privacy and behaviour tweaks, optional services and startup programs.
+Each one explains itself, shows its real state and can be undone.
 
-## Optimize & Repair
+## Care and repair
 
 ![Optimize & Repair](docs/images/optimize-repair.png)
 
-- **System Care:** a read-only smart scan (junk, application caches, broken shortcuts, app and Windows updates);
-  nothing is cleaned until you choose. Memory freeing with before and after figures.
-- **Smart Cleaner:** items sorted as Safe, Review (never ticked for you) and Protected (only measured).
-- **AutoCare:** scheduled cleaning of Safe categories you allow; off until you turn it on.
-- **Registry Care:** looks only for leftovers of removed programs, keeps backups, and promises no speed-up.
-- **DeepScan:** read-only checks of integrity, storage, drivers, services, startup, security and performance.
-- **Self Repair:** confirms the problem, protects what it can, and says "Fixed" only when a check confirms it.
-- **Health Report:** a score from the latest DeepScan, with what changed since the one before.
-- **Process Manager:** priority, cores, efficiency mode, suspend and resume, rules; protected processes are refused.
-- **Windows Updates:** detect and download selected updates; AnkhCore does not install them or restart Windows.
-- **Drivers**, **Storage** (disk health with smartctl) and **Windows Tools** (DISM, SFC, check disk, DNS and more).
-- **Storage Radar:** which folders grew since the last scan.
-- **Diagnostics:** crash and event detective, boot profiler, health trends.
+- **System Care:** one scan finds junk, application caches, broken shortcuts and pending updates; you choose what goes.
+- **Smart Cleaner:** separates what is safe to remove from what deserves a look and what is protected.
+- **AutoCare:** cleans the safe kinds you allowed, on a schedule.
+- **Registry Care:** clears leftovers of removed programs, with backups.
+- **DeepScan and Health Report:** checks Windows files, disks, drivers, services, startup, security and speed, gives
+  a score and shows what changed since last time.
+- **Self Repair:** fixes confirmed problems and verifies the result.
+- **Process Manager:** priority, processor cores, efficiency mode, pause and resume, automatic rules.
+- **Windows Updates, Drivers, disk health, DISM, SFC, check disk, DNS and network tools.**
+- **Storage Radar:** shows which folders grew and filled your drive.
+- **Crash, boot and health-trend diagnostics.**
 
 ## File utilities
 
-| Tool | What it does |
+| Tool | What it does for you |
 |---|---|
-| File Architect | Sorts a folder into category sub-folders, with preview and undo |
-| Bulk Renamer | Rules and patterns, every new name previewed, undo |
-| Duplicate Finder | Identical contents only; chosen copies go to a quarantine |
-| Folder Compare | What differs between two folders; copying only adds missing files |
-| Space Analyzer | Largest folders and files, old large files (read-only) |
-| File Unlocker | Shows which programs hold a file; system processes are never closed |
-| Access Control | Shows permissions and takes back access to your own files, with backups |
-| Image Converter | Converts pictures into new files; can remove photo details |
-| Metadata Inspector | What a file stores about itself, including location |
-| Archive Manager | Works with compressed archives |
+| File Architect | Sorts a messy folder into categories, with preview and undo |
+| Bulk Renamer | Renames hundreds of files by rules, previewed first |
+| Duplicate Finder | Finds identical files and moves the copies you choose to quarantine |
+| Folder Compare | Shows differences between two folders and adds what is missing |
+| Space Analyzer | Shows what takes up space |
+| File Unlocker | Tells you which program is holding a file |
+| Access Control | Gets you back into your own files |
+| Image Converter | Converts pictures and strips private details |
+| Metadata Inspector | Shows what a file reveals about you, including location |
+| Archive Manager | Handles compressed files |
 
-## Apps Manager
+## Programs
 
 ![Apps Manager](docs/images/apps-manager.png)
 
-- Installed programs and Store / built-in apps.
-- **Uninstall Manager:** several programs one after another with their own uninstallers, leftover cleanup with a
-  recovery folder and undo.
-- **App Updates** (UniGetUI session): all or one by one, recovery point first, verification, skip rules.
+- See all desktop and Store apps.
+- Uninstall several in a row, then clean what they left behind, with undo.
+- Update your programs all at once or one by one, with a recovery point first and a check afterwards; skip versions
+  you do not want.
 
-## Recovery
+## Backup and recovery
 
 ![Recovery](docs/images/recovery.png)
 
-- **Backup & Migration:** `.acbackup` archives with selective restore; automatic backup before major changes.
-- **Software Backup and Restore:** program folders, settings and registry keys where possible; each part is checked
-  by SHA-256 when restored. Passwords, sign-ins, tokens and drivers are never copied.
-- **Recovery Points** and **Recovery History** with undo for supported changes.
-- `.acpreset` bundles for your look and settings.
-
-## Activity
-
-Operation history, error log, support bundle export, and **Watchdog**, which shows what was added to Windows startup
-since the list you accepted.
-
-## Settings
-
-General, Appearance (window material Acrylic, Frosted, Wallpaper Glass, Solid or Clear Glass; tint, blur, glow,
-motion, card colour, 12/24-hour clock), Performance, Notifications, Updates, Privacy and Advanced.
-
-## Installer
-
-Fresh install, update, repair, clean install and rollback. Components are verified against a SHA-256 manifest.
-It never restarts Windows by itself. Updates keep your settings.
+- Move your AnkhCore settings and looks to another PC.
+- Back up chosen programs with their data and restore them after a fresh Windows.
+- Save the list of installed programs and get them back in one click.
+- Restore points, and a history of every change with Undo.
+- Activity log, error log, support bundle, and a watchdog that shows new startup entries.
 
 ## Safety and privacy
 
-- It reads first and changes only what you choose; reversible changes have an undo or a recovery point.
-- Documents, photos, passwords and browser sessions are never cleaned.
-- No automatic Windows Update installation or restart. No telemetry, no location access.
-- Anubis goes online only after you agree.
-- AnkhCore checks the GitHub repository for new versions and requires an update when one exists.
-- No Windows Defender exclusions are added.
+- It looks first and changes only what you choose. Anything that can be undone has an undo.
+- Your documents, photos, passwords and browser sessions are never cleaned.
+- It does not install Windows updates or restart your PC by itself.
+- No telemetry and no location access. Nothing goes to an AI service without your consent.
+- It checks this repository for new versions and asks you to update when one exists.
 
 ## Requirements
 
-- 64-bit Windows 10 (1607 or later) or Windows 11. Theme application and several mods are Windows 11 only.
+- Windows 10 (1607 or later) or Windows 11, 64-bit. Themes and several mods need Windows 11.
 - Administrator rights for Setup, about 1.1 GB of disk space.
-- Internet access for updates, the online assistant and downloads.
-
-## About this repository
-
-It holds documentation, releases and an **older snapshot** of the application source. The current source, the mods,
-themes, artwork and bundled tools are not here, so the 4.0 installer cannot be built from this repository.
-See [CHANGELOG.md](CHANGELOG.md) for what changed.
+- Internet for updates, downloads and the online assistant.
 
 ## Support the project
 
@@ -311,19 +236,9 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed.
 - Project page: https://www.facebook.com/AnkhCore.Pts
 - Developer (As3aD): https://www.facebook.com/As3aD.Elba7ary
 
-## License
+## About this repository and license
 
-All rights reserved. The source is published for viewing only; see
-[installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt) for third-party components.
-
-## Special thanks
-
-- **ReDrag** for *Windows Animations*, the foundation Anubis grew from.
-- **m417z** and the **Windhawk** team (Ramen Software), and every mod author listed above.
-- **namazso** for **PawnIO**, its hardware modules and **SecureUxTheme**.
-- **The LibreHardwareMonitor contributors**, **Florian K. (Blacktempel)** and **James F. Bellinger** (HidSharp).
-- **The NoteBook FanControl (NBFC) authors and contributors** for the notebook fan configurations.
-- **The theme, cursor and icon-pack creators:** niivu, Mr GRiM, Moonnique, Dark Knight, Mr Blade, Razorsedge and
-  everyone behind BIB, HUD Evolution, Tech Icons, Magnum Dark, Sweet Paranoia and Big Sur 2.
-
-Every component stays under its own licence.
+This repository holds the documentation, the releases and an older snapshot of the source; the current installer
+cannot be built from it. All rights reserved; the source is published for viewing only. What changed in each version
+is in [CHANGELOG.md](CHANGELOG.md). Credits for third-party components are on the program's **About** page and in
+[installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt).
