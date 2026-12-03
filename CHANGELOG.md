@@ -2,6 +2,12 @@
 
 All notable changes to AnkhCore Control Center.
 
+## 4.0.1 Beta
+
+- The first time the window opens, Anubis is asked what AnkhCore is and answers: in Egyptian Arabic when Windows or its regional format is Arabic, in English otherwise. Once only, built in; nothing is sent anywhere.
+- Full Setup: the AnkhCore Windhawk mods are required and are put in again by every full setup; the tray-icon choice is removed (the setting is always applied).
+- Published as `AnkhCore_Installer.exe` only (an in-program update: no components or mods). First installations use the 4.0.0 full package.
+
 ## 4.0.0 Beta
 
 Changes since 3.2.0 Beta (the previous published release). Includes the work of 3.3 to 3.9, which were not published here.
