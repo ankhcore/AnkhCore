@@ -2,6 +2,26 @@
 
 All notable changes to AnkhCore Control Center.
 
+## 4.0.2.0 Beta
+
+### Anubis AI
+- Voice replies no longer stop mid-sentence: a reply trimmed for the card now closes with a short spoken line
+  instead of just cutting off, and a reply containing "..." or an ellipsis character no longer makes the speech
+  model trail off and stop generating audio partway through.
+- In "Always" voice mode, Anubis now speaks proactive notifications too (a finished scan, a recovered
+  temperature...), not only direct chat replies.
+- Egyptian terms of address ("يا ريس", "يا هندسة", "يا نجم"...) are now picked contextually and never repeat from
+  one reply to the next, instead of the same word every time.
+
+### Windhawk
+- New mod: Classic Context Menu, restores the full Windows right-click menu instead of the shortened Windows 11
+  one. 31 mods in the package.
+
+### Verification
+- Installer sandbox test, loose and packed packages: 122/125 (3 known, pre-existing icon-asset gaps unrelated
+  to this release: magnum/accessibilitycpl.dll, amy-dark/display.dll, and the cascading "sweet" theme check).
+- Unit tests: 2761 passed.
+
 ## 4.0.1 Beta
 
 - The first time the window opens, Anubis is asked what AnkhCore is and answers: in Egyptian Arabic when Windows or its regional format is Arabic, in English otherwise. Once only, built in; nothing is sent anywhere.
