@@ -134,10 +134,6 @@ the theme applied to the Start menu, File Explorer and the quick settings flyout
 
 ![Minimizing and restoring AnkhCore](docs/images/app-minimize-restore.gif)
 
-**Start menu** - opening and closing (animated)
-
-
-
 ## Contents
 
 0. Highlights: [Anubis window animations](#anubis---the-window-animation-engine) ·
