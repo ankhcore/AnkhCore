@@ -11187,7 +11187,7 @@ void StGlassProbe(HWND h, const std::wstring& dir) {
     SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     DestroyWindow(back); StPump(200);
 }
-void StRepaint(HWND h) { RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }
+void StRepaint(HWND h) { RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }
 // self-test: two frame pixels are the same colour (each channel within 24)
 inline bool StNearPx(uint32_t a, uint32_t b) { for (int sh = 0; sh < 24; sh += 8) if (std::abs(static_cast<int>((a >> sh) & 255) - static_cast<int>((b >> sh) & 255)) > 24) return false; return a != 0; }
 void RunSelftest(HWND h) {
@@ -13138,6 +13138,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         if (g_surfOn && g_anim.level == MotionFull && !AnubisActive()) g_surf.AnimateWindow(0.f, 1.f, .97f, 1.f, 220);   // run by the compositor; Anubis already animates windows
         ShowWindow(wnd, SW_SHOW); UpdateWindow(wnd);
         AnubisAskIntroOnce();
+        AnubisStartupStatusReport();
     }
     if (const size_t p = cmd.find(L"--after-update \""); p != std::wstring::npos && !kTestBuild) {   // 4.0.1.2: Setup waits to hear that the new version runs
         const size_t a = p + 16, e = cmd.find(L'"', a);
