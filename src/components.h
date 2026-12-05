@@ -98,4 +98,128 @@ inline void Shimmer(Dc dc, const RECT& r, int rad, uint64_t nowMs) {
     PopClip(dc, clip);
 }
 
+// 2027 Bento Hub Cards: 2-column interactive glass cards with optional live visual preview banner or large KPI readout.
+// Adapts automatically to Windows Glass, Neutral Glass, Classic, and Anubis HUD (glowing icon boxes & corner laser frames).
+struct BentoCardSpec {
+    const wchar_t* icon = nullptr;
+    COLORREF iconColor = col::accent;
+    std::wstring title, desc, meta, actionLabel = L"Open workspace";
+    std::wstring chip;
+    COLORREF chipColor = col::ok;
+    bool chipDot = true;
+    std::wstring kpi, kpiSub;
+    COLORREF kpiColor = col::accent;
+    std::function<void(Dc, const RECT&)> drawBanner;   // optional visual preview banner at top of card
+    std::function<void()> onClick;
+};
+
+inline void BentoGrid(Ctx& c, const std::vector<BentoCardSpec>& cards) {
+    if (cards.empty()) return;
+    bool hasBanner = false;
+    for (const auto& card : cards) if (card.drawBanner) { hasBanner = true; break; }
+    const ThemeLayout lay = ActiveTheme().layout;
+    // Adaptive column count per theme layout:
+    // - JarvisHud, AetherTopDock, VersaIsland: 3-column wide grid when width permits (>= 740 DIP)
+    // - BehanceExec: 4-column compact grid when cards.size() == 4 and no banner, else 2-column
+    // - StandardRail / FuturisticDual: 2-column grid
+    int wantCols = 2;
+    if ((lay == ThemeLayout::JarvisHud || lay == ThemeLayout::AetherTopDock || lay == ThemeLayout::VersaIsland) && c.w >= c.S(720) && cards.size() >= 3)
+        wantCols = (cards.size() == 4 && !hasBanner && lay == ThemeLayout::AetherTopDock && c.w >= c.S(920)) ? 4 : 3;
+    else if (lay == ThemeLayout::BehanceExec && cards.size() == 4 && !hasBanner && c.w >= c.S(780))
+        wantCols = 4;
+    const int cols = c.w < c.S(500) ? 1 : wantCols;
+    const int gap = c.S(16);
+    const int cw = (c.w - gap * (cols - 1)) / cols;
+    const int ch = c.S(hasBanner ? 244 : 164);
+    const bool hud = ActiveTheme().isHud;
+
+    for (size_t i = 0; i < cards.size(); ++i) {
+        const auto& card = cards[i];
+        const int colIdx = static_cast<int>(i % cols);
+        const int rowIdx = static_cast<int>(i / cols);
+        const int cx = c.x + colIdx * (cw + gap);
+        const int cy = c.y + rowIdx * (ch + gap);
+        RECT box{cx, cy, cx + cw, cy + ch};
+        if (c.Visible(box)) {
+            const bool hov = c.Hover(box);
+            const float ht = c.u.Tween(cx, cy, 7, hov, 130, Ease::OutCubic);
+            if (c.dc.d2d() && !ActiveTheme().isClassic) {
+                Round(c.dc, box, c.S(28), col::panel, col::border);
+                if (ht > .01f) {
+                    const D2D1_RECT_F q = D2DRect(box);
+                    const float rr = c.S(28) / 2.f;
+                    c.dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), c.dc.d->Brush(hud ? col::accent : RGB(255, 255, 255), (hud ? 0.07f : 0.052f) * ht));
+                    const COLORREF rimCol = hud ? col::borderHi : RGB(255, 255, 255);
+                    if (auto* eg = c.dc.d->Gradient(rimCol, (hud ? 0.50f : 0.24f) * ht, rimCol, (hud ? 0.14f : 0.05f) * ht, D2D1::Point2F(q.left, q.top), D2D1::Point2F(q.left, q.bottom)))
+                        c.dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), rr - .5f, rr - .5f), eg);
+                }
+            } else {
+                Round(c.dc, box, c.S(28), hov ? col::panel2 : col::panel, hov ? Mix(col::border, col::accent, 0.4) : col::border);
+            }
+
+            if (card.drawBanner) {
+                RECT br{cx + c.S(12), cy + c.S(12), cx + cw - c.S(12), cy + c.S(120)};
+                Round(c.dc, br, c.S(18), col::side, col::border);
+                const int clipB = PushRoundClip(c.dc, RECT{br.left + 1, br.top + 1, br.right - 1, br.bottom - 1}, c.S(18));
+                card.drawBanner(c.dc, br);
+                PopClip(c.dc, clipB);
+                if (card.icon) {
+                    RECT ib{br.left + c.S(10), br.top + c.S(10), br.left + c.S(42), br.top + c.S(42)};
+                    if (hud && c.dc.d2d()) Halo(c.dc, (ib.left + ib.right) / 2, (ib.top + ib.bottom) / 2, c.S(22), card.iconColor, 0.25f);
+                    Round(c.dc, ib, c.S(16), hud ? Mix(col::bg, card.iconColor, 0.16) : col::overlay, Mix(col::border, card.iconColor, hud ? 0.80 : 0.45));
+                    Text(c.dc, card.icon, ib, c.u.f.icon, card.iconColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                if (!card.chip.empty()) {
+                    const int dotPad = card.chipDot ? c.S(10) : 0;
+                    const int pillW = TextWidth(c.dc, card.chip, c.u.f.tiny) + c.S(18) + dotPad;
+                    RECT pr{br.right - pillW - c.S(10), br.top + c.S(10), br.right - c.S(10), br.top + c.S(32)};
+                    Round(c.dc, pr, c.S(22), col::overlay, Mix(col::border, card.chipColor, hud ? 0.75 : 0.55));
+                    if (card.chipDot) DrawDot(c.dc, pr.left + c.S(8), pr.top + (c.S(22) - c.S(5)) / 2, c.S(5), card.chipColor);
+                    Text(c.dc, card.chip, RECT{pr.left + dotPad, pr.top, pr.right, pr.bottom}, c.u.f.tiny, card.chipColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                const int ty = cy + c.S(132);
+                const int chevOff = static_cast<int>(c.S(3) * ht);
+                Text(c.dc, card.title, RECT{cx + c.S(18), ty, cx + cw - c.S(42), ty + c.S(24)}, c.u.f.h2, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
+                Text(c.dc, L"\xE76C", RECT{cx + cw - c.S(36) + chevOff, ty + c.S(2), cx + cw - c.S(14) + chevOff, ty + c.S(24)}, c.u.f.icon, hov ? (hud ? col::accent : col::text) : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                Text(c.dc, card.desc, RECT{cx + c.S(18), ty + c.S(26), cx + cw - c.S(18), cy + ch - c.S(38)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+            } else {
+                if (card.icon) {
+                    RECT ib{cx + c.S(18), cy + c.S(16), cx + c.S(54), cy + c.S(52)};
+                    if (hud && c.dc.d2d()) Halo(c.dc, (ib.left + ib.right) / 2, (ib.top + ib.bottom) / 2, c.S(26), card.iconColor, 0.24f);
+                    Round(c.dc, ib, c.S(18), hud ? Mix(col::bg, card.iconColor, 0.15) : col::overlay, Mix(col::border, card.iconColor, hud ? 0.80 : 0.45));
+                    Text(c.dc, card.icon, ib, c.u.f.iconBig, card.iconColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                if (!card.kpi.empty()) {
+                    Text(c.dc, card.kpi, RECT{cx + c.S(64), cy + c.S(12), cx + cw - c.S(18), cy + c.S(40)}, c.u.f.h1, hud ? col::accent : col::text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    if (!card.kpiSub.empty())
+                        Text(c.dc, card.kpiSub, RECT{cx + c.S(64), cy + c.S(40), cx + cw - c.S(18), cy + c.S(56)}, c.u.f.tiny, card.kpiColor, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                } else if (!card.chip.empty()) {
+                    const int dotPad = card.chipDot ? c.S(10) : 0;
+                    const int cw2 = TextWidth(c.dc, card.chip, c.u.f.tiny) + c.S(16) + dotPad;
+                    Chip(c, cx + cw - cw2 - c.S(18), cy + c.S(18), card.chip, card.chipColor, card.chipDot);
+                }
+                const int ty = cy + c.S(62);
+                Text(c.dc, card.title, RECT{cx + c.S(18), ty, cx + cw - c.S(18), ty + c.S(24)}, c.u.f.h2, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
+                Text(c.dc, card.desc, RECT{cx + c.S(18), ty + c.S(25), cx + cw - c.S(18), cy + ch - c.S(36)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+            }
+
+            // Bottom subtle divider & action strip
+            const int fy = cy + ch - c.S(32);
+            Line(c.dc, cx + c.S(18), fy, cx + cw - c.S(18), fy, Mix(col::panel, col::border, hud ? 0.65 : 0.45));
+            const int chevOff = static_cast<int>(c.S(3) * ht);
+            if (!card.meta.empty()) {
+                Text(c.dc, card.meta, RECT{cx + c.S(18), fy + c.S(2), cx + cw - c.S(115), cy + ch - c.S(2)}, c.u.f.tiny, col::faint, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                Text(c.dc, card.actionLabel + L"  \u203A", RECT{cx + cw - c.S(115) + chevOff, fy + c.S(2), cx + cw - c.S(18) + chevOff, cy + ch - c.S(2)}, c.u.f.tiny, hov ? col::accent : col::sub, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                Text(c.dc, card.actionLabel, RECT{cx + c.S(18), fy + c.S(2), cx + cw - c.S(38), cy + ch - c.S(2)}, c.u.f.tiny, hov ? col::accent : col::sub, DT_VCENTER | DT_SINGLELINE);
+                Text(c.dc, L"\xE76C", RECT{cx + cw - c.S(34) + chevOff, fy + c.S(2), cx + cw - c.S(16) + chevOff, cy + ch - c.S(2)}, c.u.f.icon, hov ? col::accent : col::sub, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            if (card.onClick && !c.busy) c.Hit(box, card.onClick);
+        }
+    }
+    const int rows = static_cast<int>((cards.size() + cols - 1) / cols);
+    c.y += rows * ch + std::max(0, rows - 1) * gap + c.S(12);
+}
+
 }  // namespace ak

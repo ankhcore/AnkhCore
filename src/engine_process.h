@@ -1,9 +1,11 @@
 // AnkhCore 2.5 — the background engine process (`AnkhCore.exe --engine`, D25) and the UI's client for it.
 // Pipe security: per-user ACL, remote clients rejected, the server claims the first instance so nothing can
 // squat the name, and each end verifies that the other is this same executable. No fan logic lives here:
-// fan commands are passed to SensorHub unchanged, and NBFC control is not part of this code.
+// fan commands are passed to SensorHub unchanged. The only NBFC step is the guard: if the window process dies
+// or freezes while NBFC holds the fans, the engine returns them to the BIOS.
 #pragma once
 #include "ipc.h"
+#include "eng_fan.h"
 #include <sddl.h>
 #include <mutex>
 #pragma comment(lib, "advapi32.lib")
@@ -86,7 +88,17 @@ struct EngineProcess {
             if (!c && err == ERROR_IO_PENDING) { HANDLE w[2] = {ev, stop}; if (WaitForMultipleObjects(2, w, FALSE, INFINITE) != WAIT_OBJECT_0) { CancelIoEx(p, &o); break; } }
             else if (!c && err != ERROR_PIPE_CONNECTED) { Sleep(100); continue; }
             ULONG pid = 0;
-            if (GetNamedPipeClientProcessId(p, &pid) && PeerIsSelf(pid)) Session();
+            if (GetNamedPipeClientProcessId(p, &pid) && PeerIsSelf(pid)) {
+                HANDLE client = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                Session();
+                connected = false;
+                // the window process died (crash, ended task) while NBFC held the fans: NBFC would keep that speed, so the BIOS gets them back
+                if (client && WaitForSingleObject(client, 3000) == WAIT_OBJECT_0 && FileExists(FanNbfcHeldMarker())) {
+                    LogW(L"Engine: AnkhCore ended while it held the fans; returning them to the BIOS.");
+                    FanSetAutoSafe();
+                }
+                if (client) CloseHandle(client);
+            }
             else LogW(L"Engine: a connection from another program was refused.");
             connected = false;
             DisconnectNamedPipe(p);
@@ -140,9 +152,18 @@ struct EngineProcess {
         if (Cfg().Bool(L"monitoring.autoStart", true)) Hub().Start();
         tel.Start(wnd, WM_APP + 77);
         HANDLE srv = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { Get().Serve(); return 0; }, nullptr, 0, nullptr);
+        // its own thread: a frozen window can also block the pipe the other threads write to
+        HANDLE fanGuard = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+            int late = 0;
+            while (WaitForSingleObject(Get().stop, 5000) == WAIT_TIMEOUT) {
+                uint64_t age = 0; const bool held = FanHeldMarkerAge(age);
+                if (FanHeldStaleTick(late, held, age)) { LogW(L"Engine: AnkhCore stopped renewing the fan speed; returning the fans to the BIOS."); FanSetAutoSafe(); }
+            }
+            return 0; }, nullptr, 0, nullptr);
         LogI(L"Background engine started.");
         MSG msg; while (GetMessageW(&msg, nullptr, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         SetEvent(stop); if (srv) { WaitForSingleObject(srv, 3000); CloseHandle(srv); }
+        if (fanGuard) { WaitForSingleObject(fanGuard, 20000); CloseHandle(fanGuard); }
         tel.Shutdown();
         LogI(L"Background engine stopped.");
         ReleaseMutex(mx); CloseHandle(mx);

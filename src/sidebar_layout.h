@@ -28,6 +28,17 @@ enum SbRowKind { SbBar, SbText, SbGraph, SbCores, SbGauge, SbValue, SbSpark };
 
 inline const wchar_t* SbSecKey(SbSec s) { static const wchar_t* k[SbSecCount] = {L"cpu", L"gpu", L"mem", L"storage", L"net", L"fans"}; return k[s]; }
 inline const wchar_t* SbSecTitle(SbSec s) { static const wchar_t* k[SbSecCount] = {L"CPU", L"GRAPHICS", L"MEMORY", L"STORAGE", L"NETWORK", L"FANS"}; return k[s]; }
+// The order the fans are drawn in: the one the firmware calls left comes first (it sits on the left), then unnamed ones, then right.
+// Returns reading indices; only the picture changes, the fan channels keep their numbers.
+inline std::vector<size_t> SbFanOrder(const std::vector<std::wstring>& names) {
+    auto side = [](const std::wstring& n) {
+        std::wstring low = n; for (wchar_t& ch : low) if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        return low.find(L"left") != std::wstring::npos ? 0 : low.find(L"right") != std::wstring::npos ? 2 : 1;
+    };
+    std::vector<size_t> order(names.size()); for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return side(names[a]) < side(names[b]); });
+    return order;
+}
 inline const wchar_t* SbSecName(SbSec s) { static const wchar_t* k[SbSecCount] = {L"CPU", L"Graphics", L"Memory", L"Storage", L"Network", L"Fans"}; return k[s]; }
 inline SbRowKind SbKindOf(SbRowId id) {
     switch (id) {
@@ -328,6 +339,7 @@ inline const std::vector<SbProfileKey>& SbProfileKeys() {
         {L"sidebar.valign", false, 0, 2}, {L"sidebar.opacity", false, 10, 100}, {L"sidebar.background", false, 0, 2}, {L"sidebar.tint", false, 0, 100},
         {L"sidebar.accent", false, -1, 0xFFFFFF}, {L"sidebar.accent2", false, -1, 0xFFFFFF}, {L"sidebar.textColor", false, -1, 0xFFFFFF}, {L"sidebar.tintColor", false, -1, 0xFFFFFF},
         {L"sidebar.glow", false, 0, 2}, {L"sidebar.animate", false, 0, 1}, {L"sidebar.netPeriod", false, 0, 3},
+        {L"sidebar.cardOpacity", false, 0, 100}, {L"sidebar.cardTint", false, 0, 100}, {L"sidebar.cardColor", false, -1, 0xFFFFFF},
     };
     return k;
 }
@@ -407,7 +419,7 @@ inline const wchar_t* SbHealthName(SbHealth h) {
 struct SbBuiltin { const wchar_t* name; const wchar_t* text; };
 inline const std::vector<SbBuiltin>& SbBuiltinProfiles() {
     static const std::vector<SbBuiltin> p = {
-        {L"Default", L"sidebar.layout=1|sidebar.levels=cpu:1,gpu:1,mem:1,storage:1,net:1,fans:1|sidebar.styles=cpu:0,gpu:0,mem:0,storage:0,net:0,fans:0|sidebar.sections=cpu,gpu,mem,storage,net,fans|sidebar.spacing=1|sidebar.fontScale=100|sidebar.width=210|sidebar.heightPct=100|sidebar.valign=0|sidebar.opacity=92|sidebar.background=0|sidebar.tint=70|sidebar.accent=-1|sidebar.accent2=-1|sidebar.textColor=-1|sidebar.tintColor=-1|sidebar.glow=1|sidebar.animate=0"},
+        {L"Default", L"sidebar.layout=1|sidebar.levels=cpu:1,gpu:1,mem:1,storage:1,net:1,fans:1|sidebar.styles=cpu:0,gpu:0,mem:0,storage:0,net:0,fans:0|sidebar.sections=cpu,gpu,mem,storage,net,fans|sidebar.spacing=1|sidebar.fontScale=100|sidebar.width=210|sidebar.heightPct=100|sidebar.valign=0|sidebar.opacity=92|sidebar.background=0|sidebar.tint=70|sidebar.accent=-1|sidebar.accent2=-1|sidebar.textColor=-1|sidebar.tintColor=-1|sidebar.glow=1|sidebar.animate=0|sidebar.cardOpacity=100|sidebar.cardTint=0|sidebar.cardColor=-1"},
         {L"Compact", L"sidebar.layout=0|sidebar.styles=cpu:2,gpu:2,mem:2,storage:0,net:0,fans:2|sidebar.sections=cpu,gpu,mem,storage,net,fans|sidebar.spacing=0|sidebar.fontScale=100|sidebar.width=170|sidebar.heightPct=100|sidebar.valign=0|sidebar.opacity=92|sidebar.background=0|sidebar.glow=0|sidebar.animate=0"},
         {L"Glass gauges", L"sidebar.layout=1|sidebar.styles=cpu:1,gpu:1,mem:1,storage:0,net:0,fans:1|sidebar.sections=cpu,gpu,mem,storage,net,fans|sidebar.spacing=1|sidebar.fontScale=100|sidebar.width=230|sidebar.heightPct=100|sidebar.opacity=80|sidebar.background=2|sidebar.tint=60|sidebar.glow=2|sidebar.animate=1"},
         {L"Graph wall", L"sidebar.layout=3|sidebar.levels=cpu:2,gpu:1,mem:1,storage:1,net:2,fans:0|sidebar.styles=cpu:3,gpu:3,mem:3,storage:0,net:0,fans:3|sidebar.sections=cpu,gpu,mem,net,storage,fans|sidebar.spacing=1|sidebar.fontScale=100|sidebar.width=260|sidebar.heightPct=100|sidebar.opacity=88|sidebar.background=1|sidebar.tint=70|sidebar.glow=1|sidebar.animate=1"},

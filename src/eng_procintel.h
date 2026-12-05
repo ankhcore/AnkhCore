@@ -145,7 +145,7 @@ inline std::wstring ProcSummaryText(const ProcInventory& inv, size_t top = 10) {
 }
 
 // ---------------------------------------------------------------- the policy gate for any future change
-enum class ProcAction { SetPriority, SetAffinity, SetEfficiency, Terminate };
+enum class ProcAction { SetPriority, SetAffinity, SetEfficiency, Terminate, Suspend, Resume };   // 3.9.0: Suspend / Resume (Process Hunter)
 struct ProcDecision {
     bool allowed = false;
     bool needsConfirmation = false;
@@ -163,6 +163,12 @@ inline ProcDecision ProcMayChange(const ProcEntry& e, ProcAction a, uint64_t val
     if (a == ProcAction::Terminate) {   // 2.8: only an ordinary application, and only after an explicit confirmation (its unsaved work is lost)
         if (e.prot != ProcProtection::Adjustable) return deny(L"Only ordinary applications can be ended from here.");
         d.allowed = true; d.needsConfirmation = true; d.mustRecordPrevious = false; d.reason = L"Allowed after an explicit confirmation: ending a process loses its unsaved work."; return d;
+    }
+    if (a == ProcAction::Suspend || a == ProcAction::Resume) {   // 3.9.0: freezing a program is as serious as ending it, so the same gate: ordinary applications only
+        if (e.prot != ProcProtection::Adjustable) return deny(L"Only ordinary applications can be suspended or resumed from here.");
+        d.allowed = true; d.needsConfirmation = a == ProcAction::Suspend; d.mustRecordPrevious = false;
+        d.reason = a == ProcAction::Suspend ? L"Allowed after an explicit confirmation: a suspended program stops responding until it is resumed." : L"Allowed: it lets the program run again.";
+        return d;
     }
     if (a == ProcAction::SetPriority) {
         const DWORD c = static_cast<DWORD>(value);

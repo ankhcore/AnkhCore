@@ -440,6 +440,14 @@ inline bool InstallPatch(std::wstring& err) {
 }
 
 // RunOnce entry (current user) that re-applies the theme after a restart.
+// 3.3: "the theme still has to be applied". Setup writes it; the sign-in step or AnkhCore itself removes it once the theme is on.
+// The number is how many times AnkhCore has tried; after kThemePendingTries it stops, so a PC where it cannot work is not nagged for ever.
+constexpr int kThemePendingTries = 5;
+inline std::wstring ThemePendingFile() { return ProdDataDir() + L"\\pending-theme.txt"; }
+inline int ThemePendingNext(int tried) { return tried >= 0 && tried < kThemePendingTries ? tried + 1 : -1; }   // -1: give up
+inline void MarkThemePending(int tried) { const std::string t = std::to_string(tried); WriteAtomic(ThemePendingFile(), reinterpret_cast<const uint8_t*>(t.data()), t.size()); }
+inline int ThemePendingTried() { const std::string t = ReadText(ThemePendingFile()); return t.empty() ? -1 : std::atoi(t.c_str()); }
+
 inline void ScheduleThemeReapply(HKEY hive, int attempt) {
     const std::wstring cmd = L"\"" + AppExe() + L"\" --apply-theme " + std::to_wstring(attempt);
     HKEY ro;
@@ -1297,11 +1305,16 @@ inline bool RepairTheme(std::wstring& msg) {
 
 // Logon helper: waits for the desktop, applies when the patch is loaded,
 // otherwise tries again at the next sign-in (3 times).
+inline bool SetWallSlideshow();
 inline int ThemeLogonHelper(int attempt) {
     for (int i = 0; i < 60 && !FindWindowW(L"Shell_TrayWnd", nullptr); ++i) Sleep(500);
     Sleep(2500);
     std::wstring msg;
-    if (ApplyThemeSilent(true, msg)) { LogOk(L"Theme applied at sign-in."); return 0; }
+    if (ApplyThemeSilent(true, msg)) {
+        LogOk(L"Theme applied at sign-in.");
+        SetWallSlideshow();   // the theme leaves one fixed picture: the Anubis slideshow goes back on after it
+        return 0;
+    }
     if (attempt < 3) { ScheduleThemeReapply(HKEY_CURRENT_USER, attempt + 1); LogW(L"Theme not applied yet (" + msg + L"); will retry at next sign-in."); }
     return 1;
 }
@@ -1495,14 +1508,14 @@ inline FullCleanResult FullCleanWindowsAndMods() {
     for (const std::wstring& id : lines(DataDir() + L"\\windhawk-bundle-mods.txt")) {
         if (!FullCleanSafeName(id)) continue;
         bool any = false;
-        const std::wstring key = std::wstring(WhModsKey()) + L"\\" + id;
+        const std::wstring key = std::wstring(L"SOFTWARE\\Windhawk\\Engine\\Mods") + L"\\" + id;
         HKEY k;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, WhModsKey(), 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) { if (RegDeleteTreeW(k, id.c_str()) == ERROR_SUCCESS) any = true; RegCloseKey(k); }
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods", 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) { if (RegDeleteTreeW(k, id.c_str()) == ERROR_SUCCESS) any = true; RegCloseKey(k); }
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\ModsWritable", 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) { RegDeleteTreeW(k, id.c_str()); RegCloseKey(k); }
-        const std::wstring src = WindhawkData() + L"\\ModsSource\\" + id + L".wh.cpp";
+        const std::wstring src = (KnownFolder(FOLDERID_ProgramData) + L"\\Windhawk") + L"\\ModsSource\\" + id + L".wh.cpp";
         if (FileExists(src) && DeleteFileW(src.c_str())) any = true;
-        for (const wchar_t* arch : {L"64", L"32"}) for (const std::wstring& f : ListDir(WindhawkData() + L"\\Engine\\Mods\\" + arch, false, (id + L"_*.dll").c_str())) {
-            const std::wstring p = WindhawkData() + L"\\Engine\\Mods\\" + arch + L"\\" + f; SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+        for (const wchar_t* arch : {L"64", L"32"}) for (const std::wstring& f : ListDir((KnownFolder(FOLDERID_ProgramData) + L"\\Windhawk") + L"\\Engine\\Mods\\" + arch, false, (id + L"_*.dll").c_str())) {
+            const std::wstring p = (KnownFolder(FOLDERID_ProgramData) + L"\\Windhawk") + L"\\Engine\\Mods\\" + arch + L"\\" + f; SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
             if (!DeleteFileW(p.c_str())) MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         }
         if (any) ++r.mods;

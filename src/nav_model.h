@@ -20,7 +20,12 @@ enum Page { PDashboard, PMonitor, PFan, PAppearance, PWindhawk, PTweaks, POptimi
             PBackup, PRecHistory,                                                                  // sub-pages of Recovery (M-BAK5)
             PDrivers, PStorage,                                                                    // sub-pages of Optimize & Repair (M-SYS1)
             PHardware, PNetwork, PErrLog,                                                          // rail pages of Monitor (Hardware Information, Network Monitor) and Activity (Error Logs); appended so saved nav.page values stay valid
-            PSettings, PAppsUpdates, PSystemCare, PProcMgr, PPowerToys,                                                                             // 2.7 J2: AnkhCore's own settings, opened from the top-bar control (no rail entry); appended so saved nav.page values stay valid
+            PSettings, PAppsUpdates, PSystemCare, PProcMgr, PPowerToys, PSoftBackup, PSoftRestore,                                                                          // 2.7 J2: AnkhCore's own settings, opened from the top-bar control (no rail entry); appended so saved nav.page values stay valid
+            PUtilities, PUArchitect, PURenamer, PUDuplicates, PUCompare, PUSpace, PUUnlocker, PUAccess, PUImages, PUMetadata, PUArchives,   // 3.1: the utilities hub and its ten tools (appended)
+            PUCleaner, PUAutoCare, PURegCare, PUDeepScan, PURepair, PUReport,                      // 3.1: System Care tools, sub-pages of Optimize & Repair (appended)
+            PQuickOrbit,                                                                           // 3.2: Quick Orbit radial command center (appended)
+            PClipboard, PContextProfiles, PStorageRadar, PWorkspaces, PWatchdog,                  // 3.3 (appended)
+            PAnubis,                                                                              // 3.8: the Anubis conversation (appended)
             PageCount };
 
 struct NavSection { const wchar_t* name; const wchar_t* icon; std::vector<int> pages; };
@@ -31,13 +36,14 @@ inline const std::vector<NavSection> kNav = {
     {L"Dashboard", L"\xE80F", {PDashboard}},
     {L"Monitor", L"\xE9D2", {PMonitor, PHardware, PNetwork, PFan, PStartup}},
     {L"Sidebar", L"\xE9D9", {PDesktop}},
-    {L"Windows Studio", L"\xE771", {PAppearance, PWindhawk, PPowerToys}},
+    {L"Windows Studio", L"\xE771", {PAppearance, PWindhawk, PPowerToys, PQuickOrbit, PClipboard, PWorkspaces, PContextProfiles}},
     {L"Tweaks", L"\xE713", {PTweaks}},
-    {L"Optimize & Repair", L"\xE90F", {POptimize}},
+    {L"Optimize & Repair", L"\xE90F", {POptimize, PUtilities, PStorageRadar}},
     {L"Apps Manager", L"\xE71D", {PApps}},
     {L"Recovery", L"\xE81C", {PRecovery}},
-    {L"Activity", L"\xE8FD", {PActivity, PErrLog}},
+    {L"Activity", L"\xE8FD", {PActivity, PErrLog, PWatchdog}},
     {L"About", L"\xE946", {PAbout}},
+    {L"Anubis AI", L"\xE99A", {PAnubis}},   // appended last: saved circle orders refer to sections by position
 };
 
 inline int NavParent(int page) {
@@ -45,8 +51,10 @@ inline int NavParent(int page) {
     if (page == PAppMaterial) return PSettings;   // 2.7 J2: "AnkhCore Appearance" is the application's own look: a Settings page, not Windows customization
     if (page >= PAppTheme && page <= PAppIcons) return PAppearance;
     if ((page >= PAppsInstalled && page <= PAppsUninstall) || page == PAppsUpdates) return PApps;   // 2.7: App Updates is an Apps Manager page (appended id)
-    if (page >= PBackup && page <= PRecHistory) return PRecovery;
+    if ((page >= PBackup && page <= PRecHistory) || page == PSoftBackup || page == PSoftRestore) return PRecovery;   // 3.0.2: Software Backup is its own sub-page of Recovery (appended id)
     if ((page >= PDrivers && page <= PStorage) || page == PSystemCare || page == PProcMgr) return POptimize;   // 2.8: System Care is an Optimize & Repair page (appended id)
+    if (page >= PUArchitect && page <= PUArchives) return PUtilities;
+    if (page >= PUCleaner && page <= PUReport) return POptimize;
     return -1;   // the page a sub-page goes Back to; -1 for a rail page
 }
 // A page that has no rail entry and no parent in the rail: it is opened from the top bar (2.7: Settings). Its sub-pages have it as parent.
@@ -78,6 +86,7 @@ struct SettingsLink { const wchar_t* category; const wchar_t* title; const wchar
 inline const std::vector<SettingsLink>& SettingsLinks() {
     static const std::vector<SettingsLink> v = {
         {L"General", L"Startup & Background", L"Start with Windows, start in the tray, and the background monitoring engine.", PStartup},
+        {L"General", L"Quick Orbit (Radial Launcher)", L"Custom mouse/keyboard trigger, radial wheel layout, profiles, and capture tools.", PQuickOrbit},
         {L"Appearance", L"AnkhCore Appearance", L"Window material, tint, battery behavior, blur, glow, motion and widget glass.", PAppMaterial},
         {L"Performance", L"Animation and motion", L"The motion level (full, reduced, off) is part of AnkhCore Appearance.", PAppMaterial},
         {L"Performance", L"Monitoring interval and history", L"How often the monitoring engine samples and how much history is kept.", PMonPrefs},

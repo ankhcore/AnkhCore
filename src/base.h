@@ -50,15 +50,15 @@ constexpr wchar_t kSensorsProduct[] = L"AnkhCore Sensors";   // shown to people;
 constexpr wchar_t kAnubisProduct[] = L"AnkhCore Anubis";     // shown to people; the Windhawk mod id stays anubis-windows-animations
 // The main window title. It MUST start with the brand: the setup finds and closes a running copy by that prefix (setup.cpp, wcsncmp(title, L"AnkhCore", 8)).
 inline std::wstring MainWindowTitle(bool testBuild) { return testBuild ? std::wstring(kProductFull) + L" (test build)" : std::wstring(kProductFull); }
-constexpr wchar_t kVersion[] = L"2.11.0.0";              // numeric: what the setup compares (the fourth part is the build)
+constexpr wchar_t kVersion[] = L"4.0.2.0";              // numeric: what the setup compares (the fourth part is the build)
 #ifdef ANKH_BETA_BUILD
 constexpr bool kIsBetaBuild = true;
-constexpr int kBetaTrialDays = 30;
-constexpr wchar_t kVersionLabel[] = L"2.11 Beta (30-Day Trial)";
+constexpr int kBetaTrialDays = 0;   // 3.0.4: still a Beta, but with NO trial period (0 = no expiry; the code below keeps the old 30-day logic for tests)
+constexpr wchar_t kVersionLabel[] = L"4.0.2.0 Beta";
 #else
 constexpr bool kIsBetaBuild = false;
 constexpr int kBetaTrialDays = 0;
-constexpr wchar_t kVersionLabel[] = L"2.11 Beta - Feature Freeze";   // what people see
+constexpr wchar_t kVersionLabel[] = L"4.0.2.0";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
 #endif
 // Fan control stays off until the exit handover (P11) and the thermal-override thresholds (P12) are decided
 // and tested on hardware with the owner's approval (D30). Off = monitoring only: no page offers a control and the
@@ -74,6 +74,10 @@ struct LinkDef { const wchar_t* text; const wchar_t* url; };
 constexpr LinkDef kLinks[3] = {{L"Facebook Page", L"https://www.facebook.com/AnkhCore.Pts"},
                                {L"Developer", L"https://www.facebook.com/As3aD.Elba7ary"},
                                {L"WhatsApp", L"https://wa.me/as3ad"}};
+constexpr LinkDef kGitHubLink = {L"GitHub", L"https://github.com/ankhcore/AnkhCore"};
+// 2.12 (owner): donation and support links, shown on the About page only
+constexpr LinkDef kSupportLinks[2] = {{L"Support on Patreon", L"https://www.patreon.com/As3aDelbahary"},
+                                      {L"Donate with PayPal", L"https://www.paypal.com/paypalme/as3adelbahary"}};
 
 // ---------------------------------------------------------------- strings
 inline bool StartsWith(const std::wstring& s, const wchar_t* pre) { return s.rfind(pre, 0) == 0; }
@@ -731,6 +735,35 @@ inline void StartExplorer() {
     for (int i = 0; i < 40 && !FindWindowW(L"Shell_TrayWnd", nullptr); ++i) Sleep(500);
 }
 
+// AnkhCore runs as administrator. What it opens for the person (wheel actions, a saved workspace) must NOT inherit that: such lists can come
+// from files other programs can edit, and an elevated launch would hand those programs administrator rights. Everything is therefore started with the token of
+// the signed-in user's shell. When that is not possible while AnkhCore is elevated, nothing is started.
+inline bool LaunchAsSignedInUser(const std::wstring& file, const std::wstring& args, std::wstring& why) {
+    why.clear();
+    if (!IsElevated()) {
+        const HINSTANCE r = ShellExecuteW(nullptr, L"open", file.c_str(), args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(r) > 32) return true;
+        why = L"Windows could not open it."; return false;
+    }
+    HANDLE token = ShellUserToken();
+    if (!token) { why = L"The desktop of the signed-in user was not found, so nothing was started with administrator rights."; return false; }
+    // a program is started directly (with its arguments); anything else (document, folder, shortcut, web or settings address) goes through Explorer
+    const std::wstring low = Lower(file);
+    const bool program = low.size() > 4 && low.compare(low.size() - 4, 4, L".exe") == 0 && FileExists(file);
+    const std::wstring app = program ? file : WinDir() + L"\\explorer.exe";
+    std::wstring cmd = L"\"" + app + L"\"";
+    if (program) { if (!args.empty()) cmd += L" " + args; }
+    else cmd += L" \"" + file + L"\"";
+    STARTUPINFOW si{sizeof(si)}; PROCESS_INFORMATION pi{};
+    const std::wstring dir = program ? DirOf(file) : std::wstring();
+    const BOOL ok = CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, app.c_str(), cmd.data(), 0, nullptr, dir.empty() ? nullptr : dir.c_str(), &si, &pi);
+    const DWORD err = ok ? 0 : GetLastError();
+    CloseHandle(token);
+    if (!ok) { why = err == ERROR_ELEVATION_REQUIRED ? std::wstring(L"This program asks for administrator rights; start it yourself.") : L"Windows could not start it (error " + std::to_wstring(err) + L")."; return false; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return true;
+}
+
 // ---------------------------------------------------------------- data folder (protected)
 // ProgramData lets every user create files; AnkhCore's folder holds backups
 // that get copied into System32, so only SYSTEM and Administrators may write.
@@ -1041,7 +1074,7 @@ inline int64_t CurrentUnixEpochSeconds() {
 }
 
 inline BetaTrialStatus CheckAndTouchBetaTrial(bool recordInstallIfMissing = true) {
-    if (!kIsBetaBuild) return BetaTrialStatus{};
+    if (!kIsBetaBuild || kBetaTrialDays <= 0) return BetaTrialStatus{};   // 3.0.4: no trial period, nothing is recorded or checked
     const int64_t now = CurrentUnixEpochSeconds();
     auto readQword = [](HKEY root, const wchar_t* sub, const wchar_t* name, int64_t& out) -> bool {
         uint64_t v = 0; DWORD sz = sizeof(v), tp = 0;
@@ -1098,12 +1131,12 @@ inline BetaTrialStatus CheckAndTouchBetaTrial(bool recordInstallIfMissing = true
 
 inline std::wstring FormatBetaVersionLabel(int daysRemaining, bool shortForm = false) {
     const int d = (daysRemaining < 0) ? 0 : daysRemaining;
-    if (shortForm) return L"2.11 Beta \x00B7 " + std::to_wstring(d) + L"d left";
-    return L"2.11 Beta (" + std::to_wstring(d) + L" / 30 days left)";
+    if (shortForm) return L"4.0.2.0 Beta \x00B7 " + std::to_wstring(d) + L"d left";
+    return L"4.0.2.0 Beta (" + std::to_wstring(d) + L" / 30 days left)";
 }
 
 inline std::wstring CurrentBetaVersionLabel(bool shortForm = false) {
-    if (!kIsBetaBuild) return kVersionLabel;
+    if (!kIsBetaBuild || kBetaTrialDays <= 0) return kVersionLabel;
     const BetaTrialStatus st = CheckAndTouchBetaTrial(false);
     return FormatBetaVersionLabel(st.daysRemaining, shortForm);
 }

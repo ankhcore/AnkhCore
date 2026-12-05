@@ -387,6 +387,32 @@ inline std::wstring NbfcRun(const std::wstring& args) {
     return out;
 }
 
+// NBFC keeps the last speed when AnkhCore dies. This file exists while AnkhCore holds the fans through NBFC; the
+// background engine hands them back to the BIOS when the window process dies with the file still there (engine_process.h).
+inline std::wstring FanNbfcHeldMarker() { return DataDir() + L"\\fan-nbfc-held.txt"; }
+inline void MarkFanNbfcHeld(bool held) {
+    if (held) { EnsureDir(DataDir()); WriteAll(FanNbfcHeldMarker(), reinterpret_cast<const uint8_t*>("1"), 1); }   // rewritten with every speed: its age is the heartbeat
+    else DeleteFileW(FanNbfcHeldMarker().c_str());
+}
+// A window that is alive but frozen stops renewing the speed (normally every 10 s). Three late checks in a row (not one: after
+// sleep the first one is late by nature) mean the BIOS must get the fans back.
+constexpr uint64_t kFanHeldStaleMs = 60000;
+constexpr int kFanHeldStaleChecks = 3;
+inline bool FanHeldStaleTick(int& lateChecks, bool held, uint64_t ageMs) {
+    lateChecks = held && ageMs > kFanHeldStaleMs ? lateChecks + 1 : 0;
+    if (lateChecks < kFanHeldStaleChecks) return false;
+    lateChecks = 0; return true;
+}
+inline bool FanHeldMarkerAge(uint64_t& ageMs) {
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (!GetFileAttributesExW(FanNbfcHeldMarker().c_str(), GetFileExInfoStandard, &fa)) return false;
+    FILETIME now; GetSystemTimeAsFileTime(&now);
+    const uint64_t n = (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    const uint64_t w = (static_cast<uint64_t>(fa.ftLastWriteTime.dwHighDateTime) << 32) | fa.ftLastWriteTime.dwLowDateTime;
+    ageMs = n > w ? (n - w) / 10000 : 0;
+    return true;
+}
+
 // The NBFC service host must run (as admin) AND be in 'start --enabled' state for EC access.
 // 2.8.5: NbfcService.exe is a Windows service host. Running the exe itself (the 2.5.2 way) only shows the "Windows Service Start Failure"
 // dialog ("Cannot start service from the command line"), so the service is started through the service manager, and only when it is registered.
@@ -609,7 +635,7 @@ inline FanOpResult FanSetAutoSafe(const NbfcCmdRunner& runner = nullptr) {
     res.ok = okAuto && okStop;
     res.message = res.ok ? L"Fans returned to automatic (BIOS) and NBFC engine stopped."
                          : (res.output.empty() ? L"Failed to return fans to automatic / stop NBFC." : res.output);
-    if (!runner) { if (res.ok) LogI(L"Fan: returned to automatic (BIOS) and stopped NBFC engine."); else LogE(res.message); }
+    if (!runner) { if (res.ok) { MarkFanNbfcHeld(false); LogI(L"Fan: returned to automatic (BIOS) and stopped NBFC engine."); } else LogE(res.message); }
     return res;
 }
 
@@ -649,7 +675,7 @@ inline FanOpResult FanSetSpeedSafe(int pct, int fanIndex = -1, const NbfcCmdRunn
         res.message = L"Blocked in test build.";
         return res;
     }
-    if (!runner) EnsureFanService();
+    if (!runner) { EnsureFanService(); MarkFanNbfcHeld(true); }   // marked before the command: a death in between still hands back
     std::wstring args = L"set --speed " + std::to_wstring(clamped);
     if (fanIndex >= 0) args += L" --fan " + std::to_wstring(fanIndex);
     const bool ok = runner ? runner(args, res.output) : NbfcRunRc(args, res.output);

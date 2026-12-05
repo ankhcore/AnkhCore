@@ -21,6 +21,8 @@ struct FanSupportFacts {
     int fans = 0, fansWithRpm = 0;           // fan channels listed / those with a live RPM value
     bool hpBiosFan = false, dellCmFan = false, sensorHelperFan = false;   // which source produced at least one fan value
     bool thinkpadEcFan = false, dellSmmFan = false;                       // 2.8: the PawnIO readers (ThinkPad embedded controller, Dell SMM)
+    bool ecWatching = false;                                               // 3.3 "watch only": a configuration is being read, never written
+    bool hwinfoFan = false;                                                // the optional HWiNFO program (run by the person) supplied a fan value
     bool ecActive = false, ecReady = false;   // AnkhCore's own fan-control engine: running now / the embedded-controller module can be loaded on this PC
     bool pawnReadersOff = false;                                           // the person (or the safety guard) switched the PawnIO readers off
     int directControllable = 0;              // channels the sensor helper reports as writable
@@ -63,6 +65,7 @@ inline FanSupportReport FanSupportAssess(const FanSupportFacts& f) {
     const bool thinkpad = r.maker == L"Lenovo" && Lower(f.model).find(L"thinkpad") != std::wstring::npos;
     r.sourcesTried.push_back(std::wstring(L"ThinkPad embedded controller (PawnIO module): ") + (f.pawnReadersOff && thinkpad ? L"switched off" : thinkpad ? (f.thinkpadEcFan ? L"reports fan 1" : L"ThinkPad, no value yet") : L"not used (not a ThinkPad)"));
     r.sourcesTried.push_back(std::wstring(L"Dell SMM (PawnIO module): ") + (f.pawnReadersOff && dell ? L"switched off" : dell ? (f.dellSmmFan ? L"reports fan values" : L"Dell PC, the firmware gave no fan value") : L"not used (not a Dell PC)"));
+    r.sourcesTried.push_back(std::wstring(L"HWiNFO (optional, a separate program): ") + (f.hwinfoFan ? L"reports fan values" : L"no value from it (read only when the vendor readers and the sensor helper find no fan)"));
     // ---- reading
     if (!f.helperRunning) { r.reading = FanReadState::HelperOff; r.readingLine = L"The sensor helper is not running, so no fan can be read."; r.steps.push_back(L"Start monitoring on the Monitor page."); }
     else if (f.fans > 0 && f.fansWithRpm >= f.fans) { r.reading = FanReadState::Live; r.readingLine = std::to_wstring(f.fansWithRpm) + L" fan(s) report a live speed."; }
@@ -88,6 +91,10 @@ inline FanSupportReport FanSupportAssess(const FanSupportFacts& f) {
     else if (havePcts) { r.control = FanControlRoute::NbfcMissingMatchExists; r.controlLine = L"A notebook fan-controller configuration exists for this model, but the NBFC program that applies it is not installed on this PC."; r.steps.push_back(L"Install NBFC (NoteBook FanControl) yourself, then reopen this page. AnkhCore does not bundle it (licence)."); }
     else if (f.isNotebook) { r.control = FanControlRoute::NbfcMissing; r.controlLine = L"No direct fan control and no known configuration for this notebook: monitoring only, the BIOS keeps control."; }
     else { r.control = FanControlRoute::NoRoute; r.controlLine = L"No direct fan control channel was reported: monitoring only. Desktop fans are usually set in the BIOS or by the motherboard's own software."; }
+    // last, after the control steps: another place to read from when no fan is listed at all
+    if (f.helperRunning && f.fans == 0) r.steps.push_back(L"Optional: install HWiNFO yourself and run it in \"Sensors-only\" mode. In its sensor settings, open the \"HWiNFO Gadget\" tab, turn on \"Enable reporting to Gadget\" and tick \"Report value in Gadget\" for each fan. AnkhCore then shows those speeds (read-only) while HWiNFO runs. It may not read this PC's fans either.");
+    if (f.helperRunning && f.fansWithRpm == 0 && !f.ecActive && !f.ecWatching && f.ecReady && f.configsExact + f.configsFamily > 0)
+        r.steps.push_back(L"A configuration for this model can show what the fan controller reports, in percent: press \"Watch only\" on it below. Nothing is written to the controller. If the percentage never changes with load, that configuration does not fit this PC.");
     return r;
 }
 // 2.8.3: the five separate levels of fan support for the SELECTED configuration, and the one honest reason the Apply button is off.

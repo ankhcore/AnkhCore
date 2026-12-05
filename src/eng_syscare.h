@@ -203,9 +203,9 @@ public:
         }).detach();
         return true;
     }
-    bool StartClean(const std::set<std::wstring>& ignore, CareBackend be, std::function<std::wstring(const CareFinding&)> recoveryFor, std::function<void()> notify, const std::set<std::wstring>* only = nullptr) {
+    bool StartClean(const std::set<std::wstring>& ignore, CareBackend be, std::function<std::wstring(const CareFinding&)> recoveryFor, std::function<void()> notify, const std::set<std::wstring>* only = nullptr, bool onlyConfirmed = false) {   // onlyConfirmed: the person confirmed each item in `only` (a Review item fixed on its own)
         CarePlan plan;
-        { std::lock_guard<std::mutex> lk(mx_); if (v_.phase != 2 && v_.phase != 4) return false; plan = CareBuildPlan(v_.findings, only ? *only : v_.chosen, only ? std::set<std::wstring>() : v_.confirmed, ignore); if (plan.items.empty()) return false; v_.phase = 3; v_.total = plan.items.size(); v_.done = 0; }
+        { std::lock_guard<std::mutex> lk(mx_); if (v_.phase != 2 && v_.phase != 4) return false; plan = CareBuildPlan(v_.findings, only ? *only : v_.chosen, only ? (onlyConfirmed ? *only : std::set<std::wstring>()) : v_.confirmed, ignore); if (plan.items.empty()) return false; v_.phase = 3; v_.total = plan.items.size(); v_.done = 0; }
         std::thread([this, plan = std::move(plan), be = std::move(be), recoveryFor = std::move(recoveryFor), notify = std::move(notify), onlyCopy = only ? *only : std::set<std::wstring>(), hasOnly = only != nullptr] {
             const std::wstring dir = recoveryFor ? recoveryFor(plan.items.front()) : std::wstring();
             auto prog = [this, &notify](size_t i, size_t n, const std::wstring& cur) { { std::lock_guard<std::mutex> lk(mx_); v_.done = i; v_.total = n; v_.current = cur; } if (notify) notify(); };

@@ -19,14 +19,20 @@ struct WhSettingDef {
     WhKind kind = WhKind::Text;
     int depth = 0;                    // nesting of the group it is in
     std::vector<WhOption> options;    // Enum
+    bool enumIsInt = false;           // Enum backed by an integer setting (0, 1, 2, ...) rather than a string
     JVal def;                         // the declared default (not for Group / List)
     int listItems = 0;                // List: how many items the declared default holds
     std::vector<WhSettingDef> itemDefs; // List of structured items (e.g. per-program profiles): schema of one item
 };
 
 inline bool WhLooksLikeColor(const std::string& s) {
-    if (s.size() != 6 && s.size() != 8) return false;
-    for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    const size_t off = (!s.empty() && s[0] == '#') ? 1 : 0;
+    const size_t len = s.size() - off;
+    if (len != 6 && len != 8) return false;
+    for (size_t i = off; i < s.size(); ++i) {
+        const char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
     return true;
 }
 inline bool WhNameHas(const std::string& hay, const char* needle) {
@@ -62,7 +68,7 @@ inline void Walk(const JVal& list, const std::string& prefix, int depth, std::ve
         else if (val->Is(JVal::Num)) d.kind = (val->n == static_cast<double>(static_cast<long long>(val->n))) ? WhKind::Int : WhKind::Real;
         else if (val->Is(JVal::Str)) {
             if (!d.options.empty()) d.kind = WhKind::Enum;
-            else if (WhLooksLikeColor(val->s) && (WhNameHas(d.path, "color") || WhNameHas(d.path, "colour"))) d.kind = WhKind::Color;
+            else if (WhLooksLikeColor(val->s) && (WhNameHas(d.path, "color") || WhNameHas(d.path, "colour") || WhNameHas(d.path, "tint"))) d.kind = WhKind::Color;
             else d.kind = WhKind::Text;
         } else continue;   // null: nothing to edit
         out.push_back(d);
@@ -122,11 +128,12 @@ inline bool WhParseInput(const WhSettingDef& d, const std::string& text, JVal& o
         if (text.empty() || end == text.c_str() || *end) { err = L"not a number"; return false; }
         if (d.kind == WhKind::Int && n != static_cast<double>(static_cast<long long>(n))) { err = L"a whole number is needed"; return false; }
         out = WhMakeNum(n); return true; }
-    case WhKind::Enum: { for (const auto& o : d.options) if (o.value == text) { out = WhMakeStr(text); return true; } err = L"not one of the options"; return false; }
+    case WhKind::Enum: { for (const auto& o : d.options) if (o.value == text) { out = d.enumIsInt ? WhMakeNum(std::stod(text)) : WhMakeStr(text); return true; } err = L"not one of the options"; return false; }
     case WhKind::Color: {
         std::string t = text; if (!t.empty() && t[0] == '#') t.erase(0, 1);
         if (!WhLooksLikeColor(t)) { err = L"a colour is 6 or 8 hex digits (RRGGBB)"; return false; }
-        out = WhMakeStr(t); return true; }
+        const bool keepHash = d.def.Is(JVal::Str) && !d.def.s.empty() && d.def.s[0] == '#';
+        out = WhMakeStr(keepHash ? ("#" + t) : t); return true; }
     case WhKind::Text: out = WhMakeStr(text); return true;
     default: err = L"this setting cannot be edited here"; return false;
     }
@@ -170,6 +177,50 @@ inline bool WhMerge(const WhFlat& current, const std::vector<std::pair<std::stri
         if (!hit) { err = L"the mod has no setting named " + std::wstring(ch.first.begin(), ch.first.end()); return false; }
     }
     return true;
+}
+
+// Enriches parsed Windhawk settings with friendly Enum choices for mods that declare integer mode selectors without $options:.
+inline void WhApplyModControlMap(const std::string& modId, std::vector<WhSettingDef>& defs) {
+    auto low = [](const std::string& s) {
+        std::string o; o.reserve(s.size());
+        for (char c : s) o += static_cast<char>((c >= 'A' && c <= 'Z') ? c + 32 : c);
+        return o;
+    };
+    const std::string id = low(modId);
+    auto mapIntEnum = [&](const char* path, std::vector<WhOption> opts) {
+        for (auto& d : defs) {
+            if (d.path == path && d.kind == WhKind::Int) {
+                d.kind = WhKind::Enum;
+                d.enumIsInt = true;
+                d.options = std::move(opts);
+                break;
+            }
+        }
+    };
+    if (id.find("taskbar-dock-animation") != std::string::npos) {
+        mapIntEnum("AnimationType", {
+            {"0", "Cosine (Smooth)"},
+            {"1", "Linear"},
+            {"2", "Exponential (Snappy)"}
+        });
+        mapIntEnum("ExcludeSystemButtonsMode", {
+            {"0", "Animate all"},
+            {"1", "Exclude Start"},
+            {"2", "Animate apps icons only"}
+        });
+        mapIntEnum("HoverStyle", {
+            {"0", "Classic Dock (Scale & lift up)"},
+            {"1", "Pendulum Swing (Hung on top nail)"},
+            {"2", "Dock + Pendulum Swing"}
+        });
+        mapIntEnum("IdleAnimationMode", {
+            {"0", "Bounce (Up & down)"},
+            {"1", "Spin (Continuous 360 rotation)"},
+            {"2", "Rock (Left/right swing)"},
+            {"3", "Pulse (Scale only)"},
+            {"4", "None"}
+        });
+    }
 }
 
 }  // namespace ak

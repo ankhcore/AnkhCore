@@ -131,6 +131,10 @@ inline bool SetModEnabled(const std::wstring& id, bool on, const std::wstring& n
 
 // ---------------------------------------------------------------- services
 struct SvcDef { const wchar_t* name; const wchar_t* title; const wchar_t* when; DWORD offStart; bool recommended; };
+// The Smart Card services (SCardSvr, ScDeviceEnum, SCPolicySvc) are intentionally NOT in this list (owner, 2026-12-01): switching them
+// off breaks PC/SC readers and hardware license dongles after a restart (MSAB XRY stopped working a few minutes after it started).
+// AnkhCore never turns them off and offers no switch for them. UndoHandlers()[L"SVC"] stays as it is, so a journal entry written by
+// an earlier version can still be undone.
 inline const std::vector<SvcDef>& Services() {
     static const std::vector<SvcDef> v = {
         {L"DiagTrack", L"Telemetry (Connected User Experiences)", L"Sends diagnostic data to Microsoft.", SERVICE_DISABLED, true},
@@ -148,9 +152,7 @@ inline const std::vector<SvcDef>& Services() {
         {L"XboxNetApiSvc", L"Xbox Live Networking", L"Off only if you don't play Xbox / Game Pass games.", SERVICE_DISABLED, false},
         {L"XboxGipSvc", L"Xbox Accessory Management", L"Off only if you don't use Xbox controllers.", SERVICE_DISABLED, false},
         {L"Spooler", L"Print Spooler", L"Off only with no printer. Microsoft Print to PDF stops too.", SERVICE_DISABLED, false},
-        {L"SCardSvr", L"Smart Card", L"Off only if you don't use smart cards.", SERVICE_DISABLED, false},
-        {L"ScDeviceEnum", L"Smart Card Device Enumeration", L"Off only if you don't use smart cards.", SERVICE_DISABLED, false},
-        {L"SCPolicySvc", L"Smart Card Removal Policy", L"Off only if you don't use smart cards.", SERVICE_DISABLED, false},
+
         {L"TermService", L"Remote Desktop Services", L"Manual: starts only when Remote Desktop is used.", SERVICE_DEMAND_START, false},
         {L"PhoneSvc", L"Phone Service", L"Manual: starts only for calling apps.", SERVICE_DEMAND_START, false},
         {L"WerSvc", L"Windows Error Reporting", L"Manual: crash reports only when needed.", SERVICE_DEMAND_START, false},
@@ -1187,7 +1189,7 @@ inline void WriteUninstallEntry(uint64_t sizeBytes) {
 inline RemoveReport RemoveInstall() {
     RemoveReport rep;
     if (!kTestBuild) {
-        for (const wchar_t* task : {L"AnkhCore\\Launch", L"AnkhCore\\Startup"}) {
+        for (const wchar_t* task : {L"AnkhCore\\Launch", L"AnkhCore\\Startup", L"AnkhCore\\AutoCare"}) {
             Run(SysDir() + L"\\schtasks.exe", L"/Delete /TN \"" + std::wstring(task) + L"\" /F", true, 15000);
             // /Delete also fails for a task that was never there; the query decides (0 = the task still exists)
             if (Run(SysDir() + L"\\schtasks.exe", L"/Query /TN \"" + std::wstring(task) + L"\"", true, 15000) == 0) rep.failed.push_back(std::wstring(L"the scheduled task \\") + task);
@@ -1215,11 +1217,17 @@ inline RemoveReport RemoveInstall() {
 struct DriverEntry {
     std::wstring deviceName, provider, version, date, devClass, infName;
     bool isSigned = false;
+    bool signKnown = true;   // false: Windows gave no answer; such a driver is not counted as unsigned
 };
 inline bool DriverFilterMatches(const DriverEntry& d, int filter) {
     if (filter == 1) return _wcsicmp(d.provider.c_str(), L"Microsoft") != 0 && !d.provider.empty();
-    if (filter == 2) return !d.isSigned;
+    if (filter == 2) return d.signKnown && !d.isSigned;
     return true;
+}
+// A WMI yes/no as WmiQuery returns it: VariantChangeType turns "true" into "-1". 1 = yes, 0 = no, -1 = no answer.
+inline int ParseWmiBool(const std::wstring& v) {
+    if (v == L"-1" || v == L"1" || _wcsicmp(v.c_str(), L"true") == 0) return 1;
+    return v == L"0" || _wcsicmp(v.c_str(), L"false") == 0 ? 0 : -1;
 }
 inline std::vector<DriverEntry> EnumSignedDrivers() {
     std::vector<DriverEntry> out;
@@ -1234,7 +1242,9 @@ inline std::vector<DriverEntry> EnumSignedDrivers() {
         if (rawDate.size() >= 8) d.date = rawDate.substr(0, 4) + L"-" + rawDate.substr(4, 2) + L"-" + rawDate.substr(6, 2);
         d.devClass = r[L"DeviceClass"];
         d.infName = r[L"InfName"];
-        d.isSigned = _wcsicmp(r[L"IsSigned"].c_str(), L"true") == 0 || r[L"IsSigned"] == L"1";
+        const int signature = ParseWmiBool(r[L"IsSigned"]);
+        d.signKnown = signature >= 0;
+        d.isSigned = signature == 1;
         out.push_back(std::move(d));
     }
     std::sort(out.begin(), out.end(), [](const DriverEntry& a, const DriverEntry& b) { return a.deviceName < b.deviceName; });

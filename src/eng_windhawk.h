@@ -131,14 +131,20 @@ inline const std::array<WhCategorySpec, static_cast<size_t>(WhModCategory::Count
 // the original author's name and the licence stay. The technical ids are never touched. Pure: matches the id only.
 inline bool WhIsModifiedByAnkhCore(const std::wstring& modId) {
     const std::wstring s = Lower(modId);
-    return s.find(L"icon-resource-redirect") != std::wstring::npos || s.find(L"windows-11-file-explorer-styler") != std::wstring::npos;
+    return s.find(L"icon-resource-redirect") != std::wstring::npos ||
+           s.find(L"windows-11-file-explorer-styler") != std::wstring::npos ||
+           s.find(L"file-operation-styler") != std::wstring::npos ||
+           s.find(L"wobbly-windows") != std::wstring::npos ||
+           s.find(L"dynamic-island-for-windows") != std::wstring::npos;
 }
 inline std::wstring WhModifiedNote(const std::wstring& modId) { return WhIsModifiedByAnkhCore(modId) ? std::wstring(L"Modified by As3aD") : std::wstring(); }
 
 inline WhModCategory ClassifyWindhawkModCategory(const std::wstring& modId, const std::wstring& modName = L"") {
     const std::wstring s = Lower(modId + L" " + modName);
-    // A. Effects: animations, transitions, mouse trail, cursor/motion visual effects
+    // A. Effects: animations, transitions, wobbly windows, mouse trail, cursor/motion visual effects
     if (s.find(L"animation") != std::wstring::npos ||
+        s.find(L"wobbly") != std::wstring::npos ||
+        s.find(L"reveal-glow") != std::wstring::npos ||
         s.find(L"mouse-trail") != std::wstring::npos ||
         s.find(L"mouse trail") != std::wstring::npos ||
         s.find(L"cursor-effect") != std::wstring::npos ||

@@ -26,6 +26,8 @@
 #pragma comment(lib, "dxguid.lib")
 
 namespace ak {
+
+inline bool g_ignoreCursor = false;   // self-test: the contrast probe measures resting cards, not the hover halo under wherever the real mouse is
 using Microsoft::WRL::ComPtr;
 
 inline D2D1_COLOR_F D2DCol(COLORREF c, float a = 1.0f) { return D2D1::ColorF(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, a); }
@@ -51,6 +53,7 @@ struct D2DSurface {
     std::unordered_map<uint64_t, ComPtr<ID2D1LinearGradientBrush>> gradients;
     UINT w = 0, h = 0; bool warp = false, drawing = false;
     uint64_t frames = 0, deviceResets = 0;
+    POINT cursorLocal{-10000, -10000};
 
     // Device-independent resources: created once.
     bool CreateFactories() {
@@ -119,6 +122,7 @@ struct D2DSurface {
         dc->BeginDraw(); dc->SetTransform(D2D1::Matrix3x2F::Identity());
         dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         drawing = true;
+        if (g_ignoreCursor) cursorLocal = {-10000, -10000}; else if (hwnd) { POINT pt{}; GetCursorPos(&pt); ScreenToClient(hwnd, &pt); cursorLocal = pt; }
         QueryPerformanceCounter(&drawStart);
         return true;
     }
@@ -295,7 +299,9 @@ struct D2DSurface {
         ComPtr<IDWriteTextLayout> l;
         IDWriteTextFormat* tf = Format(font);
         if (!tf || FAILED(dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), tf, std::max(0.0f, width), std::max(0.0f, height), &l))) return nullptr;
-        l->SetTextAlignment((fmt & DT_CENTER) ? DWRITE_TEXT_ALIGNMENT_CENTER : (fmt & DT_RIGHT) ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
+        const bool rtl = (fmt & DT_RTLREADING) != 0;   // Arabic paragraphs: the "leading" edge is then the right one
+        if (rtl) l->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+        l->SetTextAlignment((fmt & DT_CENTER) ? DWRITE_TEXT_ALIGNMENT_CENTER : (((fmt & DT_RIGHT) != 0) != rtl) ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
         const bool single = (fmt & DT_SINGLELINE) != 0;
         l->SetParagraphAlignment(single && (fmt & DT_VCENTER) ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : single && (fmt & DT_BOTTOM) ? DWRITE_PARAGRAPH_ALIGNMENT_FAR : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         l->SetWordWrapping((fmt & DT_WORDBREAK) && !single ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);

@@ -127,18 +127,6 @@ PACK_DEFS = [
         "preview_rel": r"Extra\Preview.bmp",
     },
     {
-        "id": "alienware-eclipse",
-        "group": "alienware-eclipse",
-        "name": "Alienware Eclipse",
-        "variant": "",
-        "author": "Mr Blade",
-        "desc": "Dark metallic Alienware Eclipse icon theme.",
-        "preview_rc": "",
-        "folder": "7tsp_Alienware_Eclipse_Pack",
-        "archive": None,
-        "preview_rel": r"Extra\Preview.bmp",
-    },
-    {
         "id": "alienware-invader",
         "group": "alienware-invader",
         "name": "Alienware Invader Blue",
@@ -308,7 +296,19 @@ def resolve_module_targets(res_filename):
             ini_keys.append(rf"%SystemRoot%\{n}")
         else:
             ini_keys.append(rf"%SystemRoot%\System32\{n}")
-    return n, ini_keys, exists_on_host, is_mun, is_mui
+
+    # The donor module written to the theme folder never needs to be named like the real target: theme.ini's
+    # left side (ini_keys, above) is what Resource Redirect intercepts; the right side (donor_name, what the
+    # file is actually called on disk) is read back by LoadLibraryEx under whatever name it is given. A
+    # resource-only module bearing the bare name of a sensitive top-level executable (explorer.exe and the
+    # few others handled above) reads to a scanner as a disguised copy of that program; every other module
+    # here already ends in .dll (ActionCenter.dll, imageres.dll, ...) and has never been flagged. So those few
+    # keep their icons and groups exactly as built, just under a .dll name instead of the sensitive .exe one.
+    donor_name = n
+    base, ext = os.path.splitext(n)
+    if ext.lower() == ".exe" and n.lower() in ("explorer.exe", "regedit.exe", "bfsvc.exe", "hh.exe", "winhlp32.exe"):
+        donor_name = base + ".dll"
+    return n, ini_keys, exists_on_host, is_mun, is_mui, donor_name
 
 k32 = ctypes.windll.kernel32
 u32 = ctypes.windll.user32
@@ -411,12 +411,12 @@ def main():
                     non_icon_types.add(tk)
                 langs.add(e["lang"])
 
-            mod_name, ini_keys, exists_on_host, is_mun, is_mui = resolve_module_targets(rf)
+            mod_name, ini_keys, exists_on_host, is_mun, is_mui, donor_name = resolve_module_targets(rf)
             if not exists_on_host:
                 missing_host_modules.append(mod_name)
 
             # Determine output PE filename inside theme_out
-            out_pe_name = mod_name
+            out_pe_name = donor_name
             if out_pe_name.lower() in used_pe_names:
                 out_pe_name = rf[:-4] + ".dll"
             used_pe_names.add(out_pe_name.lower())

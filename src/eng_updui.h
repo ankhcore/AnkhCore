@@ -249,7 +249,8 @@ public:
                 const UpdPackageListing l = UpdParsePackageListingLines(lines);
                 if (rc == 0 && l.status == UpdListStatus::Ok) {
                     for (const auto& p : l.packages) if (p.isUpgradable || !p.newVersion.empty()) found.push_back(p);
-                    status = std::to_wstring(found.size()) + L" update(s) available (winget).";
+                    status = found.empty() ? std::wstring(L"All apps are up to date (winget).")
+                                           : std::to_wstring(found.size()) + L" update(s) available (winget).";
                     ok = true;
                 } else status = l.message.empty() ? L"UniGetUI did not return a usable update list." : l.message;
             }

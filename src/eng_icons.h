@@ -39,7 +39,6 @@ inline const std::vector<IconPack>& IconPacks() {
         {L"alienware-invader", L"alienware-invader", L"Alienware Invader", L"", L"Alienware / 7TSP", L"Sci-fi dark silver and cyan folders and system icons.", L"", false, false, L""},
         {L"magnum", L"magnum", L"Magnum Dark", L"", L"Razorsedge & Moonnique", L"Glossy black with blue reflections; redirects icons & bitmaps across ~99 system modules.", L"PV_MAGNUM", false, true, L"Icons & bitmaps redirect via Resource Redirect; UIFILE/PNG extras require All resource redirect."},
         {L"hud", L"hud", L"HUD Machine Blue", L"", L"Mr GRiM", L"Black and electric-blue HUD icons across 36 system modules.", L"PV_HUD", false, true, L"Icons & bitmaps redirect via Resource Redirect; UIFILE/PNG extras require All resource redirect."},
-        {L"alienware-eclipse", L"alienware-eclipse", L"Alienware Eclipse", L"", L"Alienware / 7TSP", L"Dark eclipse folders and system icons across 34 modules.", L"", false, true, L"Icons & bitmaps redirect via Resource Redirect; UIFILE/WAVE extras require All resource redirect."},
         // 2026-11-15: seven further 7TSP packs. Each theme folder (tools/prepare_icon_themes.py) carries the pack's own preview picture.
         {L"3d-purple", L"3d-purple", L"3D Purple", L"", L"WinX Customization", L"Purple 3D folders and system icons.", L"", false, false, L""},
         {L"amy-dark", L"amy-dark", L"Amy Dark", L"", L"Digifeye", L"Dark folders and system icons.", L"", false, false, L""},

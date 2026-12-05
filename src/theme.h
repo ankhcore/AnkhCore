@@ -16,6 +16,19 @@ enum class GlassLevel {
     Overlay    = 4,  // Floating tooltips, menus, toasts, Sidebar/Mini overlays
 };
 
+// Each theme can change not only colours and borders, but also the shell navigation position, dashboard structure, and card geometry.
+// 3.9.0: true while the navigation circle is the navigation. The square HUD and cut-corner shapes soften when it is, so the cards match the circle.
+inline bool g_hubActive = false;
+
+enum class ThemeLayout {
+    StandardRail   = 0,  // Neutral Glass & Classic: Full-height left sidebar + 2-column Bento
+    JarvisHud      = 1,  // Anubis HUD (J.A.R.V.I.S.): Top Chamfered Command Bar + Bottom Telemetry Dock + 3-Column Center-Core Dashboard + Hero Banners
+    AetherTopDock  = 2,  // Aether Analytics Glass: Floating Top Glass Pill Dock (no left rail, 100% width) + Top KPI Ribbon + 3-Column Frosted Glass
+    VersaIsland    = 3,  // Versa UI Glassmorphism: Detached Floating Left Glass Island (14px margin) + Floating Header + 3-Column Workspace Board
+    BehanceExec    = 4,  // Behance Dark Dashboard: Compact 72px Left Icon Dock + Top Horizontal Sub-Tab Bar + Executive 2/3 + 1/3 Split Layout
+    FuturisticDual = 5,  // Futuristic Sci-Fi Mockup: 45-deg Chamfered Cut-Corner Polygon Cards + Left Nav + Right-Hand Live Telemetry Sidebar on every page
+};
+
 struct GlassLayerSpec {
     COLORREF fill;
     float alpha;
@@ -47,6 +60,10 @@ struct ThemeSpec {
     COLORREF overlay;
     int cardRadius;
     int controlRadius;
+    bool isHud = false;
+    bool isChamfered = false;
+    bool isUltraGlass = false;
+    ThemeLayout layout = ThemeLayout::StandardRail;
 };
 
 constexpr ThemeSpec NeutralGlassTheme() {
@@ -141,6 +158,172 @@ inline ThemeSpec WindowsGlassTheme(COLORREF systemAccent = WindowsAccentRgb()) {
         RGB(44, 44, 44),     // overlay: flyout
         20,                  // cardRadius (diameter): Windows 11 rounded corners
         12,                  // controlRadius
+        false,
+    };
+}
+
+// ---- 1. Redesigned Anubis HUD (J.A.R.V.I.S. Command Center):
+// Top chamfered command bar, bottom telemetry dock, 3-column dashboard with glowing center holographic core, hero banners, and corner laser brackets.
+constexpr ThemeSpec AnubisHudTheme() {
+    return {
+        L"anubis-hud",
+        L"Anubis HUD (J.A.R.V.I.S.)",
+        false,               // isClassic
+        RGB(2, 6, 14),       // bg: Deep Space Obsidian (#02060E)
+        RGB(4, 11, 24),      // side: HUD Command Bar Base (#040B18)
+        RGB(6, 15, 30),      // panel: Translucent HUD Glass Card Surface (#060F1E)
+        RGB(10, 24, 46),     // panel2: Elevated / Hover HUD Glass (#0A182E)
+        RGB(18, 72, 128),    // border: Deep Precision Cyan-Blue Frame (#124880)
+        RGB(56, 212, 255),   // borderHi: Electric Cyan Laser Rim (#38D4FF)
+        RGB(0, 212, 255),    // accent: Hot Electric Cyan (#00D4FF)
+        RGB(14, 116, 184),   // accentDim: Mid Telemetry Cyan
+        RGB(7, 36, 68),      // accentDeep: Selected HUD Fill
+        RGB(238, 248, 255),  // text: Ice White
+        RGB(130, 168, 204),  // sub: Steel Telemetry Blue
+        RGB(74, 106, 140),   // faint: Muted Telemetry Slate
+        RGB(0, 230, 160),    // ok: Neon Emerald (#00E6A0)
+        RGB(255, 188, 42),   // warn: HUD Amber
+        RGB(255, 64, 96),    // err: Crimson Alert (#FF4060)
+        RGB(8, 22, 42),      // track: Recessed Neon Progress Track
+        RGB(5, 13, 26),      // overlay: HUD Flyout / Floating Island
+        16,                  // cardRadius (8px crisp D2D radius like J.A.R.V.I.S.)
+        12,                  // controlRadius
+        true,                // isHud
+        false,               // isChamfered
+        false,               // isUltraGlass
+        ThemeLayout::JarvisHud,
+    };
+}
+
+// ---- 2. Aether Analytics Glass (Dribbble #27387301):
+// Top floating frosted-glass pill navigation dock (no left sidebar, full 100% width), top 4-card KPI ribbon, 3-column ultra-translucent glass cards.
+constexpr ThemeSpec AetherGlassTheme() {
+    return {
+        L"aether-glass",
+        L"Aether Glass (Top Dock)",
+        false,
+        RGB(14, 17, 26),     // bg: Deep Aurora Slate (translucent over live DWM blur)
+        RGB(18, 22, 34),     // side: Floating Top Pill Dock
+        RGB(28, 34, 50),     // panel: Frosted Icy Glass Card
+        RGB(38, 46, 66),     // panel2: Hover Frosted Glass
+        RGB(82, 98, 132),    // border: Delicate Specular Glass Rim
+        RGB(164, 210, 255),  // borderHi: Icy Specular Highlight
+        RGB(112, 188, 255),  // accent: Aether Sky-Cyan
+        RGB(76, 134, 204),   // accentDim
+        RGB(32, 54, 88),     // accentDeep
+        RGB(248, 250, 255),  // text: Pure Frosted White
+        RGB(182, 194, 216),  // sub: Frosted Lavender-Gray
+        RGB(122, 134, 158),  // faint
+        RGB(92, 230, 168),   // ok: Mint Glass
+        RGB(250, 204, 82),   // warn
+        RGB(255, 118, 136),  // err
+        RGB(36, 44, 64),     // track
+        RGB(20, 25, 38),     // overlay
+        32,                  // cardRadius (16px generous modern glass radius)
+        20,                  // controlRadius
+        false,               // isHud
+        false,               // isChamfered
+        true,                // isUltraGlass (extra-translucent live glass)
+        ThemeLayout::AetherTopDock,
+    };
+}
+
+// ---- 3. Versa UI Glassmorphism (Dribbble #26121306):
+// Floating detached left glass island (inset 14px from window edges), floating top glass bar, 3-column workspace board with sapphire-violet glass.
+constexpr ThemeSpec VersaGlassTheme() {
+    return {
+        L"versa-glass",
+        L"Versa Glass (Floating Island)",
+        false,
+        RGB(15, 16, 28),     // bg: Deep Sapphire-Violet Glass Base
+        RGB(21, 23, 40),     // side: Detached Floating Glass Island
+        RGB(30, 33, 56),     // panel: Translucent Violet-Charcoal Card
+        RGB(42, 46, 76),     // panel2: Elevated Hover Glass
+        RGB(78, 86, 136),    // border: Subtle Violet-Silver Rim
+        RGB(176, 164, 255),  // borderHi: Lavender Specular Rim
+        RGB(154, 140, 255),  // accent: Versa Electric Lavender-Indigo
+        RGB(106, 94, 198),   // accentDim
+        RGB(44, 40, 88),     // accentDeep
+        RGB(246, 247, 255),  // text
+        RGB(178, 182, 212),  // sub
+        RGB(118, 122, 154),  // faint
+        RGB(82, 224, 164),   // ok
+        RGB(248, 196, 76),   // warn
+        RGB(255, 110, 132),  // err
+        RGB(38, 42, 68),     // track
+        RGB(22, 24, 42),     // overlay
+        30,                  // cardRadius
+        18,                  // controlRadius
+        false,               // isHud
+        false,               // isChamfered
+        true,                // isUltraGlass
+        ThemeLayout::VersaIsland,
+    };
+}
+
+// ---- 4. Behance Executive Dark (Behance #237697241):
+// Compact 72px Left Icon Dock + Top Horizontal Sub-Tab Bar + Executive Split Dashboard (2/3 main + 1/3 inspector) in Matte Obsidian & Emerald/Indigo.
+constexpr ThemeSpec BehanceDarkTheme() {
+    return {
+        L"behance-dark",
+        L"Executive Dark (Icon Dock)",
+        false,
+        RGB(13, 15, 20),     // bg: Matte Carbon Obsidian (#0D0F14)
+        RGB(17, 20, 27),     // side: Compact 72px Icon Dock
+        RGB(23, 27, 36),     // panel: Precision Dark Card (#171B24)
+        RGB(32, 37, 49),     // panel2: Hover Surface
+        RGB(46, 53, 69),     // border: Clean 1px Hairline (#2E3545)
+        RGB(110, 124, 255),  // borderHi: Indigo Highlight
+        RGB(99, 102, 241),   // accent: Executive Indigo (#6366F1)
+        RGB(72, 76, 188),    // accentDim
+        RGB(34, 38, 82),     // accentDeep
+        RGB(244, 246, 250),  // text
+        RGB(174, 182, 198),  // sub (4.0.1.2: a little lighter; it read 4.2:1 on acrylic over a white wallpaper)
+        RGB(104, 112, 128),  // faint
+        RGB(16, 185, 129),   // ok: Executive Emerald (#10B981)
+        RGB(245, 158, 11),   // warn: Warm Amber
+        RGB(239, 68, 68),    // err
+        RGB(34, 40, 54),     // track
+        RGB(18, 21, 28),     // overlay
+        22,                  // cardRadius
+        14,                  // controlRadius
+        false,               // isHud
+        false,               // isChamfered
+        false,               // isUltraGlass
+        ThemeLayout::BehanceExec,
+    };
+}
+
+// ---- 5. Futuristic Sci-Fi Cockpit (PromptBase Futuristic UI Mockups 2):
+// 45-degree Chamfered Cut-Corner Polygon Cards + Left Nav Matrix + Right-Hand Live Telemetry Sidebar visible on EVERY page!
+constexpr ThemeSpec FuturisticSciFiTheme() {
+    return {
+        L"futuristic-scifi",
+        L"Futuristic Sci-Fi (Cockpit)",
+        false,
+        RGB(8, 11, 16),      // bg: Deep Tactical Slate
+        RGB(11, 15, 22),     // side: Sci-Fi Nav & Telemetry Rails
+        RGB(15, 21, 30),     // panel: Chamfered Polygon Card
+        RGB(22, 31, 44),     // panel2: Elevated Chamfered Card
+        RGB(42, 108, 118),   // border: Cyber-Teal Structural Frame
+        RGB(255, 184, 48),   // borderHi: Holographic Gold/Amber Accent
+        RGB(0, 230, 210),    // accent: Cyber-Teal (#00E6D2)
+        RGB(20, 146, 138),   // accentDim
+        RGB(12, 54, 56),     // accentDeep
+        RGB(238, 248, 246),  // text
+        RGB(148, 178, 176),  // sub
+        RGB(92, 118, 118),   // faint
+        RGB(0, 232, 156),    // ok
+        RGB(255, 184, 48),   // warn: Sci-Fi Gold/Amber
+        RGB(255, 76, 92),    // err
+        RGB(20, 32, 42),     // track
+        RGB(12, 17, 24),     // overlay
+        18,                  // cardRadius (chamfer size)
+        12,                  // controlRadius
+        true,                // isHud
+        true,                // isChamfered (45-deg cut-corner polygons!)
+        false,               // isUltraGlass
+        ThemeLayout::FuturisticDual,
     };
 }
 
@@ -154,9 +337,14 @@ inline const ThemeSpec& ActiveTheme() {
 }
 
 inline ThemeSpec ThemeById(const std::wstring& id) {
-    if (id == L"classic") return ClassicAnkhTheme();
-    if (id == L"neutral-glass") return NeutralGlassTheme();
-    return WindowsGlassTheme();   // "windows-glass" and anything unknown: the default
+    if (id == L"anubis-hud")       return AnubisHudTheme();
+    if (id == L"aether-glass")     return AetherGlassTheme();
+    if (id == L"versa-glass")      return VersaGlassTheme();
+    if (id == L"behance-dark")     return BehanceDarkTheme();
+    if (id == L"futuristic-scifi") return FuturisticSciFiTheme();
+    if (id == L"classic")          return ClassicAnkhTheme();
+    if (id == L"neutral-glass")    return NeutralGlassTheme();
+    return WindowsGlassTheme();    // "windows-glass" kept in ThemeById for legacy test_base compatibility
 }
 
 // 2.9.5 (Task 2): the glass is 20 % more transparent than 2.8 (every layer keeps 80 % of its old opacity). Pop-up overlays only give up 6 %, so menus stay readable.
@@ -165,8 +353,8 @@ inline GlassLayerSpec GlassLayer(GlassLevel level) {
     const ThemeSpec& t = ActiveTheme();
     switch (level) {
         case GlassLevel::Background:  return {t.bg,      0.78f * kGlassTransparencyScale, 0.06f, 0.02f, 0.00f};
-        case GlassLevel::Surface:     return {t.panel,   0.60f * kGlassTransparencyScale, 0.15f, 0.04f, 0.26f};
-        case GlassLevel::Elevated:    return {t.panel2,  0.74f * kGlassTransparencyScale, 0.18f, 0.06f, 0.30f};
+        case GlassLevel::Surface:     return {t.panel,   0.76f * kGlassTransparencyScale, 0.15f, 0.04f, 0.26f};
+        case GlassLevel::Elevated:    return {t.panel2,  0.80f * kGlassTransparencyScale, 0.18f, 0.06f, 0.30f};
         case GlassLevel::Interactive: return {t.track,   0.72f * kGlassTransparencyScale, 0.14f, 0.05f, 0.12f};
         case GlassLevel::Overlay:     return {t.overlay, 0.90f * kOverlayTransparencyScale, 0.18f, 0.07f, 0.36f};
     }
@@ -175,10 +363,11 @@ inline GlassLayerSpec GlassLayer(GlassLevel level) {
 
 inline float ThemeGlassAlpha(COLORREF c) {
     const ThemeSpec& t = ActiveTheme();
+    if (c == t.side)       return t.isUltraGlass ? 0.34f : t.isHud ? 0.50f : 0.56f;
     if (c == t.panel)      return GlassLayer(GlassLevel::Surface).alpha;
     if (c == t.panel2)     return GlassLayer(GlassLevel::Elevated).alpha;
     if (c == t.track)      return GlassLayer(GlassLevel::Interactive).alpha;
-    if (c == t.accentDeep) return 0.68f;
+    if (c == t.accentDeep) return t.isUltraGlass ? 0.50f : 0.68f;
     if (c == t.overlay)    return GlassLayer(GlassLevel::Overlay).alpha;
     return 1.0f;
 }

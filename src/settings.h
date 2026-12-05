@@ -52,6 +52,7 @@ public:
     void SetPathForTest(const std::wstring& p) { pathOverride_ = p; }
     bool Save() {
         std::lock_guard<std::mutex> lk(mx_);
+        if (!loaded_ && !MergeFileUnderLocked()) { LogE(L"Settings were not saved: the existing file could not be read (" + Path() + L"). It is left as it is."); return false; }
         std::wstring out = L"{\r\n";
         size_t i = 0;
         for (const auto& [k, v] : values_) out += L"  \"" + Esc(k) + L"\": " + v + (++i < values_.size() ? L",\r\n" : L"\r\n");
@@ -92,7 +93,7 @@ public:
     size_t Count() { std::lock_guard<std::mutex> lk(mx_); return values_.size(); }
 
     // for tests: parse a document without touching the file
-    bool LoadFromText(const std::wstring& text) { std::lock_guard<std::mutex> lk(mx_); values_.clear(); return Parse(text); }
+    bool LoadFromText(const std::wstring& text) { std::lock_guard<std::mutex> lk(mx_); values_.clear(); loaded_ = true; return Parse(text); }
     std::wstring RawForTest(const std::wstring& key) { std::lock_guard<std::mutex> lk(mx_); auto it = values_.find(key); return it == values_.end() ? L"" : it->second; }
 
 private:
@@ -103,6 +104,22 @@ private:
     std::wstring pathOverride_;
 
     void Put(const std::wstring& k, const std::wstring& lit) { std::lock_guard<std::mutex> lk(mx_); values_[k] = lit; }
+
+    // 3.8.0: a writer that never called Load() (Setup, while it applies the default icons) must ADD to the person's file, not
+    // replace it with its own few keys. Until 3.8.0 an install that applied the default icons did exactly that, and every saved
+    // setting was lost, the fan limits included. The file is read first; what this process set wins.
+    // false = a file exists that cannot be read or parsed: it must not be overwritten.
+    bool MergeFileUnderLocked() {
+        const std::string text = ReadText(Path());
+        if (text.empty()) { loaded_ = !FileExists(Path()); return loaded_; }
+        const std::map<std::wstring, std::wstring> mine = values_;
+        values_.clear();
+        const bool parsed = Parse(Utf8ToW(text));
+        if (!parsed) values_.clear();
+        for (const auto& kv : mine) values_[kv.first] = kv.second;
+        loaded_ = parsed;
+        return parsed;
+    }
 
     static std::wstring Esc(const std::wstring& s) {
         std::wstring o;

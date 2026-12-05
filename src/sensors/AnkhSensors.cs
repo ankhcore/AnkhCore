@@ -43,8 +43,10 @@ namespace AnkhSensors
         public const double LeaseSeconds = 10, OrphanSeconds = 15;
         // Thermal override needs SUSTAINED heat: Turbo Boost legitimately spikes some CPUs to 97-100 C for
         // a few seconds (observed on the ZBook 15 G5); a single hot reading must not drop manual control.
-        public const float ThermalLimitC = 92f;
-        public const double ThermalHoldSeconds = 8;
+        // This is the backstop behind AnkhCore's own stages (eng_fancap.h: 100% from 90 C / 20 s, BIOS after a
+        // further minute at 95 C), so it waits longer than they do.
+        public const float ThermalLimitC = 95f;
+        public const double ThermalHoldSeconds = 90;
         DateTime hotSinceUtc = DateTime.MinValue;
 
         readonly DateTime startUtc;
@@ -641,6 +643,7 @@ namespace AnkhSensors
     public sealed class EcEngine : IDisposable
     {
         public readonly EcConfig Cfg; readonly AcpiEc ec; bool initDone; public readonly List<EcFan> Fans = new List<EcFan>();
+        public bool ReadOnly;   // 3.3 "watch only": nothing is ever written to the controller
         public EcEngine(EcConfig c, AcpiEc e) { Cfg = c; ec = e; for (int i = 0; i < c.Fans.Count; ++i) Fans.Add(new EcFan(this, i)); }
         bool ApplyReg(int reg, int value, string mode)
         {
@@ -654,6 +657,7 @@ namespace AnkhSensors
         }
         public bool WriteFan(int idx, float pct)
         {
+            if (ReadOnly) return false;
             PawnGuard.Begin("ecfan");
             try
             {
@@ -666,11 +670,11 @@ namespace AnkhSensors
             }
             finally { PawnGuard.End("ecfan"); }
         }
-        public void ResetFan(int idx) { EcFanCfg f = Cfg.Fans[idx]; if (f.ResetRequired) { PawnGuard.Begin("ecfan"); try { ec.Write(f.WriteReg, Cfg.Words, f.ResetValue); } finally { PawnGuard.End("ecfan"); } } }
+        public void ResetFan(int idx) { if (ReadOnly) return; EcFanCfg f = Cfg.Fans[idx]; if (f.ResetRequired) { PawnGuard.Begin("ecfan"); try { ec.Write(f.WriteReg, Cfg.Words, f.ResetValue); } finally { PawnGuard.End("ecfan"); } } }
         public void AfterAuto()   // when no fan is on manual any more the register changes of the configuration are undone too
         {
             foreach (EcFan f in Fans) if (f.IsManual) return;
-            if (!initDone) return;
+            if (ReadOnly || !initDone) return;
             PawnGuard.Begin("ecfan");
             try { foreach (EcWriteCfg w in Cfg.Writes) if (w.ResetRequired) ApplyReg(w.Reg, w.ResetValue, w.ResetMode); }
             finally { PawnGuard.End("ecfan"); }
@@ -678,12 +682,29 @@ namespace AnkhSensors
         }
         public float ReadPercent(int idx)
         {
-            EcFanCfg f = Cfg.Fans[idx]; int v = 0;
+            EcFanCfg f = Cfg.Fans[idx]; int v = 0; bool got = false;
             for (int t = 0; t < 3; ++t)
             {
-                if (!ec.Read(f.ReadReg, Cfg.Words, out v)) continue;
+                int now; if (!ec.Read(f.ReadReg, Cfg.Words, out now)) continue;
+                v = now; got = true;
                 if (v >= Math.Min(f.MinRead, f.MaxRead) && v <= Math.Max(f.MinRead, f.MaxRead)) break;
             }
+            return got ? EcConfig.ToPercent(f, v) : -1;   // 3.8.0: a failed read is no value (it used to be shown as a made-up percentage)
+        }
+        // For "watch only": -1 when the register cannot be read, or holds a value outside the range this configuration describes
+        // (then the configuration does not fit this PC and no number is made up from it).
+        public float WatchPercent(int idx)
+        {
+            EcFanCfg f = Cfg.Fans[idx]; int v = 0; bool got;
+            PawnGuard.Begin("ecfan");
+            try { got = ec.Read(f.ReadReg, Cfg.Words, out v); }
+            finally { PawnGuard.End("ecfan"); }
+            return got ? WatchValue(f, v) : -1;
+        }
+        public static float WatchValue(EcFanCfg f, int v)
+        {
+            if (f.ReadOverrides.ContainsKey(v)) return EcConfig.ToPercent(f, v);
+            if (f.MinRead == f.MaxRead || v < Math.Min(f.MinRead, f.MaxRead) || v > Math.Max(f.MinRead, f.MaxRead)) return -1;
             return EcConfig.ToPercent(f, v);
         }
         public void Dispose() { ec.Dispose(); }
@@ -695,7 +716,8 @@ namespace AnkhSensors
         public static string State = "no configuration chosen";
         public static EcEngine Engine;
         static DateTime stamp = DateTime.MinValue; static bool wasPresent, first = true;
-        public static bool Active { get { return Engine != null; } }
+        public static bool Active { get { return Engine != null && !Engine.ReadOnly; } }
+        public static bool Watching { get { return Engine != null && Engine.ReadOnly; } }
         static string Sha(string path) { using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create()) { return BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant(); } }
         public static void Refresh(string dir, string configDir, List<IFanActuator> controls, bool lhmHasFans, bool lhmHasControls)
         {
@@ -707,8 +729,8 @@ namespace AnkhSensors
             wasPresent = present; stamp = st;
             Deactivate(controls);
             if (!present) { State = EcReady() ? "ready: choose a configuration for this model" : State; return; }
-            string cfgName = "", sha = ""; bool confirmed = false;
-            try { foreach (string line in File.ReadAllLines(file)) { int k = line.IndexOf('='); if (k <= 0) continue; string key = line.Substring(0, k).Trim(), val = line.Substring(k + 1).Trim(); if (key == "config") cfgName = val; else if (key == "sha256") sha = val.ToLowerInvariant(); else if (key == "confirmed") confirmed = val == "1"; } } catch { }
+            string cfgName = "", sha = ""; bool confirmed = false, watch = false;
+            try { foreach (string line in File.ReadAllLines(file)) { int k = line.IndexOf('='); if (k <= 0) continue; string key = line.Substring(0, k).Trim(), val = line.Substring(k + 1).Trim(); if (key == "config") cfgName = val; else if (key == "sha256") sha = val.ToLowerInvariant(); else if (key == "confirmed") confirmed = val == "1"; else if (key == "watch") watch = val == "1"; } } catch { }
             if (!confirmed) { State = "not active: the choice was not confirmed"; return; }
             if (PawnGuard.UserDisabled()) { State = "not active: turned off (disable-pawnio-fans.txt)"; return; }
             if (PawnGuard.Unfinished("ecfan")) { State = "not active: an earlier embedded-controller access did not finish on this PC; it stays off until it is turned on again"; return; }
@@ -722,9 +744,10 @@ namespace AnkhSensors
             AcpiEc ec = AcpiEc.Open(out why);
             if (ec == null) { State = "not active: " + why; return; }
             EcEngine e = new EcEngine(c, ec);
+            e.ReadOnly = watch;
             Engine = e;
-            foreach (EcFan f in e.Fans) controls.Add(f);
-            State = "active: " + (c.Model.Length > 0 ? c.Model : cfgName) + ", " + e.Fans.Count + " fan(s)";
+            if (!watch) foreach (EcFan f in e.Fans) controls.Add(f);   // a watched fan is never a control channel
+            State = (watch ? "watching: " : "active: ") + (c.Model.Length > 0 ? c.Model : cfgName) + ", " + e.Fans.Count + " fan(s)";
         }
         static bool ecProbed, ecOk;
         static bool EcReady()
@@ -741,6 +764,87 @@ namespace AnkhSensors
         public static void Release(List<IFanActuator> controls) { Deactivate(controls); }
     }
 
+    // ---------------------------------------------------------------- HWiNFO (optional, read-only)
+    // HWiNFO is a separate program that the person installs and runs; AnkhCore neither ships nor starts it. With "Reporting to Gadget"
+    // switched on, it publishes each ticked sensor in the registry as Sensor<n>, Label<n>, Value<n> ("2100 RPM") and ValueRaw<n>.
+    // Only fan speeds are taken. Any program of the same user can write these values, so they are shown and never used for fan control.
+    // The values stay behind after HWiNFO closes, so nothing is read unless HWiNFO is running.
+    public static class HwinfoFans
+    {
+        public const int MaxFans = 16;
+        const int MaxRpm = 20000;
+        static DateTime next = DateTime.MinValue;
+        static List<VendorFan> cache = new List<VendorFan>();
+        public static string Status = "not checked";
+
+        // get(name) returns the registry value as text, or null when it is absent.
+        public static List<VendorFan> Parse(string[] names, Func<string, string> get)
+        {
+            SortedDictionary<int, bool> indexes = new SortedDictionary<int, bool>();
+            foreach (string n in names)
+            {
+                int i;
+                if (n.StartsWith("Sensor", StringComparison.OrdinalIgnoreCase) && int.TryParse(n.Substring(6), NumberStyles.None, CultureInfo.InvariantCulture, out i)) indexes[i] = true;
+            }
+            List<VendorFan> v = new List<VendorFan>();
+            Dictionary<string, bool> seen = new Dictionary<string, bool>();
+            Dictionary<string, bool> used = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (int i in indexes.Keys)
+            {
+                if (v.Count >= MaxFans) break;
+                // HWiNFO rewrites the key while it is being read, so any of the values can be missing
+                string sensor = (get("Sensor" + i) ?? "").Trim(), label = (get("Label" + i) ?? "").Trim();
+                string[] shown = (get("Value" + i) ?? "").Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (sensor.Length == 0 || label.Length == 0 || shown.Length < 2 || !shown[shown.Length - 1].Equals("RPM", StringComparison.OrdinalIgnoreCase)) continue;
+                float rpm;
+                // ValueRaw follows the decimal separator of the machine on some installs
+                if (!float.TryParse((get("ValueRaw" + i) ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out rpm)) continue;
+                if (!(rpm >= 0 && rpm < MaxRpm)) continue;
+                if (seen.ContainsKey(sensor + "\n" + label)) continue;
+                seen[sensor + "\n" + label] = true;
+                string name = used.ContainsKey(label) ? label + " - " + sensor : label;
+                used[label] = true;
+                VendorFan f = new VendorFan(); f.Name = name.Length > 80 ? name.Substring(0, 80) : name; f.Rpm = rpm; f.Source = "HWiNFO";
+                v.Add(f);
+            }
+            return v;
+        }
+        static bool Running()
+        {
+            bool found = false;
+            foreach (string name in new[] { "HWiNFO64", "HWiNFO32", "HWiNFO_ARM64" })
+                foreach (Process p in Process.GetProcessesByName(name)) { found = true; p.Dispose(); }
+            return found;
+        }
+        public static List<VendorFan> Read()
+        {
+            if (DateTime.UtcNow < next) return cache;
+            next = DateTime.UtcNow.AddSeconds(3);
+            List<VendorFan> v = new List<VendorFan>();
+            try
+            {
+                if (!Running()) { Status = "HWiNFO is not running"; cache = v; return cache; }
+                bool published = false;
+                foreach (RegistryKey hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+                {
+                    foreach (string path in new[] { @"SOFTWARE\HWiNFO64\VSB", @"SOFTWARE\HWiNFO32\VSB" })
+                        using (RegistryKey k = hive.OpenSubKey(path))
+                        {
+                            if (k == null || k.ValueCount == 0) continue;
+                            published = true;
+                            v = Parse(k.GetValueNames(), delegate(string n) { return k.GetValue(n) as string; });
+                            if (v.Count > 0) break;
+                        }
+                    if (v.Count > 0) break;
+                }
+                Status = v.Count > 0 ? "reading " + v.Count + " fan(s)" : published ? "no fan speed is ticked for the Gadget" : "\"Reporting to Gadget\" is off";
+            }
+            catch (Exception e) { Status = "error: " + e.Message; }
+            cache = v;
+            return cache;
+        }
+    }
+
     public static class VendorFans
     {
         public static List<VendorFan> Read()
@@ -749,6 +853,7 @@ namespace AnkhSensors
             v.AddRange(DellWmiFans.Read());
             v.AddRange(ThinkpadEcFans.Read());
             v.AddRange(DellSmmFans.Read());
+            if (v.Count == 0) v.AddRange(HwinfoFans.Read());   // last: only when AnkhCore's own readers find nothing
             return v;
         }
         // Read-only diagnostic text: which fan sources this PC really has (for "not exposed" reports).
@@ -765,6 +870,8 @@ namespace AnkhSensors
             foreach (VendorFan f in DellWmiFans.Read()) sb.AppendLine("Dell Command Monitor|" + f.Name + "|" + f.Rpm.ToString("0", CultureInfo.InvariantCulture));
             foreach (VendorFan f in ThinkpadEcFans.Read()) sb.AppendLine("ThinkPad EC|" + f.Name + "|" + f.Rpm.ToString("0", CultureInfo.InvariantCulture));
             foreach (VendorFan f in DellSmmFans.Read()) sb.AppendLine("Dell SMM|" + f.Name + "|" + f.Rpm.ToString("0", CultureInfo.InvariantCulture));
+            foreach (VendorFan f in HwinfoFans.Read()) sb.AppendLine("HWiNFO|" + f.Name + "|" + f.Rpm.ToString("0", CultureInfo.InvariantCulture));
+            sb.AppendLine("hwinfo|" + HwinfoFans.Status);
             sb.AppendLine("pawnio|ThinkPad EC|" + ThinkpadEcFans.Status);
             sb.AppendLine("pawnio|Dell SMM|" + DellSmmFans.Status);
             string[] namespaces = { @"root\DCIM\SysMgt", @"root\HP\InstrumentedBIOS", @"root\WMI", @"root\CIMV2" };
@@ -877,6 +984,7 @@ namespace AnkhSensors
                 if (!quit) Thread.Sleep(1000);
             }
             RestoreAuto("exit");
+            NbfcHandBack();
             try { EcFanBank.Release(controls); } catch { }
             try { computer.Close(); } catch { }
             GC.KeepAlive(mutex);
@@ -914,6 +1022,38 @@ namespace AnkhSensors
         }
         static bool LhmHasControls() { foreach (IFanActuator a in controls) if (a is LhmActuator) return true; return false; }
         // ---- fan control ----
+        // AnkhCore and its engine can be ended together (Task Manager) while NBFC holds the fans; NBFC would keep that speed.
+        // This helper then finds AnkhCore gone. Only fixed install folders are run: no path is ever read from a file.
+        static void NbfcHandBack()
+        {
+            try
+            {
+                string marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"AnkhCore\fan-nbfc-held.txt");
+                if (!File.Exists(marker) || OwnerAlive()) return;
+                string[] places = {
+                    Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\Fan\nbfc.exe")),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"NoteBook FanControl\nbfc.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NoteBook FanControl\nbfc.exe") };
+                foreach (string exe in places)
+                {
+                    if (!File.Exists(exe)) continue;
+                    bool ok = true;
+                    foreach (string a in new[] { "set --auto --fan 0", "set --auto --fan 1", "set --auto", "stop" })
+                    {
+                        ProcessStartInfo si = new ProcessStartInfo(exe, a); si.UseShellExecute = false; si.CreateNoWindow = true;
+                        using (Process p = Process.Start(si))
+                        {
+                            bool done = p.WaitForExit(15000);
+                            if (a == "set --auto" || a == "stop") ok &= done && p.ExitCode == 0;   // a one-fan notebook refuses --fan 1
+                        }
+                    }
+                    if (ok) File.Delete(marker);
+                    WriteLog("fans: NBFC returned to automatic (AnkhCore ended) " + (ok ? "ok" : "failed"));
+                    return;
+                }
+            }
+            catch (Exception e) { WriteLog("NBFC hand-back: " + e.Message); }
+        }
         static bool OwnerAlive()
         {
             try { return Process.GetProcessesByName("AnkhCore").Length > 0; } catch { return true; }
@@ -1040,6 +1180,19 @@ namespace AnkhSensors
                     sb.Append("FAN.").Append(fanIndex).Append(".CAPABILITY=vendor_readonly\n");
                     sb.Append("FAN.").Append(fanIndex).Append(".SOURCE=").Append(f.Source).Append("\n");
                     sb.Append("FAN.").Append(fanIndex).Append(".LIVE=").Append(liveness.IsLive(f.Source + ":" + f.Name) ? "1" : "0").Append("\n");
+                    fanIndex++;
+                }
+            if (fanIndex == 0 && EcFanBank.Watching)
+                for (int i = 0; i < EcFanBank.Engine.Fans.Count; ++i)
+                {
+                    float watched = -1; try { watched = EcFanBank.Engine.WatchPercent(i); } catch { }
+                    if (watched >= 0) liveness.Observe("EC watch:" + i, watched);
+                    sb.Append("FAN.").Append(fanIndex).Append(".NAME=").Append(Clean(EcFanBank.Engine.Fans[i].Name)).Append("\n");
+                    sb.Append("FAN.").Append(fanIndex).Append(".CONTROL=0\n");
+                    sb.Append("FAN.").Append(fanIndex).Append(".CAPABILITY=monitor_only\n");
+                    sb.Append("FAN.").Append(fanIndex).Append(".SOURCE=EC register (read only)\n");
+                    sb.Append("FAN.").Append(fanIndex).Append(".LIVE=").Append(liveness.IsLive("EC watch:" + i) ? "1" : "0").Append("\n");
+                    if (watched >= 0) sb.Append("FAN.").Append(fanIndex).Append(".PERCENT=").Append(watched.ToString("0", CultureInfo.InvariantCulture)).Append("\n");
                     fanIndex++;
                 }
             sb.Append("ECFAN.STATE=").Append(Clean(EcFanBank.State)).Append("\n");

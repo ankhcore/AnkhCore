@@ -1,5 +1,6 @@
 // Focused tests for base.h process and file primitives (normal build, harmless commands, %TEMP% only).
 // Build + run: tools\test_base.cmd
+#include "../src/eng_modsupdate.h"
 #include "base.h"
 #include "settings.h"
 #include "startup.h"
@@ -25,19 +26,62 @@
 #include "eng_updater.h"
 #include "eng_ugsession.h"
 #include "eng_updui.h"
+#include "eng_appupdate.h"
 #include "eng_proglist.h"
+#include "eng_swbackup.h"
+#include "eng_swdata.h"
+#include "eng_swpack.h"
 #include "eng_hwintel.h"
 #include "eng_devprofile.h"
 #include "eng_fanguard.h"
+#include "eng_notify.h"
+#include "eng_thermal.h"
+#include "eng_advisor.h"
+#include "eng_omega_prefs.h"
+#include "eng_net_inspector.h"
+#include "eng_crash_detective.h"
+#include "eng_health_trends.h"
+#include "eng_preset.h"
+#include "eng_smart_rules.h"
+#include "anubis_voice.h"
+#include "eng_wh_conflicts.h"
+#include "eng_dev_env.h"
 #include "eng_procintel.h"
 #include "nav_model.h"
+#include "cmd_palette.h"
+#include "orbit_model.h"
+#include "orbit_store.h"
+#include "orbit_math.h"
+#include "orbit_hotkey.h"
+#include "eng_clipboard.h"
+#include "clipboard_listener.h"
+#include "quick_bar.h"
+#include "eng_context.h"
+#include "eng_storage_radar.h"
+#include "eng_workspaces.h"
+#include "eng_watchdog.h"
 #include "eng_apps_manager.h"
 #include "eng_syscare.h"
 #include "eng_fansupport.h"
+#include "dash_layout.h"
+#include "hub_layout.h"
+#include "dash_model.h"
+#include "eng_cpu_hog.h"
+#include "eng_ramclean.h"
 #include "eng_procmgr.h"
 #include "eng_powertoys.h"
 #include "eng_ugbundle.h"
 #include "eng_afterdark.h"
+#include "eng_ai_assistant.h"
+#include "eng_win_ai.h"
+#include "eng_hunter.h"
+#include "eng_watch.h"
+#include "eng_hubcentre.h"
+#include "eng_detective.h"
+#include "eng_memory.h"
+#include "eng_profiles.h"
+#include "eng_screen.h"
+#include "eng_actions.h"
 #include <filesystem>
 #include <fstream>
 #include "eng_remnants.h"
@@ -53,7 +97,9 @@
 #include "journal_view.h"
 #include "toast_queue.h"
 #include "eng_fan.h"
+#include "eng_fancap.h"
 #include "eng_system.h"
+#include "ankpack.h"
 #include <cstdio>
 #include <set>
 #include <limits>
@@ -63,9 +109,34 @@
 #include <atomic>
 using namespace ak;
 static int fails = 0, passes = 0;
-static void Check(bool ok, const char* name) { if (ok) ++passes; else { ++fails; std::printf("FAIL  %s\n", name); } }
+// A crash must say where it happened: the last finished check and, with the .pdb beside the program, the call stack with source lines.
+#include <dbghelp.h>
+#include "../src/eng_anubis_client.h"
+#pragma comment(lib, "dbghelp.lib")
+static char g_lastCheck[512] = "(none)";
+static LONG WINAPI CrashReport(EXCEPTION_POINTERS* x) {
+    std::printf("CRASH 0x%08lx after %d passed, %d failed. Last finished check: %s\n", x->ExceptionRecord->ExceptionCode, passes, fails, g_lastCheck);
+    HANDLE proc = GetCurrentProcess(); SymSetOptions(SYMOPT_LOAD_LINES); SymInitialize(proc, nullptr, TRUE);
+    CONTEXT ctx = *x->ContextRecord; STACKFRAME64 f{};
+    f.AddrPC.Offset = ctx.Rip; f.AddrFrame.Offset = ctx.Rbp; f.AddrStack.Offset = ctx.Rsp; f.AddrPC.Mode = f.AddrFrame.Mode = f.AddrStack.Mode = AddrModeFlat;
+    for (int i = 0; i < 24 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, GetCurrentThread(), &f, &ctx, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; ++i) {
+        alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{}; SYMBOL_INFO* sym = reinterpret_cast<SYMBOL_INFO*>(buf); sym->SizeOfStruct = sizeof(SYMBOL_INFO); sym->MaxNameLen = 255;
+        DWORD64 off = 0; IMAGEHLP_LINE64 line{sizeof(line)}; DWORD col = 0;
+        const bool named = SymFromAddr(proc, f.AddrPC.Offset, &off, sym) != FALSE, lined = SymGetLineFromAddr64(proc, f.AddrPC.Offset, &col, &line) != FALSE;
+        std::printf("  #%d %s  %s:%lu\n", i, named ? sym->Name : "?", lined ? line.FileName : "?", lined ? line.LineNumber : 0);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+static void Check(bool ok, const char* name) { if (ok) ++passes; else { ++fails; std::printf("FAIL  %s\n", name); } strncpy_s(g_lastCheck, name, _TRUNCATE); }
 static void Check(bool ok, const std::string& name) { Check(ok, name.c_str()); }   // tests that put a measured number in their name
+// A scratch folder the unelevated test run can write to (the real data folder is admin-only on an installed PC).
+static std::wstring TestScratch(const wchar_t* name) {
+    wchar_t t[MAX_PATH]{}; GetTempPathW(MAX_PATH, t);
+    return std::wstring(t) + name + L"_" + std::to_wstring(GetCurrentProcessId());
+}
 int wmain(int argc, wchar_t** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // a redirected report must survive a crash
+    SetUnhandledExceptionFilter(CrashReport);
     if (argc > 1 && std::wcscmp(argv[1], L"--sleep-test") == 0) {
         Sleep(5000);
         return 0;
@@ -86,6 +157,70 @@ int wmain(int argc, wchar_t** argv) {
     Check(WriteAtomic(f, reinterpret_cast<const uint8_t*>(b.data()), b.size()) && ReadText(f) == b, "WriteAtomic replaces");
     Check(!FileExists(f + L".tmp"), "WriteAtomic leaves no temp file");
     DeleteFileW(f.c_str());
+    {   // 3.8.0: a writer that never loaded the file adds to it (Setup wiped every setting, fan limits included, until 3.8.0)
+        const std::wstring path = std::wstring(tmp) + L"ankhcore_test_unloaded_settings.json";
+        const std::string seed = "{ \"fan.mode\": 2, \"fan.minFloorPct\": 70, \"icons.activeTheme\": \"old\" }";
+        WriteAtomic(path, reinterpret_cast<const uint8_t*>(seed.data()), seed.size());
+        { Settings w; w.SetPathForTest(path); w.SetStr(L"icons.activeTheme", L"hud"); Check(w.Save(), "settings: an unloaded writer can save"); }
+        Settings r; r.SetPathForTest(path); r.Load();
+        Check(r.Int(L"fan.mode", 0, 0, 2) == 2 && r.Int(L"fan.minFloorPct", 0, 0, 100) == 70, "settings: an unloaded writer keeps the fan limits already in the file");
+        Check(r.Str(L"icons.activeTheme", L"") == L"hud", "settings: what the unloaded writer set wins");
+        const std::string broken = "{ not json";
+        WriteAtomic(path, reinterpret_cast<const uint8_t*>(broken.data()), broken.size());
+        { Settings w; w.SetPathForTest(path); w.SetStr(L"icons.activeTheme", L"hud"); Check(!w.Save() && ReadText(path) == broken, "settings: an unloaded writer never overwrites a file it cannot parse"); }
+        DeleteFileW(path.c_str()); DeleteFileW((path + L".pre-migration-v0").c_str());
+    }
+    {   // 3.8: the Dashboard board and a circle dragged anywhere
+        Check(DashBoardParse(L"").size() == DashBoardDefault().size() && DashBoardParse(L"-").empty(), "board: never chosen = default; everything removed stays empty");
+        const auto v = DashBoardParse(L"5:1,0:2,5:3,99:1,x:2,6:1,2:9");
+        Check(v.size() == 4 && v[0].id == DbCircle && v[1].span == 2 && v[2].id == DbMonitors && v[2].span == 3 && v[3].span == 3, "board: saved order kept; duplicates, unknown ids and damage skipped; widths clamped");
+        Check(DashBoardParse(DashBoardText(v)).size() == 4 && DashBoardText({}) == L"-", "board: text round trip");
+        const auto moved = DashBoardMove(v, 0, 2);
+        Check(moved[2].id == DbCircle && moved[0].id == DbTelemetry && DashBoardMove(v, 9, 0).size() == 4 && DashBoardMove(v, 0, 99)[3].id == DbCircle, "board: move");
+        Check(DashBoardToggle(v, DbCircle).size() == 3 && DashBoardToggle(v, DbHealth).back().id == DbHealth, "board: remove and add");
+        const auto wa = DashBoardWithAnubis(v);
+        {   // 3.8.1: the Smart Card services are never offered (dongles and PC/SC readers break), the other entries are still there
+            bool card = false, fax = false;
+            for (const auto& d : Services()) { const std::wstring n = d.name; card = card || n == L"SCardSvr" || n == L"ScDeviceEnum" || n == L"SCPolicySvc"; fax = fax || n == L"Fax"; }
+            Check(!card && fax && Services().size() == 19, "services: the Smart Card services are not in the list (19 left)");
+            RegisterSystemUndo();
+            Check(UndoHandlers().count(L"SVC") == 1, "services: the SVC undo handler stays, so old journal entries can still be undone");
+        }
+        Check(DashClampSpan(DbAnubis, 1) == 2 && DashClampSpan(DbAnubis, 3) == 3 && DashClampSpan(DbDevices, 1) == 1, "board: the Anubis card (chat + watch panel) is at least two thirds wide");
+        Check(wa.front().id == DbAnubis && wa.front().span == 3 && wa.size() == v.size() + 1 && DashBoardWithAnubis(wa).size() == wa.size() && DashBoardParse(DashBoardText(wa)).front().id == DbAnubis, "board: the Anubis card joins the top of a saved board once");
+        {
+            CpuHogTracker t;
+            const std::vector<CpuHogSample> busy = {{7, L"game.exe", 55.0}, {8, L"idle.exe", 3.0}};
+            bool early = false; for (int k = 0; k < 6; ++k) early = early || t.Feed(busy, 1000 + k * 10000ull).pid != 0;
+            Check(!early && t.Feed(busy, 61000).pid == 7, "processor: a program is mentioned only after a whole minute above the limit");
+            Check(t.Feed(busy, 71000).pid == 0, "processor: not mentioned again right away");
+            CpuHogTracker u; for (int k = 0; k < 4; ++k) u.Feed(busy, 1000 + k * 10000ull);
+            u.Feed({{7, L"game.exe", 10.0}}, 41000); bool again = false; for (int k = 5; k < 10; ++k) again = again || u.Feed(busy, 1000 + k * 10000ull).pid != 0;
+            Check(!again, "processor: one calm reading starts the minute again");
+            CpuHogTracker v; v.Feed(busy, 1000); Check(v.Feed(busy, 600000).pid == 0, "processor: a gap (sleep) carries no minute over");
+        }
+        const auto cells = DashBoardPack({{DbTelemetry, 2}, {DbDevices, 2}, {DbCircle, 1}, {DbStudio, 1}}, false);
+        Check(cells.size() == 4 && cells[0].row == 0 && cells[0].span == 3 && cells[1].row == 1 && cells[2].row == 1 && cells[2].col == 2 && cells[3].row == 2 && cells[3].span == 3, "board: rows fill and the last card of a row widens, so there is no hole");
+        const auto def = DashBoardPack(DashBoardDefault(), false);
+        Check(DashBoardDefault()[def[0].item].id == DbAnubis && def[0].span == 2 && DashBoardDefault()[def[1].item].id == DbCircle && def[1].col == 2 && def[1].row == 0, "board: the default is the Anubis chat with the circle beside it, then the readings row");
+        bool narrow = true; for (const auto& c2 : DashBoardPack(DashBoardDefault(), true)) narrow = narrow && c2.span == 3 && c2.col == 0;
+        Check(narrow, "board: a narrow window gives each card its own row");
+        const HubPoint top0 = HubFreePoint({600, 450}, 1200, 900, 50, 200, 70, 60, 0, 10);
+        Check(top0.x == 600 && top0.y == 250, "free circle: room all around = a full ring from the top");
+        bool inside = true, apart = true;
+        for (const HubPoint at : {HubPoint{50, 860}, HubPoint{1150, 860}, HubPoint{600, 870}, HubPoint{40, 450}, HubPoint{1160, 100}}) {
+            std::vector<HubPoint> seen;
+            for (int i = 0; i < 11; ++i) {
+                const HubPoint p = HubFreePoint(at, 1200, 900, 50, 200, 70, 60, i, 11);
+                inside = inside && p.x >= 30 && p.x <= 1170 && p.y >= 60 && p.y <= 870;
+                for (const auto& o : seen) apart = apart && (std::abs(o.x - p.x) >= 100 || std::abs(o.y - p.y) >= 70);
+                apart = apart && (std::abs(at.x - p.x) >= 60 || std::abs(at.y - p.y) >= 40);
+                seen.push_back(p);
+            }
+        }
+        Check(inside, "free circle: at an edge or a corner every menu button stays inside the window");
+        Check(apart, "free circle: the buttons never overlap each other or the circle");
+    }
     // settings store (parser, validation, unknown keys)
     Settings s;
     Check(s.LoadFromText(L"{ \"sidebar.width\": 170, \"sidebar.clickThrough\": true, \"name\": \"A \\\"q\\\" \\u00e9\", \"future.key\": [1] }") == false,
@@ -101,8 +236,8 @@ int wmain(int argc, wchar_t** argv) {
         Settings fresh;
         fresh.LoadFromText(L"{ \"settings.version\": 1, \"wallpaper.intervalMin\": 360 }");   // a migration alone is still a fresh look
         const int n = ApplyAppearanceProfileOnce(fresh);
-        Check(n > 20 && fresh.Int(L"appearance.tint", 0, 0, 100) == 47 && fresh.Str(L"appearance.theme", L"") == L"neutral-glass" &&
-              fresh.Int(L"sidebar.width", 0, 0, 1000) == 210 && fresh.Bool(L"appearance.glassDefaults28", false) && fresh.Has(L"appearance.profile"),
+        Check(n > 20 && fresh.Int(L"appearance.tint", 0, 0, 100) == 5 && fresh.Str(L"appearance.theme", L"") == L"aether-glass" && fresh.Int(L"dashboard.monitors", 9, 0, 8191) == 0 && fresh.Str(L"dashboard.board", L"") == L"7:2,5:1,0:1,9:1,4:1,1:1,2:1,3:1,6:3,8:2" && fresh.Int(L"nav.hubPos", 0, 0, 3) == 1 &&
+              fresh.Int(L"sidebar.width", 0, 0, 1000) == 170 && fresh.Bool(L"appearance.glassDefaults28", false) && fresh.Has(L"appearance.profile"),
               "appearance profile: a new installation gets the owner's portable look (theme, glass tint, Sidebar look)");
         Check(ApplyAppearanceProfileOnce(fresh) == 0, "appearance profile: it is decided once; a second start writes nothing");
         fresh.SetInt(L"appearance.tint", 60);
@@ -112,21 +247,21 @@ int wmain(int argc, wchar_t** argv) {
         Settings old1; old1.LoadFromText(L"{ \"appearance.tint\": 70, \"sidebar.width\": 222, \"nav.layout\": 1 }");
         const size_t before = old1.Count();
         Check(ApplyAppearanceProfileOnce(old1) == 0 && old1.Int(L"appearance.tint", 0, 0, 100) == 70 && old1.Int(L"sidebar.width", 0, 0, 1000) == 222 &&
-              old1.Int(L"nav.layout", 0, 0, 9) == 1 && old1.Count() == before + 1 && old1.Str(L"appearance.profile", L"") == L"2.9.5-existing-kept",
+              old1.Int(L"nav.layout", 0, 0, 9) == 1 && old1.Count() == before + 1 && old1.Str(L"appearance.profile", L"") == L"4.0-existing-kept",
               "appearance profile: an existing user's settings survive an upgrade untouched (only the decision marker is added)");
         Settings old2; old2.LoadFromText(L"{ \"sidebar.opacity\": 90 }");
         Check(ApplyAppearanceProfileOnce(old2) == 0 && old2.Int(L"sidebar.opacity", 0, 0, 100) == 90 && !old2.Has(L"appearance.theme"),
               "appearance profile: a Sidebar-only customisation also counts as an existing user");
 
         bool portable = true; std::vector<std::pair<std::wstring, std::wstring>> sb;
-        const wchar_t* denied[] = {L"sidebar.monitor", L"sidebar.importedFrom", L"sidebar.prevLayer", L"cursors.firstRunInitDone", L"nav.page", L"mini.x", L"mini.y", L"mini.enabled", L"icons.activeThemePath", L"fan.nbfcConfig", L"upd.skipAlways"};
+        const wchar_t* denied[] = {L"sidebar.monitor", L"sidebar.importedFrom", L"sidebar.prevLayer", L"cursors.firstRunInitDone", L"nav.page", L"mini.x", L"mini.y", L"mini.enabled", L"icons.activeThemePath", L"fan.nbfcConfig", L"upd.skipAlways", L"fan.mode", L"fan.minFloorPct", L"fan.manualPct", L"fan.lastActiveMode", L"fan.maxCapPct"};
         for (const auto& e : AppearanceProfile()) {
             const std::wstring k = e.key, v = e.value;
             for (const wchar_t* d : denied) if (k == d) portable = false;
             if (v.find(L'\\') != std::wstring::npos || v.find(L'/') != std::wstring::npos || v.find(L"DISPLAY") != std::wstring::npos || v.find(L'@') != std::wstring::npos) portable = false;
-            if (!(k.rfind(L"appearance.", 0) == 0 || k.rfind(L"sidebar.", 0) == 0 || k.rfind(L"mini.", 0) == 0 || k.rfind(L"nav.", 0) == 0 || k.rfind(L"candy.", 0) == 0 || k.rfind(L"alert.", 0) == 0 || k.rfind(L"monitor", 0) == 0 || k.rfind(L"wallpaper.", 0) == 0 || k.rfind(L"wh.cat.", 0) == 0 || k == L"profile.active" || k == L"backup.kind")) portable = false;
+            if (!(k.rfind(L"appearance.", 0) == 0 || k.rfind(L"sidebar.", 0) == 0 || k.rfind(L"mini.", 0) == 0 || k.rfind(L"nav.", 0) == 0 || k.rfind(L"candy.", 0) == 0 || k.rfind(L"alert.", 0) == 0 || k.rfind(L"monitor", 0) == 0 || k.rfind(L"wallpaper.", 0) == 0 || k.rfind(L"wh.cat.", 0) == 0 || k.rfind(L"dashboard.", 0) == 0 || k == L"profile.active" || k == L"backup.kind")) portable = false;
             const bool behaviour = k == L"sidebar.enabled" || k == L"sidebar.autoHide" || k == L"sidebar.clickThrough" || k == L"sidebar.locked" || k == L"sidebar.edge" || k == L"sidebar.reserve" || k == L"sidebar.layer" || k == L"sidebar.preset";   // 2.10: the owner's behaviour too
-            if (k.rfind(L"sidebar.", 0) == 0 && !behaviour) sb.push_back({k, v});
+            if (k.rfind(L"sidebar.", 0) == 0 && k.rfind(L"sidebar.profile.", 0) != 0 && !behaviour) sb.push_back({k, v});
         }
         Check(portable, "appearance profile: appearance values only; no path, monitor, position, account or device value and no behaviour switch");
         bool known = true; for (const auto& kv : sb) { bool f = false; for (const auto& pk : SbProfileKeys()) if (kv.first == pk.key) f = true; known = known && f; }
@@ -408,7 +543,7 @@ int wmain(int argc, wchar_t** argv) {
         Check(!ParseVer(L"").valid && !ParseVer(L"2").valid && !ParseVer(L"2.x").valid && !ParseVer(L"2.5.").valid && !ParseVer(L" 2.5").valid, "install: malformed versions are invalid");
         Check(CompareVer(v22, v25) < 0 && CompareVer(v25, v250) == 0 && CompareVer(v26, v25) > 0, "install: version order");
         const Ver p1 = ParseVer(L"2.5.0.1"), p2 = ParseVer(L"2.5.0.2");
-        Check(p1.valid && p1.build == 1 && CompareVer(v25, p1) < 0 && CompareVer(ParseVer(L"2.5"), p1) < 0 && CompareVer(p1, p2) < 0 && CompareVer(p2, v26) < 0 && CompareVer(ParseVer(L"2.11.0.0"), ParseVer(kVersion)) == 0 && CompareVer(p2, ParseVer(kVersion)) < 0 && CompareVer(p1, ParseVer(kVersion)) < 0,
+        Check(p1.valid && p1.build == 1 && CompareVer(v25, p1) < 0 && CompareVer(ParseVer(L"2.5"), p1) < 0 && CompareVer(p1, p2) < 0 && CompareVer(p2, v26) < 0 && CompareVer(ParseVer(L"4.0.2.0"), ParseVer(kVersion)) == 0 && CompareVer(p2, ParseVer(kVersion)) < 0 && CompareVer(p1, ParseVer(kVersion)) < 0,
               "install: the fourth part is the build; a preview is newer than the plain version and older than the next one; this build (Preview 2.1) is newer than Preview 1 and Preview 2");
         Check(VerText(p1) == L"2.5.0.1" && VerText(v25) == L"2.5.0" && !ParseVer(L"2.5.0.1.9").valid && !ParseVer(L"2.5.0.1 ").valid && !ParseVer(L"2.5.0.x").valid, "install: version text keeps the build; a fifth part or trailing text is invalid");
         Check(PlanKind(true, v25, p1) == InstallKind::Upgrade && PlanKind(true, p1, p1) == InstallKind::Repair && PlanKind(true, p2, p1) == InstallKind::Downgrade && PlanKind(true, v22, p1) == InstallKind::Upgrade && PlanKind(false, Ver{}, p1) == InstallKind::Fresh,
@@ -918,11 +1053,11 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& pk : IconPacks()) { unique = unique && ids.insert(pk.id).second && names.insert(std::wstring(pk.name) + L"|" + pk.variant).second; }
             Check(added && unique && FindPack(L"hud-machine-blue") == FindPack(L"hud"), "icons: the seven new 7TSP packs are registered once; HUD Machine Blue is not duplicated; no id or name repeats");
         }
-        Check(IconPacks().size() == 18 && FindPack(L"bigsur-dark") != nullptr && FindPack(L"candy") != nullptr &&
+        Check(IconPacks().size() == 17 && FindPack(L"bigsur-dark") != nullptr && FindPack(L"candy") != nullptr &&
               FindPack(L"pear-blue-dark") != nullptr && FindPack(L"alienware-invader") != nullptr &&
-              FindPack(L"alienware-eclipse") != nullptr && FindPack(L"hud-machine-blue") != nullptr &&
-              !FindPack(L"bigsur-dark")->partial && FindPack(L"magnum")->partial && FindPack(L"hud")->partial && FindPack(L"alienware-eclipse")->partial,
-              "icons: all 18 prebuilt themes are registered with supported vs partial metadata");
+              FindPack(L"alienware-eclipse") == nullptr && FindPack(L"hud-machine-blue") != nullptr &&
+              !FindPack(L"bigsur-dark")->partial && FindPack(L"magnum")->partial && FindPack(L"hud")->partial,
+              "icons: all 17 prebuilt themes are registered with supported vs partial metadata; the withdrawn one is not offered");
 
         // Pure themePaths settings extraction and planning
         JVal sObj;
@@ -1011,7 +1146,7 @@ int wmain(int argc, wchar_t** argv) {
                 const std::wstring pDir = L"D:\\Ankhcore\\release-inputs\\icon-themes\\IconThemes\\" + IconThemeFolderName(pk.id);
                 if (ValidateIconThemeDir(pDir)) ++allValid;
             }
-            Check(allValid == 18, "icons: all 18 prebuilt icon themes pass ValidateIconThemeDir");
+            Check(allValid == 17, "icons: all 17 prebuilt icon themes pass ValidateIconThemeDir");
             Check(FileExists(L"D:\\Ankhcore\\release-inputs\\icon-themes\\IconThemes\\candy\\preview.png") && IconThemeQuickCheck(L"D:\\Ankhcore\\release-inputs\\icon-themes\\IconThemes\\candy").preview.find(L"preview.png") != std::wstring::npos,
                   "icons: the Candy theme carries its preview picture and the status check finds it");
         }
@@ -2140,6 +2275,21 @@ int wmain(int argc, wchar_t** argv) {
         Check(!WhMerge(cur, {{"nope", WhMakeNum(1)}}, merged, err) && err.find(L"nope") != std::wstring::npos, "wh merge: a key the mod does not have is refused, never invented");
         JVal round; const std::string js = WhFlatToJson(cur); WhFlat back; JVal rd;
         Check(JsonParse(js, round) && round.Is(JVal::Obj) && round.keys.size() == 4 && round.Get("label")->s == cur[1].second.s && round.Get("radius")->n == 12, "wh json: the settings are written as JSON that reads back to the same values (quotes, backslash, newline, accents)");
+        {
+            const std::string dockShow = R"({"initialSettings":[{"key":"AnimationType","value":0,"name":"Animation Curve"},{"key":"HoverStyle","value":2,"name":"Hover animation style"},{"key":"IdleAnimationMode","value":1,"name":"Idle hover animation"},{"key":"ExcludeSystemButtonsMode","value":0,"name":"Exclude system buttons"}]})";
+            JVal dockDoc; std::vector<WhSettingDef> dockDefs; std::wstring dockErr;
+            Check(JsonParse(dockShow, dockDoc) && WhParseSchema(dockDoc, dockDefs, dockErr), "wh control map: taskbar-dock-animation-plus schema parses");
+            WhApplyModControlMap("local@taskbar-dock-animation-plus", dockDefs);
+            auto findDock = [&](const char* path) -> const WhSettingDef* { for (const auto& x : dockDefs) if (x.path == path) return &x; return nullptr; };
+            const WhSettingDef* hs = findDock("HoverStyle");
+            const WhSettingDef* iam = findDock("IdleAnimationMode");
+            JVal parsedNum; std::wstring pErr;
+            Check(hs && hs->kind == WhKind::Enum && hs->enumIsInt && hs->options.size() == 3 &&
+                  iam && iam->kind == WhKind::Enum && iam->enumIsInt && iam->options.size() == 5 &&
+                  WhParseInput(*hs, "1", parsedNum, pErr) && parsedNum.Is(JVal::Num) && parsedNum.n == 1 &&
+                  !WhParseInput(*hs, "9", parsedNum, pErr),
+                  "wh control map: HoverStyle and IdleAnimationMode map to integer-backed Enums with valid numeric output");
+        }
     }
     {   // FT-C02: staged changes and the Apply transaction
         WhStage st; Check(st.Empty() && st.Count() == 0, "wh stage: starts empty");
@@ -2860,6 +3010,71 @@ int wmain(int argc, wchar_t** argv) {
               ComputeAutoFloorTargetPct(60, 92.0, 60.0, false) == 100 &&
               ComputeAutoFloorTargetPct(60, 50.0, 50.0, true) == 100,
               "2.5.1 fan: Auto+Minimum Floor keeps >=60%, scales up with thermal demand, returns to 60%, and never blocks thermal override");
+        {   // 3.0.5: minimum + maximum with staged thermal safety (eng_fancap.h); one reading per second
+            struct Sim {
+                FanCapState s; int lo = 50, hi = 75; uint64_t t = 1000, seq = 0;
+                FanCapDecision run(double temp, int seconds) { FanCapDecision d; for (int i = 0; i < seconds; ++i) { t += 1000; d = FanCapTick(s, lo, hi, temp, ++seq, t); } return d; }
+            };
+            Sim a; Check(a.run(60, 15).pct == 50, "fancap: a cool PC stays at the minimum");
+            int peak = 0; for (int i = 0; i < 12; ++i) peak = std::max(peak, a.run(93, 1).pct);
+            Check(peak <= 75 && !a.s.lifted, "fancap: a 12 s Turbo spike at 93 C never passes the maximum");
+            a.run(60, 40); Check(a.run(60, 1).pct == 50, "fancap: back to the minimum after the spike");
+            Sim one; one.run(60, 15); Check(one.run(99, 1).pct <= 75 && one.run(70, 1).pct <= 75, "fancap: one reading at 99 C does not pass the maximum");
+            Sim b; b.run(60, 15); FanCapDecision d = b.run(92, 19); Check(d.pct <= 75 && d.reason == FanCapReason::Normal, "fancap: 19 s of 92 C keeps the maximum");
+            d = b.run(92, 150); Check(d.pct <= 75 && d.reason == FanCapReason::Normal && !b.s.lifted, "fancap: even minutes of 92 C keep the maximum");
+            d = b.run(98, 20); Check(d.pct <= 75 && !b.s.lifted, "fancap: 19 s held at 97 C or more keep the maximum");
+            d = b.run(98, 2); Check(d.pct == 100 && d.reason == FanCapReason::Critical, "fancap: 20 s held at 97 C or more lift the maximum to 100%");
+            d = b.run(80, 25); Check(d.reason == FanCapReason::Lifted, "fancap: still lifted before 30 s below 82 C");
+            d = b.run(80, 10); Check(d.reason == FanCapReason::Normal && d.pct <= 75, "fancap: 30 s below 82 C brings the maximum back");
+            {
+                Sim mv; mv.run(60, 15); int top = 0;
+                for (int k = 0; k < 10; ++k) { top = std::max(top, mv.run(99, 15).pct); top = std::max(top, mv.run(96, 1).pct); }
+                Check(top <= 75 && !mv.s.lifted, "fancap: a temperature that keeps dipping under 97 C never lifts the maximum");
+                Sim gap; gap.run(60, 15); gap.run(98, 15); gap.run(-1, 2); FanCapDecision g2 = gap.run(98, 15);
+                Check(g2.pct <= 75 && !gap.s.lifted, "fancap: a gap in the readings starts the 20 s again");
+                Sim late; late.run(60, 15); late.run(98, 5); late.t += 60000; g2 = late.run(98, 1);
+                Check(g2.pct <= 75 && !late.s.lifted, "fancap: time nobody measured (sleep) does not count");
+            }
+            Sim c; c.run(60, 15); d = c.run(98, 21); Check(d.pct == 100 && d.reason == FanCapReason::Critical, "fancap: held at 98 C -> 100% after 20 s");
+            d = c.run(96, 59); Check(d.action == FanCapAction::Send && d.pct == 100, "fancap: under a minute of 95 C at 100% stays with AnkhCore");
+            d = c.run(96, 5); Check(d.action == FanCapAction::HandBack && d.reason == FanCapReason::TooHot, "fancap: still 95 C after a minute at 100% -> BIOS");
+            d = c.run(85, 60); Check(d.action == FanCapAction::HandBack, "fancap: the BIOS keeps the fans while still warm");
+            d = c.run(70, 31); Check(d.action == FanCapAction::Send && d.pct <= 75, "fancap: control returns after 30 s below 82 C, inside the limits");
+            Sim n; n.run(60, 15); d = n.run(-1, 9); Check(d.action == FanCapAction::Wait, "fancap: a short reading gap keeps the last command");
+            d = n.run(-1, 2); Check(d.action == FanCapAction::HandBack && d.reason == FanCapReason::NoReading, "fancap: 10 s without a reading -> BIOS");
+            d = n.run(60, 1); Check(d.action == FanCapAction::Send && d.pct == 50, "fancap: readings back -> the limits are active again");
+            Sim w; d = w.run(-1, 9); Check(d.action == FanCapAction::Wait, "fancap: nothing is sent before the first reading");
+            d = w.run(-1, 3); Check(d.action == FanCapAction::HandBack, "fancap: no reading at all -> BIOS");
+            Sim r; r.hi = 100; r.run(60, 15); const int p1 = r.run(80, 3).pct, p2 = r.run(80, 3).pct;
+            Check(p1 <= 60 && p2 - p1 <= 2 * kFanRampUpPct, "fancap: without a maximum the speed still rises in steps");
+            {   // 3.8.1 smoothing: a temperature that swings every few seconds does not make the fans hunt
+                Sim j; j.lo = 40; j.hi = 100; j.run(70, 20);
+                int low = 100, high = 0, biggest = 0, last = j.s.current;
+                for (int k = 0; k < 20; ++k) for (const double t : {76.0, 64.0}) for (int sec = 0; sec < 4; ++sec) {
+                    const int now = j.run(t, 1).pct; low = std::min(low, now); high = std::max(high, now); biggest = std::max(biggest, std::abs(now - last)); last = now;
+                }
+                Check(high - low <= 6 && biggest <= kFanSoftUpPct, "fancap: temperature swinging 64-76 C every 4 s moves the fans 6% at most, in small steps");
+                Sim g; g.lo = 40; g.hi = 100; g.run(60, 15); int step = 0, prev = g.s.current;
+                for (int k = 0; k < 30; ++k) { const int now = g.run(80, 1).pct; step = std::max(step, now - prev); prev = now; }
+                Check(step <= kFanSoftUpPct && prev >= 80, "fancap: below 88 C a real rise glides up and still arrives");
+                int held = prev; for (int k = 0; k < 6; ++k) held = g.run(62, 1).pct;
+                Check(held == prev, "fancap: the fans wait before slowing down");
+                for (int k = 0; k < 60; ++k) held = g.run(62, 1).pct;
+                Check(held <= FanCapCurvePct(62.0) + kFanHysteresisPct, "fancap: and then they come down");
+            }
+            Sim f; f.lo = f.hi = 60; f.run(60, 5); Check(f.run(88, 15).pct == 60, "fancap: minimum = maximum holds one speed");
+            Sim low; low.run(80, 15); low.hi = 60; Check(low.run(80, 1).pct == 60, "fancap: a lowered maximum applies at once");
+            Check(FanCapClampMax(45, 70) == 70 && FanCapClampMax(120, 50) == 100 && FanCapClampMin(10) == 40 && FanCapInitialPct(50, 75, 93.0) == 75 && FanCapInitialPct(50, 75, 98.0) == 75,
+                  "fancap: limits are clamped and the first command respects them");
+        }
+        Check(SbFanOrder({L"Right fan", L"Left Fan"}) == std::vector<size_t>({1, 0}) && SbFanOrder({L"CPU Fan", L"GPU Fan"}) == std::vector<size_t>({0, 1}),
+              "sidebar: the left fan is drawn on the left; other names keep their order");
+        {
+            int late = 0;
+            Check(!FanHeldStaleTick(late, true, 61000) && !FanHeldStaleTick(late, true, 66000) && FanHeldStaleTick(late, true, 71000), "fan guard: a window silent for a minute (3 late checks) hands the fans back");
+            late = 0; FanHeldStaleTick(late, true, 600000); Check(!FanHeldStaleTick(late, true, 2000) && late == 0 && !FanHeldStaleTick(late, false, 600000),
+                "fan guard: one late check after sleep, or no held fans, does nothing");
+        }
         // Manual Fixed Speed sequence: 60% -> 75% -> Automatic + hardware-rejection fallback + bounds
         std::vector<std::wstring> manCmds;
         auto mockOk = [&](const std::wstring& args, std::wstring& out) { manCmds.push_back(args); out = L"ok"; return true; };
@@ -2981,10 +3196,26 @@ int wmain(int argc, wchar_t** argv) {
               "theme: Windows Glass is the default, neutral-toned surfaces (no blue/purple tint; only the accent follows Windows), with 5-tier glass depth hierarchy");
         {   // 2.9.5 Task 2: the glass is 20 % more transparent, readable, still ordered
             auto closeTo = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
-            Check(closeTo(surfL.alpha, 0.60f * 0.80f) && closeTo(elevL.alpha, 0.74f * 0.80f) && closeTo(interL.alpha, 0.72f * 0.80f) && closeTo(bgL.alpha, 0.78f * 0.80f),
-                  "glass 2.9.5: panel, elevated, interactive and background layers keep 80 % of their old opacity (20 % more transparent)");
+            Check(closeTo(surfL.alpha, 0.76f * 0.80f) && closeTo(elevL.alpha, 0.80f * 0.80f) && closeTo(interL.alpha, 0.72f * 0.80f) && closeTo(bgL.alpha, 0.78f * 0.80f),
+                  "glass 2.9.5: panel, elevated, interactive and background layers keep 80 % of their listed opacity (4.0: panel 0.76 and elevated 0.80 for card legibility)");
             Check(overL.alpha >= 0.80f && overL.alpha < 0.90f && surfL.alpha >= 0.40f && surfL.alpha < elevL.alpha,
                   "glass 2.9.5: pop-up overlays stay at least 80 % opaque and panels at least 40 % (readability floor), layer order kept");
+        }
+        {   // 3.0.4+ Anubis HUD theme & Ctrl+K Command Palette pure index tests
+            const ThemeSpec hud = ThemeById(L"anubis-hud");
+            Check(wcscmp(hud.id, L"anubis-hud") == 0 && wcsstr(hud.name, L"Anubis HUD") != nullptr && hud.isHud && !hud.isClassic &&
+                  GetBValue(hud.accent) > GetRValue(hud.accent) && GetGValue(hud.ok) > GetRValue(hud.ok),
+                  "theme 2027: Anubis HUD theme is registered with isHud=true and electric-cyan/emerald HUD tokens");
+            std::vector<CmdEntry> cmds = {
+                {CmdKind::Page, PDashboard, L"Dashboard", L"Live status", L"dashboard overview", L"\xE80F"},
+                {CmdKind::Page, PSoftBackup, L"Software Backup", L"Recovery > Back up installed programs", L"software backup restore 3.0.4", L"\xE8B7"},
+                {CmdKind::Action, 100, L"Theme: Switch to Anubis HUD", L"J.A.R.V.I.S. style", L"theme hud anubis jarvis", L"\xE771"}
+            };
+            const auto f1 = CmdFilter(cmds, L"backup");
+            const auto f2 = CmdFilter(cmds, L"jarvis hud");
+            Check(f1.size() == 1 && f1[0].id == PSoftBackup && f2.size() == 1 && f2[0].id == 100 &&
+                  CmdMoveSelection(0, -1, 3) == 2 && CmdMoveSelection(2, 1, 3) == 0,
+                  "cmd_palette: Ctrl+K fuzzy filter matches multi-token queries and wraps selection cleanly");
         }
         // Dual Theme switching: Neutral Glass <-> Classic AnkhCore + Footer (col::overlay) unification
         const ThemeSpec cl = ThemeById(L"classic");
@@ -3071,8 +3302,8 @@ int wmain(int argc, wchar_t** argv) {
               b30.active && b30.expired && b30.daysRemaining == 0 &&
               bTamper.active && bTamper.expired && bTamper.clockTampered &&
               !bOff.active && !bOff.expired &&
-              FormatBetaVersionLabel(30, true) == L"2.11 Beta \x00B7 30d left" &&
-              FormatBetaVersionLabel(1, false) == L"2.11 Beta (1 / 30 days left)",
+              FormatBetaVersionLabel(30, true) == L"4.0.2.0 Beta \x00B7 30d left" &&
+              FormatBetaVersionLabel(1, false) == L"4.0.2.0 Beta (1 / 30 days left)",
               "beta: 30-day trial tracks remaining days, expires at day 30, and detects clock rollback");
     }
     {   // ---- SecureUxTheme missing/corrupted detection & Check & repair restoration
@@ -3258,6 +3489,9 @@ int wmain(int argc, wchar_t** argv) {
 
         // 7. Windhawk grouped collapsible mod categories
         Check(ClassifyWindhawkModCategory(L"local@anubis-windows-animations", L"Anubis Windows Animations") == WhModCategory::Effects &&
+              ClassifyWindhawkModCategory(L"local@taskbar-dock-animation-plus", L"Taskbar Dock Animation Plus") == WhModCategory::Effects &&
+              WhIsModifiedByAnkhCore(L"file-operation-styler") && WhIsModifiedByAnkhCore(L"local@wobbly-windows") && WhIsModifiedByAnkhCore(L"local@dynamic-island-for-windows") &&
+              WhIsModifiedByAnkhCore(L"local@icon-resource-redirect") && WhIsModifiedByAnkhCore(L"windows-11-file-explorer-styler") && !WhIsModifiedByAnkhCore(L"mouse-trail") &&
               ClassifyWindhawkModCategory(L"mouse-trail", L"Mouse Trail") == WhModCategory::Effects &&
               ClassifyWindhawkModCategory(L"local@translucent-windows", L"Translucent Windows") == WhModCategory::TransparencyGlass &&
               ClassifyWindhawkModCategory(L"windows-11-file-explorer-styler", L"Windows 11 File Explorer Styler") == WhModCategory::ExplorerDesktop &&
@@ -3445,10 +3679,13 @@ int wmain(int argc, wchar_t** argv) {
         {
             const AcbRoots rt = freshRoots(L"rp_lock", true);
             HANDLE hold = CreateFileW((rt.appdata + L"\\settings.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            // An elevated token reads through the lock (backup semantics), so the set-up is only valid where the lock is really enforced.
+            std::vector<uint8_t> probe; const bool lockEnforced = hold != INVALID_HANDLE_VALUE && !ReadAll(rt.appdata + L"\\settings.json", probe);
             const AcbRecoveryPointResult rp = AcbCreateVerifiedRecoveryPoint(rt, L"locked", false);
             if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
             Check(hold != INVALID_HANDLE_VALUE, "upd1 rp: test set-up held settings.json open");
-            Check(!rp.ok && rp.error.find(L"could not be copied") != std::wstring::npos, "upd1 rp: an existing settings.json that cannot be copied is a failure, never a silent empty point");
+            if (lockEnforced) Check(!rp.ok && rp.error.find(L"could not be copied") != std::wstring::npos, "upd1 rp: an existing settings.json that cannot be copied is a failure, never a silent empty point");
+            else { std::printf("SKIP  upd1 rp: the exclusive lock is not enforced for this (elevated) process, so the unreadable-file case cannot be set up here\n"); Check(!rp.ok, "upd1 rp: even with the lock bypassed, a point that cannot be sealed is never reported as ok"); }
         }
         {   // [S3] a verifier must not call a point with nothing saved "verified"
             const AcbRoots rt = freshRoots(L"rp_empty", true);
@@ -5810,7 +6047,61 @@ int wmain(int argc, wchar_t** argv) {
         Check(std::wstring(kTaskName) == L"\\AnkhCore\\Launch" && std::wstring(kStartupTaskName) == L"AnkhCore\\Startup", "naming: the scheduled task identifiers are unchanged");
         Check(std::wstring(kRunOnceValue) == L"AnkhCoreTheme", "naming: the RunOnce value is unchanged");
         Check(UgPrivatePipeName(L"C:\\x", L"u").rfind(L"AnkhCore.UniGetUI.", 0) == 0, "naming: the updater's private pipe prefix is unchanged");
-        Check(std::wstring(kVersion) == L"2.11.0.0", "naming: the numeric version the setup compares is 2.10.0 (the 2.10 beta, owner decision 2026-11-19)");
+        Check(std::wstring(kVersion) == L"4.0.2.0", "naming: the numeric version the setup compares is 4.0.2.0");
+        {   // 4.0.1.2: signature, resume, update pack, mod settings, questions
+            std::vector<uint8_t> priv, pub, priv2, pub2; std::string sig;
+            const std::string text = AuSigText("v4.0.1.3", std::string(64, 'a'), "");
+            Check(AuKeyGen(priv, pub) && AuKeyGen(priv2, pub2) && AuSign(priv, text, sig) && AuVerify(pub.data(), text, sig + "\n"), "4.0.1.2 sig: a signature made with the key verifies");
+            Check(!AuVerify(pub2.data(), text, sig) && !AuVerify(pub.data(), AuSigText("v4.0.1.4", std::string(64, 'a'), ""), sig) &&
+                  !AuVerify(pub.data(), AuSigText("v4.0.1.3", std::string(64, 'a'), std::string(64, 'b')), sig) && !AuVerify(pub.data(), text, "zz"), "4.0.1.2 sig: another key, tag or file, or damage, is refused");
+            wchar_t td[MAX_PATH]{}; GetTempPathW(MAX_PATH, td); const std::wstring dir = std::wstring(td) + L"ankh_upd4012"; CreateDirectoryW(dir.c_str(), nullptr);
+            AuRelease rel; rel.tag = "v4.0.1.3"; rel.assetUrl = "https://github.com/x/i"; rel.sha256 = std::string(64, 'a'); rel.size = 3; rel.sigUrl = "https://github.com/x/s";
+            std::string served = sig; AuBackend be;
+            be.download = [&](const std::string& url, const std::wstring& dest, uint64_t) { const std::string d = url.back() == 's' ? served : std::string("abc"); return WriteAll(dest, reinterpret_cast<const uint8_t*>(d.data()), d.size()); };
+            be.sha256File = [&](const std::wstring&) { return std::string(64, 'a'); };
+            std::wstring why;
+            DeleteFileW((dir + L"\\AnkhCore_Installer.exe").c_str());
+            Check(AuDownloadUpdate(be, rel, dir, pub.data(), nullptr, why) && FileExists(dir + L"\\AnkhCore_Installer.exe"), "4.0.1.2 update: a signed release is downloaded and kept");
+            Check(!AuDownloadUpdate(be, rel, dir, pub2.data(), nullptr, why) && !FileExists(dir + L"\\AnkhCore_Installer.exe"), "4.0.1.2 update: a wrong signature deletes the download");
+            AuRelease unsignedRel = rel; unsignedRel.sigUrl.clear();
+            Check(!AuDownloadUpdate(be, unsignedRel, dir, pub.data(), nullptr, why), "4.0.1.2 update: an unsigned release is refused");
+            const std::wstring regText = L"Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Windhawk\\Engine\\Mods\\local@a]\r\n\"LibraryFileName\"=\"a_2.dll\"\r\n\"Disabled\"=dword:00000000\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Windhawk\\Engine\\Mods\\local@a\\Settings]\r\n\"old\"=dword:00000001\r\n\"new\"=hex(2):01,00,\\\r\n  02,00\r\n";
+            const std::wstring upd = RegUpdateText(regText, [](const std::wstring&) { return true; }, [](const std::wstring&, const std::wstring& n) { return n != L"new"; });
+            Check(upd.find(L"a_2.dll") != std::wstring::npos && upd.find(L"Disabled") == std::wstring::npos && upd.find(L"\"old\"") == std::wstring::npos && upd.find(L"02,00") != std::wstring::npos,
+                  "4.0.1.2 mods: an update moves the library and adds new settings, and keeps the person's choices");
+            const std::wstring fresh = RegUpdateText(regText, [](const std::wstring&) { return false; }, [](const std::wstring&, const std::wstring&) { return false; });
+            Check(fresh.find(L"Disabled") != std::wstring::npos && fresh.find(L"\"old\"") != std::wstring::npos, "4.0.1.2 mods: a new mod arrives whole");
+            Check(AnubisIsHowOrWhyQuestion(L"ازاي اقفل مود الشفافية؟") && AnubisIsHowOrWhyQuestion(L"how do I disable wobbly windows?") &&
+                  !AnubisIsHowOrWhyQuestion(L"ممكن تقفل مود الشفافية؟") && !AnubisIsHowOrWhyQuestion(L"turn off wobbly windows"), "4.0.1.2 anubis: how/why asks, a request still orders");
+            AiAction held; held.kind = AiActionKind::WindhawkMod;
+            Check(AiCommandAssistant::HoldIfQuestion(L"ليه اقفل المود ده", held) && held.kind == AiActionKind::ChatReply, "4.0.1.2 anubis: a question never changes anything");
+        }
+        Check(WindowsAiBridge::PrefersArabic(L"ar-EG", false) && WindowsAiBridge::PrefersArabic(L"en-EG", false) && WindowsAiBridge::PrefersArabic(L"en-US", true) &&
+              !WindowsAiBridge::PrefersArabic(L"en-US", false) && !WindowsAiBridge::PrefersArabic(L"fr-FR", false), "4.0.1 intro: Arabic for an Arabic Windows or an Arab region, English otherwise");
+        Check(WindowsAiBridge::IsIntroQuestion(WindowsAiBridge::IntroQuestion(true)) && WindowsAiBridge::IsIntroQuestion(WindowsAiBridge::IntroQuestion(false)) &&
+              WindowsAiBridge::HasArabicScript(WindowsAiBridge::IntroAnswer(true)) && !WindowsAiBridge::HasArabicScript(WindowsAiBridge::IntroAnswer(false)), "4.0.1 intro: the question is recognised and answered in its own language");
+        Check(!WindowsAiBridge::IsIntroQuestion(L"what is ankhcore doing with my fans") && !WindowsAiBridge::IsIntroQuestion(L"افتح عنخ كور"), "4.0.1 intro: a longer request is not taken for the question");
+    }
+    {   // ---- 3.0.4: the .ankhcore component container (pack, unpack, tamper, unsafe paths)
+        namespace fs = std::filesystem; std::error_code ec;
+        const fs::path root = fs::temp_directory_path() / L"ankpack_test"; fs::remove_all(root, ec); fs::create_directories(root / L"src" / L"sub", ec);
+        { std::ofstream(root / L"src" / L"a.txt", std::ios::binary) << "hello"; }
+        { std::ofstream(root / L"src" / L"empty.bin", std::ios::binary); }
+        { std::ofstream o(root / L"src" / L"sub" / L"big.bin", std::ios::binary); std::string blk(1 << 20, 'x'); for (int i = 0; i < 5; ++i) { blk[i] = static_cast<char>('a' + i); o.write(blk.data(), static_cast<std::streamsize>(blk.size())); } o << "tail"; }   // spans several 1 MB blocks
+        int n = 0;
+        const std::string pe = ak::pack::PackFolder(root / L"src", root / L"t.ankhcore", &n);
+        Check(pe.empty() && n == 3, "ankpack: a folder (3 files, one over 5 MB, one empty) is packed");
+        { std::ifstream f(root / L"t.ankhcore", std::ios::binary); char m[8]{}; f.read(m, 8); std::string all((std::istreambuf_iterator<char>(f)), {});
+          Check(std::memcmp(m, "ANKHCOR1", 8) == 0 && all.find("hello") == std::string::npos && all.find("a.txt") == std::string::npos && all.find("big.bin") == std::string::npos, "ankpack: the file names and contents are not readable in the .ankhcore file"); }
+        const std::string ue = ak::pack::Unpack(root / L"t.ankhcore", root / L"out");
+        auto slurp = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), {}); };
+        Check(ue.empty() && slurp(root / L"out" / L"a.txt") == "hello" && fs::file_size(root / L"out" / L"empty.bin") == 0 && slurp(root / L"out" / L"sub" / L"big.bin") == slurp(root / L"src" / L"sub" / L"big.bin"), "ankpack: unpacking restores every file byte for byte");
+        { std::string raw = slurp(root / L"t.ankhcore"); raw[100] = static_cast<char>(raw[100] ^ 1); std::ofstream(root / L"bad.ankhcore", std::ios::binary).write(raw.data(), static_cast<std::streamsize>(raw.size())); }
+        Check(!ak::pack::Unpack(root / L"bad.ankhcore", root / L"out2").empty(), "ankpack: one flipped bit is detected and refused");
+        { std::string raw = slurp(root / L"t.ankhcore"); raw.resize(raw.size() - 20); std::ofstream(root / L"cut.ankhcore", std::ios::binary).write(raw.data(), static_cast<std::streamsize>(raw.size())); }
+        Check(!ak::pack::Unpack(root / L"cut.ankhcore", root / L"out3").empty(), "ankpack: a cut-short file is refused");
+        Check(!ak::pack::Unpack(root / L"src" / L"a.txt", root / L"out4").empty(), "ankpack: a file that is not a .ankhcore file is refused");
+        fs::remove_all(root, ec);
     }
     {   // ---- 2.7 A1: backup category providers (fixtures in a private temp folder; nothing outside it is read or written)
         const std::wstring a1 = std::wstring(tmp) + L"ankhcore_test_a1_" + std::to_wstring(GetCurrentProcessId());
@@ -6540,18 +6831,18 @@ int wmain(int argc, wchar_t** argv) {
         const Id ids[] = {{PDashboard, 0, "Dashboard"}, {PMonitor, 1, "Monitor"}, {PFan, 2, "Fan"}, {PAppearance, 3, "Appearance"}, {PWindhawk, 4, "Windhawk"}, {PTweaks, 5, "Tweaks"}, {POptimize, 6, "Optimize"}, {PApps, 7, "Apps"},
                           {PRecovery, 8, "Recovery"}, {PActivity, 9, "Activity"}, {PAbout, 10, "About"}, {PStartup, 11, "Startup"}, {PDesktop, 12, "Desktop"}, {PSbLayout, 13, "SbLayout"}, {PMonPrefs, 19, "MonPrefs"},
                           {PAppMaterial, 20, "AppMaterial"}, {PAppIcons, 24, "AppIcons"}, {PAppsInstalled, 25, "AppsInstalled"}, {PAppsUninstall, 27, "AppsUninstall"}, {PBackup, 28, "Backup"}, {PRecHistory, 29, "RecHistory"},
-                          {PDrivers, 30, "Drivers"}, {PStorage, 31, "Storage"}, {PHardware, 32, "Hardware"}, {PNetwork, 33, "Network"}, {PErrLog, 34, "ErrLog"}, {PSettings, 35, "Settings"}, {PAppsUpdates, 36, "AppsUpdates"}, {PSystemCare, 37, "SystemCare"}, {PProcMgr, 38, "ProcMgr"}, {PPowerToys, 39, "PowerToys"}, {PageCount, 40, "PageCount"}};
+                          {PDrivers, 30, "Drivers"}, {PStorage, 31, "Storage"}, {PHardware, 32, "Hardware"}, {PNetwork, 33, "Network"}, {PErrLog, 34, "ErrLog"}, {PSettings, 35, "Settings"}, {PAppsUpdates, 36, "AppsUpdates"}, {PSystemCare, 37, "SystemCare"}, {PProcMgr, 38, "ProcMgr"}, {PPowerToys, 39, "PowerToys"}, {PSoftBackup, 40, "SoftBackup"}, {PSoftRestore, 41, "SoftRestore"}, {PUtilities, 42, "Utilities"}, {PUArchives, 52, "Archives"}, {PUCleaner, 53, "Cleaner"}, {PUReport, 58, "Report"}, {PQuickOrbit, 59, "QuickOrbit"}, {PClipboard, 60, "Clipboard"}, {PWatchdog, 64, "Watchdog"}, {PAnubis, 65, "Anubis"}, {PageCount, 66, "PageCount"}};
         for (const Id& i : ids) Check(i.v == i.want, std::string("j1 ids: ") + i.name + " keeps its saved number (" + std::to_string(i.want) + ")");
 
         // the rail
         std::vector<std::wstring> names; for (const auto& sc : kNav) names.push_back(sc.name);
-        Check(names == std::vector<std::wstring>{L"Dashboard", L"Monitor", L"Sidebar", L"Windows Studio", L"Tweaks", L"Optimize & Repair", L"Apps Manager", L"Recovery", L"Activity", L"About"}, "j1 rail: the ten sections of the 2.7 architecture, in order");
+        Check(names == std::vector<std::wstring>{L"Dashboard", L"Monitor", L"Sidebar", L"Windows Studio", L"Tweaks", L"Optimize & Repair", L"Apps Manager", L"Recovery", L"Activity", L"About", L"Anubis AI"}, "j1 rail: the ten sections of the 2.7 architecture in order, then Anubis AI (3.8, appended)");
         auto pagesOf = [&](const wchar_t* n) { for (const auto& sc : kNav) if (sc.name == std::wstring(n)) return sc.pages; return std::vector<int>{}; };
         Check(pagesOf(L"Monitor") == std::vector<int>{PMonitor, PHardware, PNetwork, PFan, PStartup}, "j1 rail: Monitor holds System Monitor, Hardware Information, Network Monitor, Fan Control and Startup (no Sidebar)");
         Check(pagesOf(L"Sidebar") == std::vector<int>{PDesktop}, "j1 rail: Sidebar is its own section (the hub of the Sidebar and the Mini Monitor)");
-        Check(pagesOf(L"Windows Studio") == std::vector<int>{PAppearance, PWindhawk, PPowerToys}, "j1 rail: Windows Studio holds Appearance & Themes, Windhawk and PowerToys");
+        Check(pagesOf(L"Windows Studio") == std::vector<int>{PAppearance, PWindhawk, PPowerToys, PQuickOrbit, PClipboard, PWorkspaces, PContextProfiles}, "3.3 rail: Windows Studio also holds Quick Orbit, the clipboard history, workspaces and context profiles");
         Check(NavParent(PAppsUpdates) == PApps && NavSectionOf(PAppsUpdates) == NavSectionOf(PApps) && !NavIsTopBarPage(PAppsUpdates), "2.7 updater: App Updates is a page of Apps Manager (Back goes to Apps Manager), no longer only a section at the end of Backup");
-        Check(pagesOf(L"Apps Manager") == std::vector<int>{PApps} && pagesOf(L"Activity") == std::vector<int>{PActivity, PErrLog}, "j1 rail: Apps Manager and Activity keep their pages");
+        Check(pagesOf(L"Apps Manager") == std::vector<int>{PApps} && pagesOf(L"Activity") == std::vector<int>{PActivity, PErrLog, PWatchdog}, "j1 rail: Apps Manager and Activity keep their pages");
         for (const auto& sc : kNav) Check(!sc.pages.empty() && sc.name && sc.icon && *sc.icon, std::string("j1 rail: section ") + WToUtf8(sc.name) + " has pages and an icon");
 
         // every page has exactly one home
@@ -6586,7 +6877,7 @@ int wmain(int argc, wchar_t** argv) {
             {1, 1, 1, "Monitor (2.5/2.6 index 1) is still Monitor"}, {8, 1, 8, "Activity (2.5/2.6 index 8) is still Activity"}, {1, 2, 1, "Monitor in the new layout"}, {8, 2, 8, "Activity in the new layout"},
             {2, 1, 3, "old Appearance (2) opens Windows Studio (3)"}, {3, 1, 3, "old Windhawk (3) opens Windows Studio (3)"}, {3, 2, 3, "Windows Studio in the new layout"},
             {2, 2, -1, "index 2 in the new layout is Sidebar: a one-page section is never 'open'"}, {0, 1, -1, "Dashboard is a one-page section"}, {9, 1, -1, "About is a one-page section"}, {4, 1, -1, "Tweaks is a one-page section"},
-            {10, 1, -1, "an index past the old rail"}, {99, 1, -1, "far past"}, {10, 2, -1, "an index past the new rail"}, {5, 0, -1, "an unknown old layout number is treated as old"}};
+            {10, 1, -1, "an index past the old rail"}, {99, 1, -1, "far past"}, {10, 2, -1, "an index past the new rail"}, {5, 0, 5, "an unknown old layout number is treated as old (3.1: Optimize & Repair now has two pages)"}};
         for (const Open& o : opens) Check(NavMigrateOpen(o.saved, o.layout) == o.want, std::string("j1 saved: nav.open ") + std::to_string(o.saved) + " (layout " + std::to_string(o.layout) + "): " + o.why);
         Check(NavMigrateOpen(2, 0) == 3 && NavMigrateOpen(3, 0) == 3, "j1 saved: layout 0 or absent is the old layout");
         {   // whatever the old rail had open, the migrated section exists and has children, or nothing opens
@@ -6598,7 +6889,7 @@ int wmain(int argc, wchar_t** argv) {
     {   // ---- 2.7 J2: the top-bar Settings page (pure routes: nav_model.h)
         Check(NavIsTopBarPage(PSettings) && !NavIsTopBarPage(PDashboard) && !NavIsTopBarPage(PAppMaterial) && !NavIsTopBarPage(PAppearance), "j2 nav: only Settings is a top-bar page");
         bool onRail = false; for (const auto& sc : kNav) for (int pg : sc.pages) if (pg == PSettings) onRail = true;
-        Check(!onRail && NavParent(PSettings) < 0 && kNav.size() == 10, "j2 nav: Settings is not a rail section (the rail keeps its ten sections) and has no parent");
+        Check(!onRail && NavParent(PSettings) < 0 && kNav.size() == 11, "j2 nav: Settings is not a rail section (ten sections plus Anubis AI) and has no parent");
         Check(NavParent(PAppMaterial) == PSettings, "j2 nav: AnkhCore Appearance (the application's own look) is a sub-page of Settings, so its Back control goes to Settings");
         Check(NavParent(PAppTheme) == PAppearance && NavParent(PAppWallpaper) == PAppearance && NavParent(PAppCursor) == PAppearance && NavParent(PAppIcons) == PAppearance, "j2 nav: the Windows managers stay under Appearance & Themes in Windows Studio");
         Check(kNav[NavSectionOf(PSettings)].name == std::wstring(L"Dashboard") && NavSectionOf(PAppMaterial) == NavSectionOf(PSettings), "j2 nav: Settings maps to no rail section of its own (the fallback section is never highlighted: a top-bar page matches no rail row)");
@@ -6858,14 +7149,14 @@ int wmain(int argc, wchar_t** argv) {
         FanSupportFacts base; base.helperRunning = true; base.nbfcInstalled = false;
         { FanSupportFacts f = base; f.manufacturer = L"HP"; f.model = L"HP ZBook Fury 15 G7"; f.isNotebook = true; f.fans = 2; f.fansWithRpm = 2; f.hpBiosFan = true; f.nbfcInstalled = true; f.configsExact = 1; f.activeConfig = L"HP ZBook Fury 15 G7";
           const FanSupportReport r = FanSupportAssess(f);
-          Check(r.reading == FanReadState::Live && r.control == FanControlRoute::ConfigExact && r.canControl && r.maker == L"HP" && r.sourcesTried.size() == 5 && r.sourcesTried[1].find(L"reports fan values") != std::wstring::npos, "fansupport: an HP notebook with BIOS fan values and an exact NBFC configuration reads live and controls through the exact-model configuration"); }
+          Check(r.reading == FanReadState::Live && r.control == FanControlRoute::ConfigExact && r.canControl && r.maker == L"HP" && r.sourcesTried.size() == 6 &&r.sourcesTried[1].find(L"reports fan values") != std::wstring::npos, "fansupport: an HP notebook with BIOS fan values and an exact NBFC configuration reads live and controls through the exact-model configuration"); }
         { FanSupportFacts f = base; f.manufacturer = L"Dell Inc."; f.model = L"Latitude 5520"; f.isNotebook = true;
           const FanSupportReport r = FanSupportAssess(f);
           Check(r.reading == FanReadState::NotExposed && !r.steps.empty() && r.steps[0].find(L"Dell Command | Monitor") != std::wstring::npos && r.control == FanControlRoute::NbfcMissing && !r.canControl, "fansupport: a Dell notebook with no fan value says not exposed, names Dell Command | Monitor as the way, and is monitoring-only without a configuration");
           Check(r.sourcesTried[2].find(L"not installed or no fan value") != std::wstring::npos && r.sourcesTried[1].find(L"not used") != std::wstring::npos, "fansupport: the sources actually tried are listed per maker (HP interface not used on Dell)"); }
         { FanSupportFacts f = base; f.manufacturer = L"LENOVO"; f.model = L"82JW Legion 5"; f.isNotebook = true; f.configsExact = 1;
           const FanSupportReport r = FanSupportAssess(f);
-          Check(r.control == FanControlRoute::NbfcMissingMatchExists && !r.canControl && r.steps.size() == 2 && r.steps[1].find(L"does not bundle") != std::wstring::npos && r.steps[0].find(L"Lenovo") != std::wstring::npos, "fansupport: a configuration exists for the model but NBFC is not installed: said plainly, with the licence reason it is not bundled"); }
+          Check(r.control == FanControlRoute::NbfcMissingMatchExists && !r.canControl && r.steps.size() == 3 && r.steps[1].find(L"does not bundle") != std::wstring::npos && r.steps[0].find(L"Lenovo") != std::wstring::npos, "fansupport: a configuration exists for the model but NBFC is not installed: said plainly, with the licence reason it is not bundled"); }
         { FanSupportFacts f = base; f.manufacturer = L"ASUSTeK"; f.isNotebook = true; f.nbfcInstalled = true; f.configsFamily = 2;
           const FanSupportReport r = FanSupportAssess(f);
           Check(r.control == FanControlRoute::ConfigFamily && r.canControl && r.controlLine.find(L"experimental") != std::wstring::npos, "fansupport: only same-family configurations: usable, but marked experimental with the safeguards named");
@@ -6882,10 +7173,85 @@ int wmain(int argc, wchar_t** argv) {
           Check(r.reading == FanReadState::HelperOff && !r.steps.empty() && r.sourcesTried[0].find(L"not running") != std::wstring::npos, "fansupport: with the sensor helper off nothing is claimed and the first step is to start it"); }
         Check(kFanControlEnabled, "fansupport: fan control is enabled in this build (owner decision)");
     }
+    {   // ---- Dashboard cards: saved order and column fit
+        Check(DashOrderParse(L"", 4) == std::vector<int>({0, 1, 2, 3}), "dash layout: no saved order is the natural order");
+        Check(DashOrderParse(L"2,0,2,9,x,1", 4) == std::vector<int>({2, 0, 1, 3}), "dash layout: repeats and unknown ids are dropped, missing cards are appended");
+        Check(DashOrderText(DashOrderParse(L"3,1", 4)) == L"3,1,0,2", "dash layout: the order is written back as text");
+        Check(DashOrderMove({0, 1, 2, 3}, 2, -1, 0xF) == std::vector<int>({0, 2, 1, 3}), "dash layout: a card moves one place earlier");
+        Check(DashOrderMove({0, 1, 2, 3}, 0, 1, 0x5) == std::vector<int>({2, 1, 0, 3}), "dash layout: moving skips over hidden cards");
+        Check(DashOrderMove({0, 1, 2, 3}, 0, -1, 0xF) == std::vector<int>({0, 1, 2, 3}), "dash layout: the first card cannot move earlier");
+        Check(DashFitCols(1160, 12, 215, 6) == 5 && DashFitCols(1600, 12, 215, 4) == 4 && DashFitCols(100, 12, 215, 6) == 1, "dash layout: columns are lowered until cards are wide enough");
+    }
+    {   // ---- 3.3 memory tool (pure parts)
+        const auto top = RamTopUsers({{L"a.exe", 100}, {L"b.exe", 500}, {L"A.EXE", 450}, {L"c.exe", 10}}, 2);
+        Check(top.size() == 2 && top[0].name == L"a.exe" && top[0].bytes == 550 && top[0].processes == 2 && top[1].name == L"b.exe", "ram: a program's processes are added together and the biggest come first");
+        RamTrimResult r; r.before.available = 1ull << 30; r.after.available = (1ull << 30) + (500ull << 20); r.trimmed = 3; r.skipped = 2;
+        Check(RamResultText(r).find(L" more).") != std::wstring::npos && RamResultText(r).find(L"Nothing was closed") != std::wstring::npos, "ram: a real gain is reported with the measured numbers");
+        r.after.available = r.before.available - (200ull << 20);
+        Check(r.Gained() < 0 && RamResultText(r).find(L"no real gain") != std::wstring::npos, "ram: when available memory did not grow, that is what is said");
+        Check(RamIsCore(L"CSRSS.EXE") && RamIsCore(L"lsass.exe") && !RamIsCore(L"chrome.exe"), "ram: Windows core processes are left alone");
+        CareFinding review; review.id = L"x"; review.cls = CareClass::Review; review.bytes = 10;
+        Check(CareBuildPlan({review}, {L"x"}, {}, {}).items.empty() && CareBuildPlan({review}, {L"x"}, {L"x"}, {}).items.size() == 1, "care: a review item is cleaned only when it was confirmed");
+    }
+    {   // ---- 3.3 the theme that still has to be applied
+        Check(ThemePendingNext(0) == 1 && ThemePendingNext(kThemePendingTries - 1) == kThemePendingTries && ThemePendingNext(kThemePendingTries) == -1 && ThemePendingNext(-1) == -1, "theme pending: a limited number of tries, then it stops");
+    }
+    {   // ---- 3.3 navigation circle (pure parts)
+        Check(HubListParse(L"4,0,4,99,x,2", 10) == std::vector<int>({4, 0, 2}) && HubListText({4, 0, 2}) == L"4,0,2" && HubListParse(L"", 10).empty(), "hub: a saved list keeps its order and drops repeats and unknown ids");
+        Check(HubListParse(L"0,1,2,3,4,5", 10, 4).size() == 4, "hub: a saved list is capped");
+        Check(HubListToggle({1, 2}, 3, 1, 3) == std::vector<int>({1, 2, 3}) && HubListToggle({1, 2, 3}, 4, 1, 3).size() == 3 && HubListToggle({1}, 1, 1, 3) == std::vector<int>({1}) && HubListToggle({1, 2}, 1, 0, 3) == std::vector<int>({2}), "hub: toggling respects the minimum and the maximum");
+        bool up = true, down = true, side = true;
+        for (int i = 0; i < 10; ++i) { up = up && std::sin(HubAngle(HubPos::Bottom, i, 10) * 3.14159265 / 180) < 0; down = down && std::sin(HubAngle(HubPos::Top, i, 10) * 3.14159265 / 180) > 0; side = side && std::cos(HubAngle(HubPos::Side, i, 10) * 3.14159265 / 180) > 0; }
+        Check(up && down && side, "hub: the menu opens away from the window edge in all three places");
+        Check(std::cos(HubAngle(HubPos::Bottom, 0, 10) * 3.14159265 / 180) < 0 && std::cos(HubAngle(HubPos::Top, 0, 10) * 3.14159265 / 180) < 0, "hub: the first section is on the left, above or below");
+        const auto pages = HubPagePlaces(HubPos::Bottom, 7, {700, 900}, 260, 1400, 150, 44, 70);
+        bool clear = pages.size() == 7; for (const auto& p : pages) clear = clear && p.y <= 900 - 260 - 70 && p.x > 75 && p.x < 1325;
+        Check(clear, "hub: pages sit beyond the section arc and inside the window");
+        for (size_t i = 0; i < pages.size(); ++i) for (size_t j = i + 1; j < pages.size(); ++j) clear = clear && (std::abs(pages[i].x - pages[j].x) >= 150 || std::abs(pages[i].y - pages[j].y) >= 36);
+        Check(clear, "hub: page pills never overlap");
+        Check(HubRingHit(0, -35, 28, 45, 5) == 0 && HubRingHit(35, 0, 28, 45, 4) == 1 && HubRingHit(-2, -35, 28, 45, 4) == 3 && HubRingHit(0, -10, 28, 45, 5) == -1 && HubRingHit(0, -60, 28, 45, 5) == -1, "hub: the pointer is matched to its ring segment, and only on the ring");
+    }
+    {   // ---- 3.3 free dashboard grid
+        std::vector<DashCard> g(4);
+        for (auto& k : g) { k.w = 6; k.h = 2; }
+        g = DashArrange(g, 0xF);
+        Check(g[0].x == 0 && g[0].y == 0 && g[1].x == 6 && g[1].y == 0 && g[2].y == 2 && g[3].x == 6 && g[3].y == 2 && DashRows(g, 0xF) == 4, "dash grid: new cards fill the first free places in reading order");
+        auto moved = g; moved[3].x = 0; moved[3].y = 0; moved = DashArrange(moved, 0xF, 3);
+        bool clash = false; for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) clash = clash || DashOverlap(moved[i], moved[j]);
+        Check(moved[3].x == 0 && moved[3].y == 0 && !clash && moved[0].y == 2 && moved[1].y == 0, "dash grid: the dragged card stays where it was dropped and only what it covers moves down");
+        auto gap = g; gap[2].y = 9; gap = DashArrange(gap, 0xF);
+        Check(gap[2].y == 9, "dash grid: a gap the person leaves is kept");
+        auto big = g; big[0].w = 12; big[0].h = 4; big = DashArrange(big, 0xF, 0);
+        Check(big[0].w == 12 && big[0].h == 4 && big[1].y >= 4 && big[2].y >= 4, "dash grid: growing a card pushes its neighbours down");
+        DashCard odd; odd.x = 11; odd.w = 40; odd.h = 0; odd = DashClampCard(odd);
+        Check(odd.w == 12 && odd.x == 0 && odd.h == kDashMinH, "dash grid: sizes and places are clamped to the grid");
+        const auto flowed = DashFlow(gap, DashReadingOrder(gap, 0xF), 0xF);
+        Check(flowed[2].y == 2, "dash grid: tidy up closes the gaps in reading order");
+        std::vector<DashCard> back;
+        auto saved = g; saved[1].look = 9; saved[1].color = 2; saved[1].tab = 3; saved[3].y = -1;
+        Check(DashCardsParse(DashCardsText(saved), 4, back) && DashCardsText(back) == DashCardsText(saved), "dash grid: the grid round-trips through its saved text");
+        Check(!DashCardsParse(L"", 4, back) && !DashCardsParse(L"1,2,3;", 1, back) && !DashCardsParse(L"junk", 1, back) && !DashCardsParse(DashCardsText(saved), 5, back), "dash grid: damaged or short text is refused");
+    }
+    {   // ---- 3.3 watch only: offered when nothing reports a speed and a configuration exists
+        FanSupportFacts f; f.helperRunning = true; f.manufacturer = L"HP"; f.model = L"HP Laptop 15"; f.isNotebook = true; f.ecReady = true; f.configsFamily = 2;
+        FanSupportReport r = FanSupportAssess(f);
+        Check(!r.steps.empty() && r.steps.back().find(L"Watch only") != std::wstring::npos && r.steps.back().find(L"Nothing is written") != std::wstring::npos, "fan watch: offered with a configuration when no speed is exposed");
+        f.ecWatching = true; r = FanSupportAssess(f);
+        Check(r.steps.empty() || r.steps.back().find(L"Watch only") == std::wstring::npos, "fan watch: not offered again while watching");
+        f.ecWatching = false; f.configsFamily = 0; r = FanSupportAssess(f);
+        Check(r.steps.empty() || r.steps.back().find(L"Watch only") == std::wstring::npos, "fan watch: not offered without a configuration");
+    }
+    {   // ---- optional HWiNFO source in the support report
+        FanSupportFacts f; f.helperRunning = true; f.manufacturer = L"ASUSTeK"; f.isNotebook = true;
+        FanSupportReport r = FanSupportAssess(f);
+        Check(r.reading == FanReadState::NotExposed && r.steps.size() >= 2 && r.steps.back().find(L"HWiNFO") != std::wstring::npos && r.sourcesTried[5].find(L"no value") != std::wstring::npos, "hwinfo: a PC with no fan at all is offered HWiNFO as an optional step");
+        f.fans = 2; f.fansWithRpm = 2; f.hwinfoFan = true; r = FanSupportAssess(f);
+        Check(r.reading == FanReadState::Live && r.sourcesTried[5].find(L"reports fan values") != std::wstring::npos && !r.canControl, "hwinfo: its speeds are reported as read-only and give no control route");
+    }
     {   // ---- 2.8 PawnIO fan readers in the support report
         FanSupportFacts f; f.helperRunning = true; f.manufacturer = L"LENOVO"; f.model = L"ThinkPad T14 Gen 3"; f.isNotebook = true; f.fans = 1; f.fansWithRpm = 1; f.thinkpadEcFan = true;
         FanSupportReport r = FanSupportAssess(f);
-        Check(r.reading == FanReadState::Live && r.sourcesTried.size() == 5 && r.sourcesTried[3].find(L"reports fan 1") != std::wstring::npos && r.sourcesTried[4].find(L"not used (not a Dell PC)") != std::wstring::npos, "pawnio fans: a ThinkPad whose embedded controller reports fan 1 is shown as read through the PawnIO module");
+        Check(r.reading == FanReadState::Live && r.sourcesTried.size() == 6 &&r.sourcesTried[3].find(L"reports fan 1") != std::wstring::npos && r.sourcesTried[4].find(L"not used (not a Dell PC)") != std::wstring::npos, "pawnio fans: a ThinkPad whose embedded controller reports fan 1 is shown as read through the PawnIO module");
         f.fans = 0; f.fansWithRpm = 0; f.thinkpadEcFan = false; r = FanSupportAssess(f);
         Check(r.reading == FanReadState::NotExposed && !r.steps.empty() && r.steps[0].find(L"ThinkPad") != std::wstring::npos && r.sourcesTried[3].find(L"ThinkPad, no value yet") != std::wstring::npos, "pawnio fans: a ThinkPad without a value is told why and what to check");
         f.pawnReadersOff = true; r = FanSupportAssess(f);
@@ -6923,6 +7289,22 @@ int wmain(int argc, wchar_t** argv) {
         be.setAffinity = [&](DWORD pid, uint64_t m, std::wstring&) { world[pid].affinity = m; return true; };
         be.setEfficiency = [&](DWORD pid, bool e, std::wstring&) { world[pid].eco = e ? 1 : 0; return true; };
         be.terminate = [&](DWORD pid, std::wstring&) { world.erase(pid); return true; };
+        {   // 3.9.0: Suspend / Resume go through the same gate
+            int susp = 0, res = 0; ProcBackend sb = be;
+            sb.suspend = [&](DWORD, std::wstring&) { ++susp; return true; };
+            sb.resume = [&](DWORD, std::wstring&) { ++res; return true; };
+            ProcHistory h2;
+            ProcChange c0 = ProcApplyChange(app, ProcAction::Suspend, 0, false, 5000, sb, h2);
+            Check(c0.refused && susp == 0, "hunter: suspending needs the person's confirmation first");
+            c0 = ProcApplyChange(app, ProcAction::Suspend, 0, true, 5000, sb, h2);
+            Check(c0.ok && susp == 1 && h2.empty(), "hunter: a confirmed suspend runs once and writes no priority history");
+            c0 = ProcApplyChange(app, ProcAction::Resume, 0, false, 5000, sb, h2);
+            Check(c0.ok && res == 1, "hunter: resuming needs no confirmation");
+            Check(ProcApplyChange(crit, ProcAction::Suspend, 0, true, 5000, sb, h2).refused && susp == 1, "hunter: a critical process is never suspended, even confirmed");
+            Check(ProcApplyChange(crit, ProcAction::Resume, 0, true, 5000, sb, h2).refused && res == 1, "hunter: nor resumed from here");
+            ProcBackend none = be; none.suspend = nullptr;
+            Check(!ProcApplyChange(app, ProcAction::Suspend, 0, true, 5000, none, h2).ok, "hunter: without a backend nothing is claimed as done");
+        }
         ProcHistory hist;
         ProcChange c = ProcApplyChange(app, ProcAction::SetPriority, kProcPrioBelowNormal, false, 5000, be, hist);
         Check(c.ok && world[1500].prio == kProcPrioBelowNormal && hist.count(1500) && hist[1500].before.prio == kProcPrioNormal, "procmgr: a priority change is applied, read back, and the first state is recorded");
@@ -7272,6 +7654,739 @@ int wmain(int argc, wchar_t** argv) {
         }
         Check(ThemeApplyCheckFor(ThemeOs::Windows10, 19045, true).allowed && !ThemeApplyCheckFor(ThemeOs::Windows10, 26100, true).allowed && !ThemeApplyCheckFor(ThemeOs::Windows11, 19045, true).allowed, "afterdark: with the applier available a Windows 10 theme is allowed on Windows 10 only");
         Check(ClassifyThemeOs(L"After Dark CC", L"After Dark CC", L"After Dark CC", "; Copyright Microsoft Corp.\n[Theme]\nDisplayName=After Dark CC\n").os == ThemeOs::Windows10, "afterdark: the installed After Dark themes are classified Windows 10 from their folder");
+    }
+    {   // 2.13 appupd: AnkhCore updating itself from GitHub (mock backend only; no network)
+        Check(AuCompare(AuParseVersion("v2.13.0"), AuParseVersion("2.12.0.0")) > 0 && AuCompare(AuParseVersion("2.13"), AuParseVersion("2.13.0.0")) == 0, "appupd: versions compare numerically, v prefix and short forms accepted");
+        Check(!AuParseVersion("2.x").ok && !AuParseVersion("2.13.0-beta").ok && !AuParseVersion("1.2.3.4.5").ok && !AuParseVersion("").ok && !AuParseVersion("2.").ok, "appupd: a tag that is not a plain version is rejected");
+        Check(AuHostAllowed("https://github.com/ankhcore/AnkhCore/releases/download/v1/x.exe") && AuHostAllowed("https://objects.githubusercontent.com/a") && !AuHostAllowed("http://github.com/x") && !AuHostAllowed("https://evil.com/github.com") && !AuHostAllowed("https://github.com@evil.com/x") && !AuHostAllowed("https://github.com.evil.com/x") && !AuHostAllowed("https://github.com:444/x"), "appupd: only HTTPS GitHub hosts are allowed");
+        const std::string hex(64, 'a');
+        auto rel = [&](const std::string& tag, const std::string& extra) { return "{\"tag_name\":\"" + tag + "\"," + extra + "\"assets\":[{\"name\":\"AnkhCore_Installer.exe\",\"size\":1000,\"digest\":\"sha256:" + hex + "\",\"browser_download_url\":\"https://github.com/ankhcore/AnkhCore/releases/download/" + tag + "/AnkhCore_Installer.exe\"}]}"; };
+        std::string served; int servedStatus = 200; bool netUp = true; std::string fileSha = hex; bool dlOk = true;
+        AuBackend be; be.getText = [&](const std::string&, int& st, std::string& b) { if (!netUp) return false; st = servedStatus; b = (!served.empty() && served[0] == '{') ? "[" + served + "]" : served; return true; };   // the API returns a list
+        be.download = [&](const std::string&, const std::wstring& d, uint64_t) { if (!dlOk) return false; HANDLE f = CreateFileW(d.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (f != INVALID_HANDLE_VALUE) CloseHandle(f); return f != INVALID_HANDLE_VALUE; };
+        be.sha256File = [&](const std::wstring&) { return fileSha; };
+        const AuVersion cur = AuParseVersion("2.12.0.0");
+        served = rel("v2.13.0", ""); Check(AuCheck(be, cur).status == AuStatus::Available, "appupd: a newer release is Available");
+        served = rel("v2.12.0", ""); Check(AuCheck(be, cur).status == AuStatus::UpToDate, "appupd: the same version is UpToDate");
+        served = rel("v2.11.0", ""); Check(AuCheck(be, cur).status == AuStatus::UpToDate, "appupd: an older release is never offered (no downgrade)");
+        servedStatus = 404; Check(AuCheck(be, cur).status == AuStatus::NoRelease, "appupd: no release published is reported honestly");
+        servedStatus = 500; Check(AuCheck(be, cur).status == AuStatus::NetworkError, "appupd: a server error is a network error");
+        servedStatus = 200; netUp = false; Check(AuCheck(be, cur).status == AuStatus::NetworkError, "appupd: offline is a network error");
+        netUp = true;
+        served = rel("v2.13.0", "\"prerelease\":true,"); Check(AuCheck(be, cur).status == AuStatus::Invalid, "appupd: a pre-release is ignored");
+        served = "{\"tag_name\":\"v2.13.0\",\"assets\":[{\"name\":\"AnkhCore_Installer.exe\",\"size\":10,\"browser_download_url\":\"https://github.com/a/b/c.exe\"}]}"; Check(AuCheck(be, cur).status == AuStatus::Invalid, "appupd: no published SHA-256, no update");
+        served = "{\"tag_name\":\"v2.13.0\",\"assets\":[{\"name\":\"AnkhCore_Installer.exe\",\"size\":10,\"digest\":\"sha256:" + hex + "\",\"browser_download_url\":\"https://evil.com/c.exe\"}]}"; Check(AuCheck(be, cur).status == AuStatus::Invalid, "appupd: an installer address outside GitHub is refused");
+        served = "{\"tag_name\":\"v2.13.0\",\"assets\":[]}"; Check(AuCheck(be, cur).status == AuStatus::Invalid, "appupd: a release without the installer is invalid");
+        served = "not json"; Check(AuCheck(be, cur).status == AuStatus::Invalid, "appupd: garbage is invalid, never a crash");
+        {   // the Beta line: 3.0 Beta -> 3.0.1 Beta -> ... -> 3.1 (the first full release)
+            const AuVersion b30 = AuParseVersion("3.0.0.0");
+            served = "[" + rel("v3.0.1", "\"prerelease\":true,") + "," + rel("v3.0.0", "\"prerelease\":true,") + "," + rel("v2.9.0", "") + "]";
+            const AuCheckResult rb = AuCheck(be, b30, true);
+            Check(rb.status == AuStatus::Available && rb.rel.tag == "v3.0.1", "appupd: a Beta build is offered the newest Beta (3.0.1), whatever the list order");
+            Check(AuCheck(be, AuParseVersion("3.0.1.0"), true).status == AuStatus::UpToDate, "appupd: the newest Beta installed is up to date");
+            served = "[" + rel("v3.0.1", "\"prerelease\":true,") + "," + rel("v3.1.0", "") + "]";
+            Check(AuCheck(be, AuParseVersion("3.0.1.0"), true).rel.tag == "v3.1.0" && AuCheck(be, AuParseVersion("3.0.1.0"), true).status == AuStatus::Available, "appupd: a Beta follows to the first full release (3.1)");
+            Check(AuCheck(be, AuParseVersion("3.0.0.0"), false).status == AuStatus::Available && AuCheck(be, AuParseVersion("3.0.0.0"), false).rel.tag == "v3.1.0", "appupd: a full build ignores Betas and follows the full release");
+            served = "[" + rel("v3.0.1", "\"prerelease\":true,") + "]";
+            Check(AuCheck(be, AuParseVersion("2.12.0.0"), false).status != AuStatus::Available, "appupd: a full build is never offered a Beta");
+            served = "[" + rel("v3.0.1", "\"draft\":true,") + "]";
+            Check(AuCheck(be, b30, true).status != AuStatus::Available, "appupd: a draft is never offered, even on the Beta channel");
+            served = "[]"; Check(AuCheck(be, b30, true).status == AuStatus::NoRelease, "appupd: an empty list is 'no release yet'");
+        }
+        served = rel("v2.13.0", ""); const AuCheckResult ok = AuCheck(be, cur);
+        wchar_t tmpd[MAX_PATH]{}; GetTempPathW(MAX_PATH, tmpd); const std::wstring dest = std::wstring(tmpd) + L"ankh_appupd_test.exe"; std::wstring why;
+        Check(AuDownloadVerified(be, ok.rel, dest, why) && FileExists(dest), "appupd: a download whose SHA-256 matches is accepted");
+        fileSha = std::string(64, 'b'); Check(!AuDownloadVerified(be, ok.rel, dest, why) && !FileExists(dest), "appupd: a SHA-256 mismatch is refused and the file deleted");
+        fileSha = hex; dlOk = false; Check(!AuDownloadVerified(be, ok.rel, dest, why), "appupd: a failed download is a failure");
+        {   // the label people see must follow the numeric version (3.0.0.0 -> "3.0", 3.0.1.0 -> "3.0.1", 3.1.0.0 -> "3.1"): a release cannot forget it
+            AuVersion kv = AuParseVersion(WToUtf8(kVersion)); int n = 4; while (n > 2 && kv.p[n - 1] == 0) --n;
+            std::wstring shortV; for (int q = 0; q < n; ++q) shortV += (q ? L"." : L"") + std::to_wstring(kv.p[q]);
+            Check(kv.ok && std::wstring(kVersionLabel).compare(0, shortV.size(), shortV) == 0 && FormatBetaVersionLabel(5, true).compare(0, shortV.size(), shortV) == 0 && FormatBetaVersionLabel(5, false).compare(0, shortV.size(), shortV) == 0,
+                  "naming: the visible version label (Beta and full) starts with the numeric version, so a 3.0.1 release cannot keep showing 3.0");
+        }
+        DeleteFileW(dest.c_str());
+    }
+        {   // 3.0: Installed Software Backup & Restore, Phase 1
+            SwApp a1{L"7-Zip", L"Igor Pavlov", L"23.01", false, false, L"program-files"}, a2{L"NVIDIA Graphics Driver 551", L"NVIDIA", L"551.1", false, false, L"program-files"},
+                  a3{L"Microsoft Edge", L"Microsoft Corporation", L"120.0", false, false, L"program-files"}, a4{L"Spotify", L"Spotify AB", L"1.2", true, false, L"unknown"},
+                  a5{L"Adobe Acrobat", L"Adobe", L"24.1", false, false, L"program-files"}, a6{L"Notepad++", L"Don Ho", L"8.6", false, true, L"user-profile"};
+            Check(SwClassify(a1) == SwKind::Installer && SwClassify(a2) == SwKind::ServiceDriver && SwClassify(a3) == SwKind::Protected && SwClassify(a4) == SwKind::Store && SwClassify(a5) == SwKind::MachineBound && SwClassify(a6) == SwKind::Installer,
+                  "swbackup: programs are classified (installer, driver, Windows part, Store, licence-bound)");
+            Check(SwReinstallable(SwKind::Installer) && SwReinstallable(SwKind::Store) && !SwReinstallable(SwKind::ServiceDriver) && !SwReinstallable(SwKind::MachineBound) && !SwReinstallable(SwKind::Protected) && !SwReinstallable(SwKind::Portable),
+                  "swbackup: only installer and Store programs are ever offered for reinstall");
+            const std::vector<SwApp> all = {a1, a2, a3, a4, a5, a6};
+            const SwBackup b = SwMakeBackup(all, "2026-11-24T10:00:00Z", "3.0.0.0");
+            const std::string js = SwBuildJson(b);
+            SwBackup rb; std::wstring why;
+            Check(SwParseJson(js, rb, why) && rb.entries.size() == 6 && rb.entriesSha256 == b.entriesSha256, "swbackup: a backup round-trips through its own file format");
+            Check(js.find("C:\\") == std::string::npos && js.find("Users") == std::string::npos, "swbackup: the file holds no real paths or user names (only a location class)");
+            Check(js.find("not included") == std::string::npos ? js.find("notIncluded") != std::string::npos : true, "swbackup: the file lists what it does not contain");
+            std::string tam = js; const size_t vp = tam.find("\"23.01\""); if (vp != std::string::npos) tam.replace(vp, 7, "\"99.99\"");
+            Check(!SwParseJson(tam, rb, why), "swbackup: an edited entry no longer matches its checksum and is refused");
+            Check(!SwParseJson("{\"format\":\"other\"}", rb, why) && !SwParseJson("garbage", rb, why) && !SwParseJson(js.substr(0, js.size() / 2), rb, why), "swbackup: a wrong, damaged or cut file is refused");
+            { std::string v2 = js; const size_t q = v2.find("\"version\": 1"); v2.replace(q, 12, "\"version\": 2"); Check(!SwParseJson(v2, rb, why), "swbackup: an unknown format version is refused"); }
+            // restore plan on a PC where 7-Zip is older, Edge is present, Spotify and Acrobat are gone, the driver is missing
+            std::vector<SwApp> now = {{L"7-zip", L"Igor Pavlov", L"22.00", false, false, L""}, a3, {L"Notepad++", L"Don Ho", L"9.0", false, true, L""}};
+            const SwPlan pl = SwMakePlan(b, now);
+            auto act = [&](const char* n) { for (const auto& i : pl.items) if (i.name == n) return i.action; return SwAction::NeverRestored; };
+            Check(act("7-Zip") == SwAction::Manual, "swbackup: an installed program that is OLDER than the backup is never changed automatically (needs the person)");
+            Check(act("Notepad++") == SwAction::KeepNewer, "swbackup: a newer installed version is kept (no downgrade)");
+            Check(act("Spotify") == SwAction::StoreReinstall && act("Adobe Acrobat") == SwAction::Manual, "swbackup: a missing Store app points to the Store; a licence-bound program needs the person");
+            Check(act("NVIDIA Graphics Driver 551") == SwAction::NeverRestored && act("Microsoft Edge") == SwAction::NeverRestored, "swbackup: drivers and Windows parts are never restored");
+            Check(pl.items.size() == 6 && pl.already + pl.keepNewer + pl.reinstall + pl.store + pl.manual + pl.never == 6, "swbackup: every program is accounted for in exactly one plan bucket");
+            const SwPlan pl2 = SwMakePlan(b, {});
+            Check(pl2.reinstall == 2 && pl2.store == 1 && pl2.manual == 1 && pl2.never == 2, "swbackup: on an empty PC the installer programs are reinstallable, the rest are not");
+            Check(SwCompareVersion("1.2.3", "1.2.10") < 0 && SwCompareVersion("2.0", "2.0.0") == 0 && SwCompareVersion("v3", "2") > 0, "swbackup: versions compare numerically");
+            const std::string rep = SwPlanReport(b, pl);
+            Check(rep.find("Not included") != std::string::npos && rep.find("complete") == std::string::npos, "swbackup: the report states what is not included and never claims a complete backup");
+            const std::wstring tmp = TestScratch(L"ak_sw_test");
+            { std::error_code ec; std::filesystem::remove_all(tmp, ec); } EnsureDir(tmp);
+            std::wstring pth, er;
+            Check(SwSave(tmp, L"20261124-100000", b, pth, er) && FileExists(pth), "swbackup: a backup is saved and re-read through the verifier");
+            SwSave(tmp, L"20261125-100000", b, pth, er);
+            { const std::string bad = "{\"format\":\"ankhcore-software-backup\"}"; WriteAll(tmp + L"\\" + SwFileName(L"20261126-100000"), reinterpret_cast<const uint8_t*>(bad.data()), bad.size()); }
+            const auto fl = SwListFiles(tmp);
+            Check(fl.size() == 3 && fl[0].name == SwFileName(L"20261126-100000") && !fl[0].valid && fl[1].valid && fl[1].count == 6, "swbackup: saved files are listed newest first and a damaged one is marked invalid");
+            { std::error_code ec; std::filesystem::remove_all(tmp, ec); }
+        }
+        {   // 3.0: curated program settings backup and restore (Phase 1b)
+            const std::wstring base = TestScratch(L"ak_swd_test");
+            { std::error_code ec; std::filesystem::remove_all(base, ec); }
+            auto put = [](const std::wstring& p, const std::string& t) { EnsureDir(DirOf(p)); WriteAtomic(p, reinterpret_cast<const uint8_t*>(t.data()), t.size()); };
+            auto get = [](const std::wstring& p) { return ReadText(p); };
+            const SwdRoots src{base + L"\\src\\Roaming", base + L"\\src\\Local"}, dst{base + L"\\dst\\Roaming", base + L"\\dst\\Local"};
+            put(src.roaming + L"\\Notepad++\\config.xml", "<cfg1/>"); put(src.roaming + L"\\Notepad++\\shortcuts.xml", "<sc/>"); put(src.roaming + L"\\Notepad++\\themes\\Dark.xml", "<theme/>");
+            put(src.roaming + L"\\Notepad++\\session.xml", "<open-files-private/>"); put(src.roaming + L"\\Code\\User\\settings.json", "{\"a\":1}"); put(src.roaming + L"\\Code\\User\\snippets\\x.json", "{}");
+            put(src.roaming + L"\\Code\\User\\globalStorage\\token.json", "{\"secret\":1}");
+            const auto det = SwdDetect(src);
+            Check(det.size() == 2 && det[0] == "notepadpp" && det[1] == "vscode", "swdata: only programs that have settings files here are offered");
+            const SwdCollectResult col = SwdCollect(src, det);
+            bool leaked = false; for (const auto& i : col.items) if (i.rel == "session.xml" || i.rel.find("token") != std::string::npos || i.rel.find("globalStorage") != std::string::npos) leaked = true;
+            Check(col.items.size() == 5 && !leaked, "swdata: only the files named in the map are collected (open-session and storage files are never taken)");
+            Check(SwdCollect(src, {"nonsense"}).items.empty(), "swdata: an unknown program id collects nothing");
+            SwdSaved sv; std::wstring er;
+            Check(!SwdSave(base + L"\\sets", L"1", {}, "t", sv, er), "swdata: saving nothing is refused, not reported as a backup");
+            Check(SwdSave(base + L"\\sets", L"20261124-100000", col.items, "2026-11-24T10:00:00Z", sv, er) && sv.files == 5, "swdata: a set is saved");
+            std::vector<SwdManifestFile> mf; std::string cr;
+            Check(SwdVerify(sv.dir, mf, cr, er) && mf.size() == 5, "swdata: a saved set verifies against its SHA-256 list");
+            const auto sets = SwdListSets(base + L"\\sets"); Check(sets.size() == 1 && sets[0].valid && sets[0].files == 5, "swdata: saved sets are listed with their state");
+            const std::function<bool(const wchar_t*)> none = [](const wchar_t*) { return false; };
+            const auto pl0 = SwdPlan(sv.dir, dst, mf); bool allNew = true; for (auto& p : pl0) allNew = allNew && p.state == SwdState::New;
+            Check(allNew, "swdata: on a PC without the files every file is planned as new");
+            SwdRestoreReport rr = SwdRestore(sv.dir, dst, false, none);
+            Check(rr.ok && rr.restored == 5 && get(dst.roaming + L"\\Notepad++\\config.xml") == "<cfg1/>" && get(dst.roaming + L"\\Code\\User\\snippets\\x.json") == "{}", "swdata: a restore writes the files and verifies each one");
+            Check(!FileExists(dst.roaming + L"\\Notepad++\\session.xml"), "swdata: a restore never creates files outside the set");
+            rr = SwdRestore(sv.dir, dst, false, none); Check(rr.ok && rr.same == 5 && rr.restored == 0, "swdata: restoring twice changes nothing the second time");
+            Sleep(30); put(dst.roaming + L"\\Notepad++\\config.xml", "<cfg-edited-later/>");
+            rr = SwdRestore(sv.dir, dst, false, none);
+            Check(rr.ok && rr.kept == 1 && get(dst.roaming + L"\\Notepad++\\config.xml") == "<cfg-edited-later/>", "swdata: a file changed after the backup is kept, not overwritten");
+            rr = SwdRestore(sv.dir, dst, true, none);
+            Check(rr.ok && rr.restored == 1 && get(dst.roaming + L"\\Notepad++\\config.xml") == "<cfg1/>" && get(dst.roaming + L"\\Notepad++\\config.xml.ankh-before") == "<cfg-edited-later/>", "swdata: when overwriting is chosen, the replaced file is kept as .ankh-before");
+            put(dst.roaming + L"\\Notepad++\\shortcuts.xml", "<other/>"); const std::string beforeRun = get(dst.roaming + L"\\Notepad++\\shortcuts.xml");
+            rr = SwdRestore(sv.dir, dst, true, [](const wchar_t* e) { return std::wstring(e) == L"notepad++.exe"; });
+            Check(!rr.ok && rr.restored == 0 && get(dst.roaming + L"\\Notepad++\\shortcuts.xml") == beforeRun, "swdata: a running program blocks the restore and nothing is changed");
+            put(sv.dir + L"\\files\\notepadpp\\themes\\Dark.xml", "<tampered/>");
+            const SwdRoots dst2{base + L"\\dst2\\R", base + L"\\dst2\\L"};
+            rr = SwdRestore(sv.dir, dst2, true, none);
+            Check(!rr.ok && !FileExists(dst2.roaming + L"\\Notepad++\\config.xml") && !SwdListSets(base + L"\\sets")[0].valid, "swdata: a tampered file refuses the whole set and nothing is written");
+            { SwdSaved s2; SwdSave(base + L"\\sets", L"20261125-100000", col.items, "t", s2, er);
+              std::string mj = ReadText(s2.dir + L"\\manifest.json"); const size_t p = mj.find("\"path\": \"config.xml\""); if (p != std::string::npos) mj.replace(p, 20, "\"path\": \"../x.xml\"");
+              put(s2.dir + L"\\manifest.json", mj); Check(!SwdVerify(s2.dir, mf, cr, er), "swdata: a manifest naming a path outside the program folder is refused"); }
+            { std::error_code ec; std::filesystem::remove_all(base, ec); }
+        }
+        {   // 3.0.1: the software backup engine (program folder + settings + registry, per program)
+            const std::wstring base = TestScratch(L"ak_swp_test");
+            { std::error_code ec; std::filesystem::remove_all(base, ec); }
+            auto put = [](const std::wstring& p, const std::string& t) { EnsureDir(DirOf(p)); WriteAtomic(p, reinterpret_cast<const uint8_t*>(t.data()), t.size()); };
+            auto get = [](const std::wstring& p) { return ReadText(p); };
+            const SwpRoots src{base + L"\\s\\PF", base + L"\\s\\PF86", base + L"\\s\\PD", base + L"\\s\\Roam", base + L"\\s\\Local"};
+            const SwpRoots dst{base + L"\\d\\PF", base + L"\\d\\PF86", base + L"\\d\\PD", base + L"\\d\\Roam", base + L"\\d\\Local"};
+            put(src.programFiles + L"\\Acme Tool\\acme.exe", "MZ-binary"); put(src.programFiles + L"\\Acme Tool\\data\\x.dat", "data-x"); put(src.programFiles + L"\\Acme Tool\\Logs\\a.log", "log");
+            put(src.programFiles + L"\\Acme Tool\\server.key", "PRIVATE");
+            put(src.roaming + L"\\Acme Tool\\settings.ini", "[s]\r\na=1"); put(src.roaming + L"\\Acme Tool\\Cache\\c.bin", "cache"); put(src.roaming + L"\\Acme Tool\\Login Data", "pwd"); put(src.roaming + L"\\Acme Tool\\api-token.txt", "tok");
+            put(src.programData + L"\\Acme Tool\\config.cfg", "cfg"); put(src.local + L"\\Acme Tool\\state.json", "{\"s\":1}");
+            put(src.local + L"\\Other App\\o.txt", "other");
+            std::set<std::wstring> regHas = {L"HKEY_CURRENT_USER\\Software\\Acme Tool", L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AcmeTool"};
+            std::vector<std::wstring> imported; bool running = false; bool badList = false;
+            SwpBackend be;
+            be.archive = [&](const std::wstring& s, const std::wstring& zip, const std::vector<std::string>&) -> int {
+                std::vector<ZipItem> items; SwpWalk(s, L"", 0, [&](const std::wstring& rel, bool isDir, uint64_t) { if (isDir) return; ZipItem z; std::wstring r = rel; for (auto& c : r) if (c == L'\\') c = L'/'; z.name = WToUtf8(r); ReadAll(s + L"\\" + rel, z.data); items.push_back(std::move(z)); });
+                std::vector<uint8_t> out; if (!ZipWrite(items, 0, 0x5A21, out)) return 99; EnsureDir(DirOf(zip)); return WriteAtomic(zip, out.data(), out.size()) ? 0 : 99; };
+            be.list = [&](const std::wstring& zip, std::vector<std::string>& names) { std::vector<uint8_t> d; std::vector<ZipEntry> es; std::wstring e; if (!ReadAll(zip, d) || !ZipList(d.data(), d.size(), es, e)) return false; names.clear(); for (auto& x : es) names.push_back(x.name); if (badList) names.push_back("../evil.txt"); return true; };
+            be.extract = [&](const std::wstring& zip, const std::wstring& dest) { std::vector<uint8_t> d; std::vector<ZipEntry> es; std::wstring e; if (!ReadAll(zip, d) || !ZipList(d.data(), d.size(), es, e)) return false;
+                for (auto& x : es) { std::vector<uint8_t> o; if (!ZipRead(d.data(), d.size(), x, o, e)) return false; std::wstring r = Utf8ToW(x.name); for (auto& c : r) if (c == L'/') c = L'\\'; EnsureDir(DirOf(dest + L"\\" + r)); WriteAtomic(dest + L"\\" + r, o.data(), o.size()); HANDLE fh = CreateFileW((dest + L"\\" + r).c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (fh != INVALID_HANDLE_VALUE) { FILETIME ft{0xD53E8000u, 0x01D5A0F6u}; SetFileTime(fh, nullptr, nullptr, &ft); CloseHandle(fh); } } return true; };
+            be.regExport = [&](const std::wstring& key, const std::wstring& f) { const std::string t = "Windows Registry Editor Version 5.00\r\n\r\n[" + WToUtf8(key) + "]\r\n\"a\"=\"1\"\r\n"; put(f, t); return true; };
+            be.regImport = [&](const std::wstring& f) { imported.push_back(f); return true; };
+            be.regExists = [&](const std::wstring& k) { return regHas.count(k) > 0; };
+            be.isRunning = [&](const wchar_t* e) { return running && std::wstring(e) == L"acme.exe"; };
+
+            // planning
+            SwpInput in; in.name = L"Acme Tool"; in.publisher = L"Acme Inc"; in.version = L"1.0"; in.installLocation = src.programFiles + L"\\Acme Tool"; in.uninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AcmeTool";
+            const SwpApp pa = SwpPlanApp(in, src, be);
+            Check(pa.method == SwpMethod::Capture && pa.targets.size() == 4 && pa.targets[0].program && pa.regKeys.size() == 2 && pa.exes.size() == 1 && pa.exes[0] == L"acme.exe", "swpack: a normal installed program is planned as program folder + ProgramData + AppData Roaming/Local + two registry keys");
+            bool excludedCounted = false; for (auto& t : pa.targets) if (t.program && t.files == 2) excludedCounted = true;
+            Check(excludedCounted, "swpack: logs and key files are not even counted in the program folder");
+            Check(SwpExcluded(L"a\\Cache\\x") && SwpExcluded(L"Login Data") && SwpExcluded(L"my-token.json") && SwpExcluded(L"k.pfx") && !SwpExcluded(L"settings.ini") && !SwpExcluded(L"data\\x.dat"), "swpack: caches, credential stores, tokens and keys are excluded; ordinary files are not");
+            SwpInput st; st.name = L"Some Store App"; st.store = true; Check(SwpPlanApp(st, src, be).method == SwpMethod::ReinstallThenData, "swpack: a Windows Store app is never copied as files: install again, then data");
+            SwpInput drv; drv.name = L"NVIDIA Graphics Driver"; drv.publisher = L"NVIDIA"; Check(SwpPlanApp(drv, src, be).method == SwpMethod::NotRestorable, "swpack: a driver is not backed up");
+            const SwpApp big = SwpPlanApp(in, src, be, 3); Check(big.method == SwpMethod::ReinstallThenData && big.targets.size() == 3 && !big.targets[0].program, "swpack: a program folder above the limit is not copied; its settings still are");
+            SwpInput wh = in; wh.installLocation = src.programFiles; Check(!SwpPlanApp(wh, src, be).targets.empty() ? !SwpPlanApp(wh, src, be).targets[0].program || false : true, "swpack: a program whose 'folder' is Program Files itself is never copied as a program folder");
+            SwpInput sysf = in; sysf.installLocation = src.programFiles + L"\\Windows Defender"; EnsureDir(sysf.installLocation); put(sysf.installLocation + L"\\a.dll", "x");
+            { bool prog = false; for (auto& t : SwpPlanApp(sysf, src, be).targets) prog = prog || t.program; Check(!prog, "swpack: Windows-owned folders are never taken as a program folder"); }
+
+            // backup
+            const std::string stampJson = "2026-11-24T12:00:00Z";
+            SwpBackupReport br = SwpBackup({pa}, base + L"\\out", L"20261124-120000", be, stampJson, "3.0.1.0", true);
+            Check(br.ok && br.apps.size() == 1 && br.apps[0].ok && br.apps[0].parts == 6, "swpack: a backup writes the program, three data folders and two registry exports, then re-verifies every file");
+            SwpManifest man; std::wstring er; const std::wstring setDir = br.setDir;
+            Check(SwpParseManifest(ReadText(setDir + L"\\manifest.json"), man, er) && man.apps.size() == 1 && man.extra.size() == 1 && man.extra[0].type == "reg-reference", "swpack: the manifest round-trips and records the registry reference export");
+            { std::string mt = ReadText(setDir + L"\\manifest.json"); Check(mt.find(WToUtf8(base)) == std::string::npos && mt.find("Users") == std::string::npos, "swpack: the manifest holds location tokens, no real paths or user names"); }
+            { std::vector<std::string> names; bool leak = false; for (auto& a : man.apps[0].arts) if (a.type == "files") { be.list(setDir + L"\\" + a.file, names); for (auto& n : names) if (n.find("Logs") != std::string::npos || n.find("Cache") != std::string::npos || n.find("Login") != std::string::npos || n.find("token") != std::string::npos || n.find(".key") != std::string::npos) leak = true; }
+              Check(!leak, "swpack: no excluded file is inside any archive"); }
+            badList = true; SwpBackupReport bb = SwpBackup({pa}, base + L"\\out2", L"1", be, stampJson, "3", false); badList = false;
+            Check(bb.apps.size() == 1 && !bb.apps[0].ok && !FileExists(bb.setDir + L"\\" + Utf8ToW(pa.id) + L"\\program-1.zip"), "swpack: an archive with an unsafe entry is refused and removed");
+            { std::atomic<bool> stop{true}; SwpBackupReport cb = SwpBackup({pa}, base + L"\\out3", L"1", be, stampJson, "3", false, {}, &stop); Check(cb.ok && cb.apps.empty() && !cb.notes.empty(), "swpack: Cancel stops before the next program and says so"); }
+            Check(!SwpBackup({}, base + L"\\out4", L"1", be, stampJson, "3", false).ok, "swpack: nothing selected is refused");
+            const SwpApp drvApp = SwpPlanApp(drv, src, be); SwpBackupReport nb = SwpBackup({drvApp}, base + L"\\out5", L"1", be, stampJson, "3", false);
+            Check(nb.ok && nb.apps[0].ok && nb.apps[0].parts == 0, "swpack: a driver is recorded as not backed up, with nothing copied");
+
+            // restore
+            SwpRestoreReport rr = SwpRestoreApp(setDir, man.apps[0], dst, be, {});
+            Check(rr.ok && rr.filesRestored == 5 && rr.regImported == 2, "swpack: a restore puts back the files and imports both registry keys");
+            Check(get(dst.programFiles + L"\\Acme Tool\\acme.exe") == "MZ-binary" && get(dst.roaming + L"\\Acme Tool\\settings.ini") == "[s]\r\na=1" && get(dst.programData + L"\\Acme Tool\\config.cfg") == "cfg" && get(dst.local + L"\\Acme Tool\\state.json") == "{\"s\":1}", "swpack: every part is back in its own place, byte for byte");
+            Check(!FileExists(dst.programFiles + L"\\Acme Tool\\Logs\\a.log") && !FileExists(dst.roaming + L"\\Acme Tool\\Login Data") && !DirExists(dst.programFiles + L"\\Acme Tool\\_staging") && !DirExists(setDir + L"\\" + Utf8ToW(pa.id) + L"\\_staging"), "swpack: excluded files are not restored and no staging folder is left behind");
+            imported.clear(); rr = SwpRestoreApp(setDir, man.apps[0], dst, be, {}); Check(rr.ok && rr.filesRestored == 0 && rr.filesSame == 5, "swpack: restoring twice changes nothing");
+            Sleep(30); put(dst.roaming + L"\\Acme Tool\\settings.ini", "[s]\r\nedited=1");
+            rr = SwpRestoreApp(setDir, man.apps[0], dst, be, {}); Check(rr.ok && rr.filesKept == 1 && get(dst.roaming + L"\\Acme Tool\\settings.ini") == "[s]\r\nedited=1", "swpack: a file edited after the backup is kept (newer data is protected)");
+            SwpRestoreOptions ow; ow.overwriteNewer = true; rr = SwpRestoreApp(setDir, man.apps[0], dst, be, ow);
+            Check(rr.ok && get(dst.roaming + L"\\Acme Tool\\settings.ini") == "[s]\r\na=1" && get(dst.roaming + L"\\Acme Tool\\settings.ini.ankh-before") == "[s]\r\nedited=1", "swpack: when overwriting is chosen the replaced file is kept as .ankh-before");
+            put(dst.local + L"\\Acme Tool\\state.json", "changed"); running = true; const size_t impBefore = imported.size();
+            rr = SwpRestoreApp(setDir, man.apps[0], dst, be, ow); running = false;
+            Check(!rr.ok && get(dst.local + L"\\Acme Tool\\state.json") == "changed" && imported.size() == impBefore, "swpack: a running program blocks the restore before anything is touched");
+            // damage
+            { const std::wstring z = setDir + L"\\" + man.apps[0].arts[1].file; std::vector<uint8_t> d; ReadAll(z, d); d[d.size() / 2] ^= 0x55; WriteAtomic(z, d.data(), d.size());
+              const SwpRoots dst3{base + L"\\e\\PF", base + L"\\e\\PF86", base + L"\\e\\PD", base + L"\\e\\Roam", base + L"\\e\\Local"};
+              rr = SwpRestoreApp(setDir, man.apps[0], dst3, be, ow); Check(!rr.ok && !DirExists(dst3.programFiles) && !DirExists(dst3.roaming), "swpack: a damaged archive stops the whole program's restore and nothing is written"); }
+            // manifest hardening
+            { std::string mt = ReadText(setDir + L"\\manifest.json"); std::string a = mt, b = mt, c = mt;
+              size_t p = a.find("\"rel\": \"Acme Tool\""); a.replace(p, 18, "\"rel\": \"..\\\\x\""); Check(!SwpParseManifest(a, man, er), "swpack: a manifest with '..' in a target is refused");
+              p = b.find("%AppData%"); b.replace(p, 9, "C:\\\\Windows"); Check(!SwpParseManifest(b, man, er), "swpack: a manifest that targets a drive path is refused");
+              p = c.find("\"file\": \"" + pa.id + "\\\\"); c.replace(p, 9, "\"file\": \"..\\\\"); Check(!SwpParseManifest(c, man, er), "swpack: a manifest that points outside its own folder is refused"); }
+            { const std::wstring f = base + L"\\t.reg"; put(f, "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Acme Tool\\Sub]\r\n\"a\"=\"1\"\r\n"); std::wstring why;
+              Check(SwpRegFileOk(f, L"HKEY_CURRENT_USER\\Software\\Acme Tool", why), "swpack: a registry file inside the recorded key is accepted");
+              put(f, "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Acme Tool Evil]\r\n"); Check(!SwpRegFileOk(f, L"HKEY_CURRENT_USER\\Software\\Acme Tool", why), "swpack: a key that only starts with the recorded name is refused");
+              put(f, "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\x]\r\n"); Check(!SwpRegFileOk(f, L"HKEY_CURRENT_USER\\Software\\Acme Tool", why), "swpack: a registry file for another key is refused");
+              put(f, "Windows Registry Editor Version 5.00\r\n\r\n[-HKEY_CURRENT_USER\\Software\\Acme Tool]\r\n"); Check(!SwpRegFileOk(f, L"HKEY_CURRENT_USER\\Software\\Acme Tool", why), "swpack: a registry delete instruction is refused"); }
+            const auto sets = SwpListSets(base + L"\\out"); Check(sets.size() == 1 && sets[0].valid && sets[0].man.apps.size() == 1, "swpack: saved backups are listed with their state");
+            { std::error_code ec; std::filesystem::remove_all(base, ec); }
+        }
+        {   // 2027 Layout-Switching Themes & Global Command Palette (Ctrl+K)
+            Check(ThemeById(L"anubis-hud").layout == ThemeLayout::JarvisHud && ThemeById(L"anubis-hud").isHud, "theme: anubis-hud selects JarvisHud layout");
+            Check(ThemeById(L"aether-glass").layout == ThemeLayout::AetherTopDock && ThemeById(L"aether-glass").isUltraGlass, "theme: aether-glass selects AetherTopDock ultra-glass layout");
+            Check(ThemeById(L"versa-glass").layout == ThemeLayout::VersaIsland && ThemeById(L"versa-glass").isUltraGlass, "theme: versa-glass selects VersaIsland ultra-glass layout");
+            Check(ThemeById(L"behance-dark").layout == ThemeLayout::BehanceExec, "theme: behance-dark selects BehanceExec icon-dock layout");
+            Check(ThemeById(L"futuristic-scifi").layout == ThemeLayout::FuturisticDual && ThemeById(L"futuristic-scifi").isChamfered, "theme: futuristic-scifi selects FuturisticDual chamfered cockpit layout");
+            Check(ThemeById(L"neutral-glass").layout == ThemeLayout::StandardRail && ThemeById(L"classic").layout == ThemeLayout::StandardRail, "theme: legacy neutral-glass and classic preserve StandardRail layout");
+        }
+        {   // 3.2.0 Quick Orbit: radial math, shortcut formatting & conflict detection, JSON round-trip
+            const auto slots = OrbitComputeSlots(200.f, 200.f, 4, 100.f);
+            Check(slots.size() == 4 && std::abs(slots[0].x - 200.f) < 0.1f && std::abs(slots[0].y - 100.f) < 0.1f, "orbit: slot 0 is centered at top");
+            Check(OrbitHitTestSector(200.f, 200.f, 200.f, 200.f, 4, 25.f, 150.f) == -1, "orbit: center deadzone returns -1");
+            Check(OrbitHitTestSector(200.f, 120.f, 200.f, 200.f, 4, 25.f, 150.f) == 0, "orbit: top sector selects index 0");
+            Check(OrbitHitTestSector(280.f, 200.f, 200.f, 200.f, 4, 25.f, 150.f) == 1, "orbit: right sector selects index 1");
+            const RECT wa{0, 0, 1920, 1040};
+            const OrbitPlacement cl = OrbitClampPlacement({10, 10}, 400, wa, true);
+            Check(cl.winX == 0 && cl.winY == 0, "orbit: placement clamps to top-left monitor edge");
+            Check(OrbitFormatShortcut({OrbitTriggerKind::Mouse, VK_XBUTTON1, 0}) == L"Mouse 4 (Back)", "orbit: formats Mouse 4");
+            Check(OrbitFormatShortcut({OrbitTriggerKind::Keyboard, VK_SPACE, MOD_CONTROL | MOD_SHIFT}) == L"Ctrl + Shift + Space", "orbit: formats Ctrl+Shift+Space");
+            Check(!OrbitDetectConflict({OrbitTriggerKind::Keyboard, 'K', MOD_CONTROL}).empty(), "orbit: detects Ctrl+K conflict");
+            Check(OrbitDetectConflict({OrbitTriggerKind::Mouse, VK_XBUTTON2, 0}).empty(), "orbit: Mouse 5 has no conflict");
+            Check(!OrbitDefaultConfig().enabled, "orbit: off until the person turns it on");
+            Check(!OrbitRefuseReason({OrbitTriggerKind::Mouse, VK_RBUTTON, 0}).empty() && !OrbitRefuseReason({OrbitTriggerKind::Mouse, VK_LBUTTON, MOD_SHIFT}).empty(), "orbit: plain right click and Shift+click are refused");
+            Check(OrbitRefuseReason({OrbitTriggerKind::Mouse, VK_MBUTTON, 0}).empty() && OrbitRefuseReason({OrbitTriggerKind::Mouse, VK_RBUTTON, MOD_CONTROL}).empty(), "orbit: middle button and Ctrl+right click are allowed");
+            Check(!OrbitRefuseReason({OrbitTriggerKind::Keyboard, 'A', 0}).empty() && !OrbitRefuseReason({OrbitTriggerKind::Keyboard, 'A', MOD_SHIFT}).empty() && !OrbitRefuseReason({OrbitTriggerKind::Keyboard, VK_F5, 0}).empty(), "orbit: a plain key, Shift+letter and a plain F5 are refused");
+            Check(!OrbitRefuseReason({OrbitTriggerKind::Keyboard, 'C', MOD_CONTROL}).empty() && !OrbitRefuseReason({OrbitTriggerKind::Keyboard, VK_F4, MOD_ALT}).empty(), "orbit: Ctrl+C and Alt+F4 are refused");
+            Check(OrbitRefuseReason({OrbitTriggerKind::Keyboard, VK_F13, 0}).empty() && OrbitRefuseReason({OrbitTriggerKind::Keyboard, VK_SPACE, MOD_CONTROL | MOD_ALT}).empty(), "orbit: F13 and Ctrl+Alt+Space are allowed");
+            OrbitConfig c0 = OrbitDefaultConfig();
+            c0.trigger = {OrbitTriggerKind::Keyboard, 'Q', MOD_ALT};
+            c0.appearance.menuRadius = 192;
+            OrbitConfig c1;
+            Check(OrbitDeserializeConfig(OrbitSerializeConfig(c0), c1) && c1.trigger == c0.trigger && c1.appearance.menuRadius == 192 && !c1.profiles.empty(), "orbit: JSON config round-trip preserves trigger, appearance, and profiles");
+            {   // 3.9.0: the wheel can be made much smaller; the buttons keep their own size
+                OrbitConfig small = OrbitDefaultConfig(); small.appearance.menuRadius = 50; small.appearance.buttonSize = 54; OrbitConfig back;
+                Check(OrbitDeserializeConfig(OrbitSerializeConfig(small), back) && back.appearance.menuRadius == 50 && back.appearance.buttonSize == 54, "orbit: a menu radius of 50 is kept, the button size is not changed with it");
+                small.appearance.menuRadius = 20; OrbitConfig low;
+                Check(OrbitDeserializeConfig(OrbitSerializeConfig(small), low) && low.appearance.menuRadius >= 50 && low.appearance.menuRadius <= 260, "orbit: a radius below the new minimum is never used (it falls back to a value in range)");
+            }
+        }
+        {   // 3.3 Power Tools: clipboard history, Quick Bar, Context, Radar, Workspaces, Watchdog
+            const std::wstring root27 = std::filesystem::temp_directory_path().wstring() + L"\\ankh2027_suite";
+            std::filesystem::remove_all(root27);
+            {   // clip: Lifetime Clipboard
+                ClipboardStore cs(root27 + L"\\clip");
+                const uint64_t t0 = 1700000000ULL;
+                const uint64_t id1 = cs.RecordText(L"https://ankhcore.dev/docs", L"chrome.exe", t0);
+                const uint64_t id2 = cs.RecordText(L"hello world", L"Code.exe", t0 + 10);
+                const uint64_t id1Dup = cs.RecordText(L"https://ankhcore.dev/docs", L"chrome.exe", t0 + 20);
+                Check(id1 > 0 && id2 > 0 && id1Dup == id1, "clip: duplicate text updates timestamp instead of creating a duplicate");
+                Check(cs.Search(L"ankhcore").size() == 1 && cs.Search(L"ankhcore")[0].copyCount == 2, "clip: deduplicated item increments copyCount");
+                Check(cs.Search(L"", static_cast<int>(ClipboardKind::Url)).size() == 1, "clip: URL classification and kind filter work");
+                cs.SetPinned(id2, true);
+                const uint64_t imgId = cs.RecordImage({0x89, 0x50, 0x4E, 0x47}, 10, 10, L"mspaint.exe", t0 + 5);
+                Check(imgId > 0 && cs.Stats().imageItems == 1, "clip: image blob recorded and counted");
+                ClipboardPolicy pol; pol.imageRetentionDays = 30; pol.textRetentionDays = 180;
+                const size_t cleaned = cs.RunAutoCleanup(t0 + 40ULL * 86400ULL, pol);
+                Check(cleaned == 1 && cs.Stats().imageItems == 0 && cs.Stats().textItems == 2, "clip: 40d auto-cleanup evicts unpinned 30d image while keeping 180d text");
+                Check(cs.ClearManual(ClipboardClearMode::UnpinnedAll) == 1 && cs.Stats().totalItems == 1 && cs.Search(L"", -1, true).size() == 1, "clip: manual clear removes unpinned and preserves pinned");
+                Check(ClipIsProcessBlacklisted(L"Bitwarden.exe", kDefaultClipboardBlacklist) && !ClipIsProcessBlacklisted(L"notepad.exe", kDefaultClipboardBlacklist), "clip: blacklist matches password managers case-insensitively");
+                ClipboardStore csReload(root27 + L"\\clip");
+                csReload.Load();
+                Check(csReload.Stats().totalItems == 1 && csReload.Search(L"hello").size() == 1, "clip: atomic save/load round-trips pinned item");
+                const std::string onDisk = ReadText(csReload.IndexPath());
+                Check(!onDisk.empty() && onDisk.find("hello world") == std::string::npos && onDisk.find("Code.exe") == std::string::npos, "clip: neither the text nor the program name is readable in the saved file");
+                { const uint64_t pid = csReload.RecordImage({1, 2, 3, 4, 5}, 2, 2, L"x.exe", 100); ClipboardEntry pe;
+                  Check(pid && csReload.GetById(pid, pe) && csReload.ImageBytes(pe) == std::string("\x01\x02\x03\x04\x05", 5) && ReadText(csReload.RootDir() + L"\\" + pe.imageRelPath) != std::string("\x01\x02\x03\x04\x05", 5), "clip: a picture is stored encrypted and read back exactly"); }
+                { const std::string junk = "not a protected file"; WriteAtomic(csReload.IndexPath(), reinterpret_cast<const uint8_t*>(junk.data()), junk.size());
+                  ClipboardStore broken(root27 + L"\\clip");
+                  Check(!broken.Load() && broken.Unreadable(), "clip: a history that cannot be opened is reported");
+                  broken.RecordText(L"new text", L"a.exe", 200);
+                  Check(ReadText(broken.IndexPath()) == junk, "clip: and it is never overwritten"); }
+            }
+            {   // qb: Global Quick Bar unified search
+                ClipboardStore cs(root27 + L"\\qb");
+                cs.RecordText(L"git status --short", L"WindowsTerminal.exe", 100);
+                std::vector<CmdEntry> cmds = {{CmdKind::Page, PClipboard, L"Lifetime Clipboard", L"History", L"clipboard", L"\xE77F"}};
+                const auto hits = QuickBarSearch(L"git", cs, cmds);
+                Check(hits.size() == 1 && hits[0].kind == QuickBarHitKind::Clipboard, "qb: finds clipboard item");
+                const auto cmdOnly = QuickBarSearch(L">clip", cs, cmds);
+                Check(cmdOnly.size() == 1 && cmdOnly[0].kind == QuickBarHitKind::Command, "qb: '>' prefix filters commands only");
+            }
+            {   // ctx: Smart Context Profiles
+                Check(!ContextRuleConfig{}.autoEnabled, "ctx: automatic switching is opt-in");
+                ContextEngine ce;
+                ContextRuleConfig cfg; cfg.hysteresisSec = 8; cfg.autoEnabled = true;
+                ContextSignals gameSig; gameSig.fullscreenApp = true; gameSig.onBattery = true; gameSig.batteryPercent = 40;
+                Check(ce.Update(gameSig, cfg, 100) == ContextMode::Default, "ctx: hysteresis holds Default before 8s");
+                Check(ce.Update(gameSig, cfg, 108) == ContextMode::Gaming, "ctx: switches to Gaming after 8s and prioritizes Gaming over Battery");
+                ce.SetManualLock(true, ContextMode::Focus);
+                Check(ce.Update(gameSig, cfg, 200) == ContextMode::Focus, "ctx: manual lock overrides automatic signals");
+            }
+            {   // radar: Storage Footprint Radar
+                RadarSnapshot s1{100, {{L"C:\\Users\\x\\AppData\\Local\\Temp", L"Temp", 1000}}};
+                RadarSnapshot s2{200, {{L"C:\\Users\\x\\AppData\\Local\\Temp", L"Temp", 5500}}};
+                const auto d = RadarComputeGrowth(s1, s2);
+                Check(d.size() == 1 && d[0].deltaBytes == 4500, "radar: computes positive folder growth delta");
+                Check(RadarIsAllowlistedCachePath(L"C:\\Users\\a\\AppData\\Local\\NVIDIA\\DXCache") && !RadarIsAllowlistedCachePath(L"C:\\Users\\a\\Documents"), "radar: allowlist permits known caches and rejects user Documents");
+                StorageRadarStore rs(root27 + L"\\radar");
+                rs.SaveAll({s1, s2});
+                Check(rs.LoadAll().size() == 2, "radar: snapshot store round-trips");
+            }
+            {   // ws: Workspace Snapshots
+                WorkspaceStore ws(root27 + L"\\ws");
+                const uint64_t wid = ws.SaveProfile(L"Coding", {{L"C:\\App\\Code.exe", L"Code.exe", 0, 0, 1200, 800, SW_SHOWNORMAL}}, 500);
+                Check(wid == 1 && ws.LoadAll().size() == 1 && ws.DeleteProfile(wid) && ws.LoadAll().empty(), "ws: save/load/delete workspace profile round-trips");
+                const RECT clamped = WorkspaceClampRect(RECT{-500, -500, 2500, 2000}, RECT{0, 0, 1920, 1080});
+                Check(clamped.left == 0 && clamped.top == 0 && clamped.right == 1920 && clamped.bottom == 1080, "ws: clamps window bounds to monitor work area");
+                Check(WorkspaceIsSystemExe(L"AnkhCore.exe") && !WorkspaceIsSystemExe(L"Code.exe"), "ws: filters out system exes");
+            }
+            {   // wd: Silent Change Watchdog
+                WatchdogStore wd(root27 + L"\\wd");
+                std::vector<WatchdogEntry> base = {{WatchdogItemKind::StartupReg, L"HKCU\\Run", L"OneDrive", L"OneDrive.exe"}};
+                Check(wd.CheckAgainstBaseline(base).added.empty(), "wd: first run saves baseline with no false-positive alert");
+                auto cur = base; cur.push_back({WatchdogItemKind::StartupReg, L"HKCU\\Run", L"Updater", L"upd.exe"});
+                const auto diff = wd.CheckAgainstBaseline(cur);
+                Check(diff.added.size() == 1 && diff.added[0].name == L"Updater", "wd: detects newly added silent startup entry");
+            }
+            std::filesystem::remove_all(root27);
+        }
+    {   // ---- 3.9.0: Anubis understands plain speech and acts in the background
+        auto parse = [](const wchar_t* t) { return AiCommandAssistant::ParseNaturalCommand(t); };
+        AiAction a = parse(L"اقفلي الخيال اللي بيمشي ورا الماوس ده");
+        Check(a.kind == AiActionKind::WindhawkMod && a.targetName == L"mouse-trail" && !a.toggleEnable, "anubis: 'close the ghost that walks behind the mouse' = the mouse-trail mod, off (no page opened)");
+        a = parse(L"اقفلي المنظر اللي الماوس بيعمله");
+        Check(a.kind == AiActionKind::WindhawkMod && a.targetName == L"mouse-trail" && !a.toggleEnable, "anubis: 'close the look the mouse makes' = the mouse-trail mod");
+        a = parse(L"disable the mouse trail");
+        Check(a.kind == AiActionKind::WindhawkMod && a.targetName == L"mouse-trail" && !a.toggleEnable, "anubis: English 'disable the mouse trail'");
+        a = parse(L"شغل الخيال بتاع الماوس");
+        Check(a.kind == AiActionKind::WindhawkMod && a.targetName == L"mouse-trail" && a.toggleEnable, "anubis: 'turn on the mouse ghost' = on");
+        a = parse(L"وقفلي انيميشن الشبابيك");
+        Check(a.kind == AiActionKind::WindhawkMod && a.targetName == L"anubis-windows-animations" && !a.toggleEnable, "anubis: window animations are the Anubis animations mod");
+        a = parse(L"افتح صفحة الانيميشن");
+        Check(a.kind != AiActionKind::WindhawkMod && a.kind != AiActionKind::RunAppTask, "anubis: asking to open a page still opens a page, not a mod change");
+        a = parse(L"الرام مليان صلحه");
+        Check(a.kind == AiActionKind::RunAppTask && a.targetName == L"ram_clean", "anubis: 'the RAM is full, fix it' = free memory, as a job (not a page)");
+        a = parse(L"الرام كام دلوقتي");
+        Check(a.kind == AiActionKind::RunAppTask && a.targetName == L"ram_status", "anubis: 'how much RAM' = he reads the memory himself");
+        a = parse(L"this program is slow");
+        Check(a.kind != AiActionKind::RunAppTask, "anubis: the word 'program' is not 'RAM'");
+        a = parse(L"افحص جهازي");
+        Check(a.kind == AiActionKind::RunAppTask && a.targetName == L"health_scan", "anubis: 'scan my PC' runs the scan in the background");
+        a = parse(L"نضّف");
+        Check(a.kind == AiActionKind::RunAppTask && a.targetName == L"clean_safe", "anubis: the reply 'clean' after a scan cleans what the scan found safe");
+        a = parse(L"نضف الملفات المؤقتة temp");
+        Check(a.kind == AiActionKind::CleanTemp, "anubis: temp files still go to the temp cleaner");
+        a = parse(L"اقفل ويندهاوك");
+        Check(a.kind == AiActionKind::ToggleAppFeature, "anubis: 'close Windhawk' (no mod named) keeps its old meaning");
+        AiAction o; o.kind = AiActionKind::OpenAppPage; o.targetName = L"animations";
+        AiCommandAssistant::SkillOverride(L"اقفلي الخيال اللي بيمشي ورا الماوس ده", o);
+        Check(o.kind == AiActionKind::WindhawkMod && o.targetName == L"mouse-trail", "anubis: an online answer that only opened a page is replaced by the mod the words name");
+        AiAction keep; keep.kind = AiActionKind::OpenAppPage; keep.targetName = L"fan";
+        AiCommandAssistant::SkillOverride(L"افتح صفحة المراوح", keep);
+        Check(keep.kind == AiActionKind::OpenAppPage, "anubis: a plain page request from the model is left alone");
+        const std::vector<std::pair<std::wstring, std::wstring>> inst = {{L"local@anubis-windows-animations", L"Anubis - Windows Animations"}, {L"mouse-trail", L"Mouse trail"}};
+        Check(AnubisResolveMod(L"mouse-trail", inst) == 1 && AnubisResolveMod(L"الخيال اللي ورا الماوس", inst) == 1 && AnubisResolveMod(L"anubis-windows-animations", inst) == 0 &&
+              AnubisResolveMod(L"local@anubis-windows-animations", inst) == 0 && AnubisResolveMod(L"zzzzz", inst) == -1, "anubis: a mod is found by id, by catalogue words or by name; an unknown one is -1");
+        Check(AnubisVerb(L"اقفلي ده") == -1 && AnubisVerb(L"turn off x") == -1 && AnubisVerb(L"شغللي ده") == 1 && AnubisVerb(L"ده حلو") == 0, "anubis: off / on / neither");
+        Check(!AnubisCleanWorthIt(52ull * 1024 * 1024) && AnubisCleanWorthIt(600ull * 1024 * 1024) && AnubisCleanWorthIt(10ull * 1024 * 1024, 5), "anubis: 52 MB is not worth a clean-up suggestion, 600 MB is");
+        const std::wstring prompt = AnubisCatalogPrompt();
+        Check(prompt.find(L"mouse-trail") != std::wstring::npos && prompt.find(L"ram_clean") != std::wstring::npos, "anubis: the model is given the catalogue of mods and jobs");
+        Check(WindowsAiBridge::BuildIntentSystemPrompt(L"en-US").find("windhawk_mod") != std::string::npos, "anubis: the online prompt offers the mod action");
+        bool unique = true; std::set<std::wstring> seen; for (const auto& k : AnubisSkills()) unique = unique && seen.insert(k.id).second;
+        Check(unique && AnubisSkills().size() >= 30, "anubis: every catalogue id is unique");
+    }
+    {   // ---- 3.9.0: Process Hunter (pure part)
+        auto mk = [](DWORD pid, DWORD ppid, const wchar_t* name, const wchar_t* path) { ProcRaw r; r.pid = pid; r.ppid = ppid; r.session = 1; r.name = name; r.path = path; r.workingSet = 50ull << 20; return r; };
+        const std::vector<ProcRaw> raw = {mk(4, 0, L"System", L""), mk(100, 4, L"explorer.exe", L"C:\\Windows\\explorer.exe"), mk(200, 100, L"chrome.exe", L"C:\\Program Files\\Google\\Chrome\\chrome.exe"),
+            mk(201, 200, L"chrome.exe", L"C:\\Program Files\\Google\\Chrome\\chrome.exe"), mk(202, 200, L"chrome.exe", L"C:\\Program Files\\Google\\Chrome\\chrome.exe"), mk(300, 201, L"gpu.exe", L"C:\\x\\gpu.exe"),
+            mk(500, 501, L"loopa.exe", L"C:\\x\\a.exe"), mk(501, 500, L"loopb.exe", L"C:\\x\\b.exe")};
+        const auto tree = HunterTree(raw, 200);
+        Check(tree.size() == 6 && tree[0].pid == 4 && tree[1].pid == 100 && tree[2].pid == 200 && tree[2].target && tree[2].depth == 2 && std::any_of(tree.begin(), tree.end(), [](const HunterTreeLine& l) { return l.pid == 300 && l.depth == 4; }), "hunter: the tree shows ancestors, the process and all descendants with their depth");
+        Check(HunterTree(raw, 99999).empty(), "hunter: an unknown process has no tree");
+        const auto loop = HunterTree(raw, 500);
+        Check(loop.size() == 2, "hunter: a parent loop (reused ids) ends instead of repeating");
+        HunterCard card; HunterRelatives(raw, 200, card);
+        Check(card.parentPid == 100 && card.parentName == L"explorer.exe" && card.children.size() == 2, "hunter: the direct parent and children");
+        const std::vector<std::pair<std::wstring, std::wstring>> run = {{L"HKCU\\Run", L"\"C:\\Users\\a\\AppData\\Local\\Foo\\foo.exe\" --silent"}, {L"HKLM\\Run", L"C:\\Other\\bar.exe"}};
+        Check(HunterStartupMatch(L"C:\\Users\\A\\AppData\\Local\\Foo\\Foo.exe", run) == L"HKCU\\Run" && HunterStartupMatch(L"D:\\elsewhere\\foo.exe", run).empty() && HunterStartupMatch(L"", run).empty(), "hunter: start-up registration matches the whole file path, not just the name");
+        const std::vector<GpuCounterSample> g = {{L"pid_200_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 20.0}, {L"pid_200_luid_0x0_0x1_phys_0_eng_1_engtype_3D", 15.0}, {L"pid_200_luid_0x0_0x1_phys_0_eng_2_engtype_Copy", 50.0}, {L"pid_2000_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 90.0}};
+        Check(HunterGpuFor(g, 200) == 50 && HunterGpuFor(g, 2000) == 90 && HunterGpuFor(g, 7) == -1, "hunter: GPU share per process (busiest engine type, ids not confused: 200 is not 2000)");
+        auto card2 = [&](const wchar_t* name, const wchar_t* path, HunterSig sig) { HunterCard c; c.e.raw = mk(900, 100, name, path); c.sig = sig; c.e.raw.path = path; return c; };
+        auto lvl = [&](const HunterCard& c) { return HunterLevel(HunterEvidence(c, L"C:\\Windows")); };
+        Check(lvl(card2(L"svchost.exe", L"C:\\Users\\a\\AppData\\Local\\Temp\\svchost.exe", HunterSig::Unsigned)) == 2, "hunter: a fake svchost outside the Windows folder is a strong sign");
+        Check(lvl(card2(L"svchost.exe", L"C:\\Windows\\System32\\svchost.exe", HunterSig::Unsigned)) == 0 || lvl(card2(L"svchost.exe", L"C:\\Windows\\System32\\svchost.exe", HunterSig::Unsigned)) == 1, "hunter: the real svchost is not a strong sign even without an embedded signature (catalogue signing)");
+        Check(lvl(card2(L"foo.exe", L"C:\\Users\\a\\Downloads\\foo.exe", HunterSig::Unsigned)) == 2, "hunter: unsigned and running from Downloads: worth checking");
+        Check(lvl(card2(L"foo.exe", L"C:\\Users\\a\\Downloads\\foo.exe", HunterSig::Valid)) <= 1, "hunter: a validly signed program in Downloads is at most 'worth a look'");
+        Check(lvl(card2(L"chrome.exe", L"C:\\Program Files\\Google\\Chrome\\chrome.exe", HunterSig::Valid)) == 0, "hunter: a signed program in Program Files has no warning sign");
+        Check(lvl(card2(L"x.exe", L"C:\\Program Files\\X\\x.exe", HunterSig::Problem)) == 2, "hunter: a broken signature is a strong sign");
+        HunterCard unchecked; Check(HunterNotChecked(unchecked).size() == 4 && HunterVerdictText(0, true).find(L"did not run") != std::wstring::npos && HunterVerdictText(0, true).find(L"safe") == std::wstring::npos, "hunter: checks that did not run are listed and never called fine; the card never says 'safe'");
+        Check(HunterSigFrom(L"Valid") == HunterSig::Valid && HunterSigFrom(L"No embedded signature") == HunterSig::Unsigned && HunterSigFrom(L"BROKEN: the file was changed after it was signed") == HunterSig::Problem && HunterSigFrom(L"Not verified") == HunterSig::NotChecked, "hunter: signature words map to states");
+        const ProcContext hctx{5000, 1, L"C:\\Windows", {}, {L"ankhcore", L"ankhsensors"}};
+        const ProcEntry hApp = ProcBuildInventory({mk(1500, 100, L"game.exe", L"D:\\Games\\game.exe")}, hctx).entries[0];
+        const ProcEntry hCrit = ProcBuildInventory({mk(900, 4, L"lsass.exe", L"C:\\Windows\\System32\\lsass.exe")}, hctx).entries[0];
+        std::wstring why;
+        Check(HunterMayClose(hApp, 5000) && !HunterMayClose(hCrit, 5000, &why) && !why.empty() && !HunterMayClose(hApp, 1500), "hunter: only ordinary applications may be closed, never a critical process or AnkhCore itself");
+        Check(HunterIsSelfTree(raw, 300, 200) && !HunterIsSelfTree(raw, 100, 200), "hunter: a child of AnkhCore's own process counts as AnkhCore's");
+    }
+    {   // ---- 3.9.0: Watch rules
+        WatchGate g; const uint64_t hold = 60000, quiet = 30 * 60000ull;
+        bool early = false; for (int k = 0; k < 11; ++k) early = early || g.Feed("ram", true, hold, quiet, 1000 + k * 5000ull);
+        Check(!early, "watch: a condition that has held for 50 seconds is not an alert yet");
+        Check(g.Feed("ram", true, hold, quiet, 1000 + 12 * 5000ull), "watch: after the hold time it is an alert");
+        bool again = false; for (int k = 13; k < 60; ++k) again = again || g.Feed("ram", true, hold, quiet, 1000 + k * 5000ull);
+        Check(!again, "watch: one alert per episode while the condition stays");
+        g.Feed("ram", false, hold, quiet, 400000);
+        bool soon = false; for (int k = 0; k < 20; ++k) soon = soon || g.Feed("ram", true, hold, quiet, 410000 + k * 5000ull);
+        Check(!soon, "watch: the same alert is not repeated inside the quiet period even if the condition comes back");
+        g.Feed("ram", false, hold, quiet, 2000000);
+        bool later = false; for (int k = 0; k < 14; ++k) later = later || g.Feed("ram", true, hold, quiet, 2000000 + k * 5000ull + 5000);
+        Check(later, "watch: after the quiet period a new episode may speak");
+        WatchGate g2; g2.Feed("x", true, hold, quiet, 1000); Check(!g2.Feed("x", true, hold, quiet, 1000 + 90000), "watch: a gap in readings (sleep) starts the count again, it is not 'held for a minute'");
+        WatchGate g3; bool o1 = g3.Feed("a", true, 0, quiet, 1000), o2 = g3.Feed("b", true, 0, quiet, 1000); Check(o1 && o2, "watch: each key has its own episode");
+        Check(WatchRamHigh(91, 90) && !WatchRamHigh(89, 90) && !WatchRamHigh(-1, 90), "watch: memory limit; no reading is not high");
+        Check(WatchDiskLow(5ull << 30, 100ull << 30, 10) && !WatchDiskLow(20ull << 30, 100ull << 30, 10) && !WatchDiskLow(1, 0, 10), "watch: drive space; an unknown size gives no judgement");
+        Check(WatchTempHigh(95, 90) && !WatchTempHigh(80, 90) && !WatchTempHigh(-1, 90) && !WatchTempHigh(0, 90) && !WatchTempHigh(255, 90), "watch: temperature; a missing or impossible reading never alerts");
+        Check(WatchServiceDown(2, 1) && !WatchServiceDown(3, 1) && !WatchServiceDown(2, 4) && !WatchServiceDown(4, 1), "watch: only an auto-start service that is stopped counts (manual or disabled is normal)");
+        const auto hu = WatchHungUnique({{10, L"a.exe"}, {10, L"a.exe"}, {20, L"b.exe"}, {99, L"self.exe"}, {0, L"x"}}, 99);
+        Check(hu.size() == 2 && hu[0].pid == 10 && hu[1].pid == 20, "watch: hung programs are listed once each, never AnkhCore itself");
+        WatchRules w; w.ramPct = 5; w.diskFreePct = 99; w.tempC = 10; w.quietMin = 0; w = WatchClamp(w);
+        Check(w.ramPct == 70 && w.diskFreePct == 30 && w.tempC == 70 && w.quietMin == 5, "watch: limits are clamped to sensible values");
+        Check(WatchText(WatchKind::Hung, L"x.exe", 0).find(L"ما قفلتوش") != std::wstring::npos && WatchText(WatchKind::Temp, L"", 93).find(L"المراوح") != std::wstring::npos, "watch: the words say nothing was closed or changed");
+        Check(WatchCriticalServices().size() >= 6 && std::find(WatchCriticalServices().begin(), WatchCriticalServices().end(), std::wstring(L"WinDefend")) != WatchCriticalServices().end(), "watch: the critical service list");
+        Check(WatchKey(WatchKind::Hung, L"12") != WatchKey(WatchKind::Hung, L"123") && WatchKey(WatchKind::Hung, L"12") != WatchKey(WatchKind::Service, L"12"), "watch: keys do not collide");
+    }
+    {   // ---- 3.9.0: the live centre of the circle
+        using ak::HubFact;
+        Check(ak::HubCentrePick({}) == -1 && ak::HubCentrePick({HubFact{2, 0, 40}, HubFact{5, 0, 70}}) == -1, "circle centre: calm keeps the icon");
+        Check(ak::HubCentrePick({HubFact{2, 1, 80}, HubFact{5, 2, 95}, HubFact{6, 1, 99}}) == 1, "circle centre: an error beats a warning");
+        Check(ak::HubCentrePick({HubFact{2, 1, 80}, HubFact{5, 1, 91}}) == 1, "circle centre: among equals the fuller one");
+        Check(ak::HubCentrePick({HubFact{2, 2, -1}}) == -1, "circle centre: a missing reading is never the worst");
+        Check(ak::HubLiveLine(L"Fans", L"not available").empty() && ak::HubLiveLine(L"", L"5").empty() && ak::HubLiveLine(L"CPU", L"50%") == L"CPU 50%", "circle preview: no line without a reading");
+    }
+    {   // ---- 3.9.0: System Detective
+        using namespace ak;
+        auto has = [](const DetReport& r, const wchar_t* id, DetLevel l) { for (const auto& d : r.findings) if (d.id == id && d.level == l) return true; return false; };
+        DetFacts f; f.ram = 93; f.ramTotal = 16ull << 30; f.topMemory = {{L"chrome.exe", 6ull << 30}, {L"code.exe", 1ull << 30}}; f.cpu = 20; f.diskFreePct = 40; f.hungWindows = 0; f.servicesChecked = true; f.cpuTemp = 55;
+        DetReport r = DetectiveAnalyze(f);
+        Check(has(r, L"ram.one", DetLevel::Confirmed) && r.findings.size() == 1, "detective: one program holding a third of full memory is Confirmed, and only that");
+        f.topMemory = {{L"a.exe", 2ull << 30}, {L"b.exe", 2ull << 30}}; r = DetectiveAnalyze(f);
+        Check(has(r, L"ram.many", DetLevel::Probable), "detective: memory full but spread out is only Probable");
+        f.ram = 50; f.cpu = 95; f.cpuTemp = 95; r = DetectiveAnalyze(f);
+        Check(has(r, L"cpu.hot", DetLevel::Probable), "detective: busy and hot is Probable (throttling is not measured)");
+        f.cpuTemp = -1; r = DetectiveAnalyze(f);
+        Check(has(r, L"cpu.busy", DetLevel::Unverified) && std::find(r.notChecked.begin(), r.notChecked.end(), std::wstring(L"CPU temperature (no sensor reading)")) != r.notChecked.end(), "detective: busy without a sensor names no cause and says the sensor was not checked");
+        f.cpu = 10; f.cpuTemp = 95; r = DetectiveAnalyze(f);
+        Check(has(r, L"cpu.coolingguess", DetLevel::Unverified), "detective: hot at low load is a labelled guess");
+        f.cpuTemp = 50; f.hungWindows = 2; f.hungNames = {L"x.exe"}; f.servicesDown = {L"WinDefend"}; f.diskFreePct = 4; r = DetectiveAnalyze(f);
+        Check(has(r, L"hung", DetLevel::Confirmed) && has(r, L"svc", DetLevel::Confirmed) && has(r, L"disk.low", DetLevel::Confirmed), "detective: measured facts are Confirmed");
+        Check(r.findings.front().level == DetLevel::Confirmed, "detective: confirmed findings come first");
+        DetFacts none; r = DetectiveAnalyze(none);
+        Check(r.findings.empty() && r.notChecked.size() >= 5 && DetHeadline(r).find(L"could not be checked") != std::wstring::npos, "detective: no readings is 'not checked', never 'fine'");
+        Check(DetSpeech(r).find(L"مش معناه إنه سليم") != std::wstring::npos, "detective: an empty answer does not say the PC is healthy");
+        DetFacts calm; calm.ram = 40; calm.ramTotal = 8ull << 30; calm.cpu = 10; calm.cpuTemp = 50; calm.diskFreePct = 60; calm.hungWindows = 0; calm.servicesChecked = true;
+        Check(DetectiveAnalyze(calm).findings.empty() && DetHeadline(DetectiveAnalyze(calm)).find(L"Nothing was found") == 0, "detective: nothing to report when everything checked is calm");
+        DetFacts old = calm; old.ram = 82; old.uptimeMs = 20ull * 24 * 3600 * 1000; Check(has(DetectiveAnalyze(old), L"uptime", DetLevel::Probable), "detective: a long uptime with high memory is Probable only");
+        Check(AnubisFindSkill(L"الجهاز بطيء ليه", SkillKind::Task).skill && AnubisFindSkill(L"الجهاز بطيء ليه", SkillKind::Task).skill->id == std::wstring(L"detective") && AnubisFindSkill(L"my pc is so slow", SkillKind::Task).skill && AnubisFindSkill(L"my pc is so slow", SkillKind::Task).skill->id == std::wstring(L"detective"), "detective: slang 'why is the PC slow' reaches the task");
+    }
+    {   // ---- 3.9.0: palette jobs
+        using namespace ak;
+        const auto sk = CmdSkillEntries();
+        Check(sk.size() == CmdSkillTaskIds().size(), "palette: every Anubis job has an entry and a task id");
+        auto top = [&](const wchar_t* q) { const auto r = CmdFilter(sk, q, 3); return r.empty() ? -1 : r[0].id; };
+        Check(top(L"ram") == 0 && top(L"slow") == 4 && top(L"scan") == 2 && top(L"clean") == 3, "palette: typing a job's word finds it");
+        Check(top(L"\x0628\x0637\x064A") == 4 && top(L"\x0631\x0627\x0645") >= 0, "palette: Arabic words find the jobs");
+        for (const auto& e : sk) Check(e.kind == CmdKind::Skill && !e.title.empty(), "palette: job entries are the Skill kind");
+        for (const auto& id : CmdSkillTaskIds()) { bool known = false; for (const auto& s2 : AnubisSkills()) known = known || (s2.id == id && s2.kind == SkillKind::Task); Check(known, "palette: each job is a task Anubis also knows");  }
+    }
+    {   // ---- 3.9.0: Anubis Memory
+        using namespace ak;
+        std::vector<MemItem> v;
+        Check(MemAdd(v, L"  I prefer dark themes. ", L"2026-12-02") == MemAdded::Added && v.size() == 1 && v[0].text == L"I prefer dark themes", "memory: a note is trimmed and kept");
+        Check(MemAdd(v, L"i prefer DARK themes", L"x") == MemAdded::Duplicate && v.size() == 1, "memory: the same note is not stored twice");
+        Check(MemAdd(v, L"my password is hunter2", L"x") == MemAdded::Secret && MemAdd(v, L"my api key is abc", L"x") == MemAdded::Secret && MemAdd(v, L"card 4111 1111 1111 1111", L"x") == MemAdded::Secret, "memory: secrets are refused");
+        Check(MemAdd(v, L"\x0628\x0627\x0633\x0648\x0631\x062F \x0627\x0644\x0648\x0627\x064A \x0641\x0627\x064A 123", L"x") == MemAdded::Secret, "memory: an Arabic password note is refused");
+        Check(MemAdd(v, L"token", L"x") == MemAdded::Secret && MemAdd(v, L"abcdefghijklmnopqrstuvwxyz0123456789", L"x") == MemAdded::Secret, "memory: a long key-like run is refused");
+        Check(MemAdd(v, L"   ", L"x") == MemAdded::Empty && MemAdd(v, std::wstring(400, L'a'), L"x") == MemAdded::TooLong, "memory: empty and too long are refused");
+        Check(MemAdd(v, L"my GPU is an RTX 4070", L"d2") == MemAdded::Added && v.size() == 2 && v[1].id == 2, "memory: ids grow");
+        const std::wstring file = MemSerialize(v); const auto back = MemParse(file);
+        Check(back.size() == 2 && back[1].text == L"my GPU is an RTX 4070" && back[0].when == L"2026-12-02", "memory: the file round-trips");
+        Check(MemParse(L"1\tw\tmy password is x\n2\tw\tfine note\ngarbage\nx\ty\tz\n").size() == 1, "memory: a hand-edited file cannot add a secret; damaged lines are skipped");
+        Check(MemForget(v, L"gpu") == 1 && v.size() == 1 && MemForget(v, L"") == 0 && v.size() == 1, "memory: forget removes the matching note, an empty query removes nothing");
+        Check(MemRemoveId(v, 1) && v.empty() && !MemRemoveId(v, 1), "memory: one note can be deleted by id");
+        Check(MemParseCommand(L"remember that I use two monitors").kind == MemCmdKind::Remember && MemParseCommand(L"Remember that I use two monitors").arg == L"I use two monitors", "memory: English remember");
+        Check(MemParseCommand(L"\x0627\x0641\x062A\x0643\x0631 \x0625\x0646 \x0627\x0644\x062C\x0647\x0627\x0632 \x0628\x062A\x0627\x0639\x064A \x0644\x0627\x0628").kind == MemCmdKind::Remember, "memory: Arabic remember");
+        Check(MemParseCommand(L"what do you remember").kind == MemCmdKind::List && MemParseCommand(L"forget everything").kind == MemCmdKind::ForgetAll && MemParseCommand(L"forget gpu").kind == MemCmdKind::Forget, "memory: list, forget all, forget");
+        Check(MemParseCommand(L"scan my pc").kind == MemCmdKind::None, "memory: ordinary requests are not memory commands");
+        for (int i = 0; i < 205; ++i) MemAdd(v, L"note number " + std::to_wstring(i), L"w");
+        Check(v.size() == kMemMaxItems && MemAdd(v, L"one more", L"w") == MemAdded::Full, "memory: the memory has a limit");
+    }
+    {   // ---- 3.9.0: work profiles
+        using namespace ak;
+        Check(WorkProfiles().size() == 5 && WorkProfileById(L"gaming") && WorkProfileById(L"silent") && !WorkProfileById(L"nope"), "profiles: the five profiles exist");
+        bool allowed = true, noFan = true, parses = true;
+        for (const auto& p : WorkProfiles()) for (const auto& s2 : p.set) {
+            allowed = allowed && ProfileKeyAllowed(s2.key);
+            noFan = noFan && s2.key.find(L"fan") == std::wstring::npos && s2.key.find(L"security") == std::wstring::npos;
+            if (s2.key == L"dashboard.board") parses = parses && !DashBoardParse(s2.value).empty() && DashBoardText(DashBoardParse(s2.value)) == s2.value;
+        }
+        Check(allowed, "profiles: every key a profile writes is on the closed list");
+        Check(!ProfileKeyAllowed(L"fan.profile") && !ProfileKeyAllowed(L"fan.minSpeed") && !ProfileKeyAllowed(L"anubis.key") && !ProfileKeyAllowed(L"defender.exclusions"), "profiles: fans, keys and security are not writable by a profile");
+        Check(parses, "profiles: every Dashboard layout a profile sets is valid as written");
+        std::map<std::wstring, std::wstring> cur{{L"watch.hung", L"1"}, {L"anubis.proactive", L"1"}};
+        auto rd = [&](const std::wstring& k, wchar_t) { auto it = cur.find(k); return it == cur.end() ? std::wstring(L"0") : it->second; };
+        const auto plan = ProfilePlan(*WorkProfileById(L"silent"), rd);
+        bool hasPro = false; for (const auto& c : plan) hasPro = hasPro || (c.key == L"anubis.proactive" && c.from == L"1" && c.to == L"0");
+        Check(hasPro, "profiles: the plan lists what changes, from and to");
+        for (const auto& c : plan) cur[c.key] = c.to;
+        Check(ProfilePlan(*WorkProfileById(L"silent"), rd).empty(), "profiles: applying twice has nothing left to change");
+        const std::wstring undo = ProfileUndoText(plan); const auto items = ProfileUndoParse(undo);
+        Check(items.size() == plan.size() && !undo.empty(), "profiles: the way back keeps every old value");
+        Check(ProfileUndoParse(L"fan.profile=3|anubis.proactive=1").size() == 1, "profiles: a damaged undo text cannot write a forbidden key");
+        Check(DbDetective < kDashBlockCount && DbProfile < kDashBlockCount && DashBoardParse(L"8:2,9:1").size() == 2 && DashBoardDefault().size() == 8, "profiles: the two new cards exist in the board model and are not in the default layout");
+    }
+    {   // ---- 3.9.0: Screen Intelligence
+        using namespace ak;
+        std::vector<ScrElement> els;
+        els.push_back({ScrKind::Button, L"Save", false, false, true});
+        els.push_back({ScrKind::Button, L"Save", false, false, true});
+        els.push_back({ScrKind::Button, L"Cancel", false, false, true});
+        els.push_back({ScrKind::Button, L"Hidden one", false, true, true});
+        els.push_back({ScrKind::Button, L"Greyed", false, false, false});
+        els.push_back({ScrKind::Edit, L"user secret value", true, false, true});
+        els.push_back({ScrKind::Edit, L"Search", false, false, true});
+        els.push_back({ScrKind::Text, L"Installation failed: error 0x80070005", false, false, true});
+        els.push_back({ScrKind::Text, L"Welcome back", false, false, true});
+        els.push_back({ScrKind::Link, L"my password is hunter2", false, false, true});
+        const ScrSummary s = ScreenSummarize(L"Setup", L"setup.exe", els);
+        Check(s.total == 10 && s.hidden == 1 && s.fields == 2 && s.passwordFields == 1, "screen: counts, hidden controls and fields");
+        Check(s.buttonNames.size() == 2 && s.buttonNames[0] == L"Save" && s.buttonNames[1] == L"Cancel", "screen: visible enabled buttons once each; hidden and disabled are left out");
+        Check(s.messages.size() == 1 && s.messages[0].find(L"failed") != std::wstring::npos, "screen: an error message on screen is picked out");
+        bool leaked = false; for (const auto& n : s.buttonNames) leaked = leaked || n.find(L"hunter2") != std::wstring::npos;
+        Check(!leaked && ScreenText(s).find(L"user secret value") == std::wstring::npos && ScreenSpeech(s).find(L"user secret value") == std::wstring::npos && ScreenSpeech(s).find(L"hunter2") == std::wstring::npos, "screen: field contents and secret-like names never reach the answer");
+        Check(ScreenSpeech(s).find(L"ما قريتش اللي مكتوب") != std::wstring::npos, "screen: the answer says password fields were not read");
+        Check(ScreenSummarize(L"", L"", {}).total == 0 && ScreenText(ScreenSummarize(L"", L"", {})).find(L"Nothing could be read") == 0, "screen: an unreadable window is 'nothing read', not an empty success");
+        std::vector<ScrElement> many(900, ScrElement{ScrKind::Button, L"x", false, false, true});
+        Check(ScreenSummarize(L"t", L"p", many).truncated && ScreenSummarize(L"t", L"p", many).total == 400, "screen: a huge window is cut at the limit and says so");
+        Check(AnubisFindSkill(L"ايه اللي ع الشاشة", SkillKind::Task).skill && AnubisFindSkill(L"ايه اللي ع الشاشة", SkillKind::Task).skill->id == std::wstring(L"screen_read"), "screen: 'what is on my screen' reaches the task");
+    }
+    {   // ---- Anubis Omega 2: the Action Registry
+        using namespace ak;
+        const auto& reg = ActionRegistry();
+        std::set<std::wstring> ids; bool unique = true, documented = true, riskRule = true;
+        for (const auto& a : reg) {
+            unique = unique && ids.insert(a.id).second;
+            documented = documented && !a.nameEn.empty() && !a.nameAr.empty() && !a.description.empty() && !a.executor.empty() && !a.expected.empty() && (a.undo == ActUndo::NotNeeded || !a.rollback.empty());
+            riskRule = riskRule && (a.changes || a.risk == ActRisk::None) && (!a.changes || a.risk != ActRisk::None) && (a.risk != ActRisk::Medium && a.risk != ActRisk::High ? true : a.perm != ActPerm::Free);
+        }
+        Check(unique && documented, "actions: ids are unique and every action says its name, executor, expected result and how it is undone");
+        Check(riskRule, "actions: what changes something has a risk; Medium and High ask first; what only reads has none");
+        bool tasksCovered = true; for (const auto& s2 : AnubisSkills()) if (s2.kind == SkillKind::Task) tasksCovered = tasksCovered && ActionFind(s2.id) != nullptr;
+        Check(tasksCovered && ActionFind(L"windhawk_mod") && ActionFind(L"memory_remember") && ActionFind(L"profile_apply"), "actions: every job Anubis can run is in the registry (the plain-speech jobs, mods, memory, profiles)");
+        Check(ActionValidate(L"ram_clean", {}).empty() && ActionValidate(L"detective", {}).empty(), "actions: a job without parameters passes");
+        Check(ActionValidate(L"format_disk", {}) == L"unknown action" && ActionValidate(L"", {}) == L"unknown action", "actions: an id that is not registered is refused");
+        Check(ActionValidate(L"windhawk_mod", {{L"mod", L"local@wobbly-windows"}, {L"mode", L"off"}}).empty(), "actions: a Windhawk change with a real mod id passes");
+        for (const wchar_t* bad : {L"x & del *", L"a b", L"x\"y", L"..\\..\\evil", L"a;b", L"a|b", L"a`b", L"$(x)", L"", L"mod\nname"}) {
+            Check(!ActionValidate(L"windhawk_mod", {{L"mod", bad}, {L"mode", L"on"}}).empty(), "actions: a mod id with shell characters, spaces, a path or nothing is refused");
+        }
+        Check(!ActionValidate(L"windhawk_mod", {{L"mod", std::wstring(200, L'a')}, {L"mode", L"on"}}).empty() && !ActionValidate(L"windhawk_mod", {{L"mod", L"a"}, {L"mode", L"maybe"}}).empty(), "actions: too long or an invalid mode is refused");
+        Check(!ActionValidate(L"windhawk_mod", {{L"mod", L"a"}}).empty() && !ActionValidate(L"windhawk_mod", {{L"mod", L"a"}, {L"mode", L"on"}, {L"cmd", L"powershell"}}).empty(), "actions: a missing parameter, or one the action does not take, is refused");
+        Check(!ActionValidate(L"memory_remember", {{L"text", std::wstring(400, L'x')}}).empty() && !ActionValidate(L"memory_remember", {{L"text", L"a\x01z"}}).empty() && ActionValidate(L"memory_remember", {{L"text", L"I like dark themes"}}).empty(), "actions: text is limited in length and may not hold control characters");
+        Check(ActionExplainAr(*ActionFind(L"windhawk_mod"), L"mouse-trail").find(L"mouse-trail") != std::wstring::npos, "actions: the explanation names the action and what it is about");
+        Check(ActionExplainAr(*ActionFind(L"ram_status"), L"").find(L"مفيش تغيير") != std::wstring::npos, "actions: an action that changes nothing says so");
+        std::vector<ActRecord> h; for (int i = 0; i < 350; ++i) ActHistoryAdd(h, 1000 + i, L"ram_clean", i % 2 == 0, L"line\nwith\ttabs " + std::to_wstring(i));
+        Check(h.size() == kActHistoryMax && h.front().when == 1050 && h.back().when == 1349, "actions: the history keeps the last 300");
+        const auto back = ActHistoryParse(ActHistorySerialize(h));
+        Check(back.size() == h.size() && back[5].id == L"ram_clean" && back[5].ok == h[5].ok && back[5].summary.find(L'\n') == std::wstring::npos && back[5].summary.find(L'\t') == std::wstring::npos, "actions: the history file round-trips with no line or tab inside a note");
+        Check(ActHistoryParse(L"garbage\nx\ty\tz\n1\t\t1\tno id\n5\tdetective\t1\tfine\n").size() == 1, "actions: damaged history lines are skipped");
+    }
+    {   // ---- 4.0: AnkhCore catalog search, Orbit Process Hunter, and Anubis context fix
+        using namespace ak;
+        const auto h1 = AnkhCatalogSearch(L"ملف مش راضي يتمسح");
+        Check(!h1.empty() && h1[0].item->pageId == PUUnlocker, "catalog: Egyptian slang finds File Unlocker");
+        const auto h2 = AnkhCatalogSearch(L"عايز اتحكم في المراوح");
+        Check(!h2.empty() && h2[0].item->pageId == PFan, "catalog: Arabic query finds Fan Control");
+        const auto h3 = AnkhCatalogSearch(L"تغيير ايقونات الفولدرات");
+        Check(!h3.empty() && h3[0].item->pageId == PAppIcons, "catalog: Arabic query finds Icon Manager");
+        const auto aTheme = AiCommandAssistant::ParseNaturalCommand(L"غير ثيم اسعد");
+        Check(aTheme.kind == AiActionKind::OpenAppPage && aTheme.targetName == L"themes", "anubis: As3aD theme command is not hijacked by bio");
+        const auto aBio = AiCommandAssistant::ParseNaturalCommand(L"مين عمل البرنامج");
+        Check(aBio.kind == AiActionKind::ChatReply && aBio.summary.find(L"As3aD") != std::wstring::npos, "anubis: creator question still returns bio");
+        const OrbitConfig defOrbit = OrbitDefaultConfig();
+        const OrbitAction* hunterAct = defOrbit.FindAction(L"ankh.hunter");
+        Check(hunterAct != nullptr && hunterAct->kind == OrbitActionKind::ProcessHunter, "orbit: Process Hunter is in default actions");
+    }
+    {   // ---- 4.0: Omega 3-6 & Omega-Settings
+        using namespace ak;
+        AnubisMsgEngine me;
+        const std::wstring m1 = me.Pick(MsgFamily::RamHigh, AnubisHumor::Friendly, L"92", L"Chrome");
+        const std::wstring m2 = me.Pick(MsgFamily::RamHigh, AnubisHumor::Friendly, L"92", L"Chrome");
+        const std::wstring c1 = me.Pick(MsgFamily::CpuHog, AnubisHumor::Friendly, L"chrome.exe", L"85");
+        const std::wstring c2 = me.Pick(MsgFamily::CpuHog, AnubisHumor::Friendly, L"chrome.exe", L"85");
+        Check(m1 != m2 && c1 != c2 && c1.find(L"chrome.exe") != std::wstring::npos && m1.find(L"92") != std::wstring::npos, "omega3: message engine rotates without repeating");
+
+        UnifiedNotifyQueue nq;
+        Check(!nq.Push({L"k1", L"t", L"msg", NotifyPriority::Normal}, true, 100), "omega3: quiet hours suppresses normal notice");
+        Check(nq.Push({L"k2", L"t", L"crit", NotifyPriority::Critical}, true, 200), "omega3: quiet hours allows critical notice");
+        UnifiedNotice popped{};
+        Check(nq.PopNext(popped, 210) && popped.key == L"k2", "omega3: critical notice popped");
+
+        const ThermalLimits cLim = ThermalLimitsFor(false, L"Intel Core i7-13700H");
+        const ThermalLimits gGen = ThermalLimitsFor(true, L"Unknown GPU");
+        Check(cLim.fromModelTable && !gGen.fromModelTable, "omega4: thermal table matches known CPU and falls back for unknown GPU");
+        ThermalTracker tt;
+        Check(tt.Feed(94.0, cLim, 0) == ThermalEvent::None, "omega4: spike does not trigger");
+        Check(tt.Feed(94.0, cLim, 11000) == ThermalEvent::EnteredHigh, "omega4: sustained high triggers");
+        Check(tt.Feed(89.0, cLim, 12000) == ThermalEvent::None, "omega4: hysteresis prevents immediate clear");
+        Check(tt.Feed(70.0, cLim, 40000) == ThermalEvent::None, "omega4: cool reading starts recovery hold");
+        Check(tt.Feed(70.0, cLim, 61000) == ThermalEvent::Recovered, "omega4: sustained cool recovers");
+
+        const PcProfileAdvice adv = ClassifyPcProfile({16, 32, 8192, true});
+        Check(adv.tier == PcPerfTier::GamingEnthusiast && adv.recommendedMotion == L"full", "omega5: high-end specs classified");
+        const PerfCompareResult cmpOk = ComparePerfWindows({{10, 5, 400}, {12, 5, 405}, {11, 6, 402}}, {{14, 7, 420}, {15, 7, 425}, {14, 8, 422}});
+        const PerfCompareResult cmpNoisy = ComparePerfWindows({{10, 5, 400}, {60, 5, 405}, {11, 6, 402}}, {{14, 7, 420}, {15, 7, 425}, {14, 8, 422}});
+        Check(cmpOk.kind == PerfCompareKind::Estimate && cmpNoisy.kind == PerfCompareKind::Unknown, "omega5: honest estimate vs unknown");
+
+        OmegaPrefs op; op.quietHoursEnabled = true; op.quietStartHour = 23; op.quietEndHour = 8;
+        Check(op.IsQuietAt(23) && op.IsQuietAt(3) && !op.IsQuietAt(12), "omega6: overnight quiet hours");
+        FeedbackMemory fm;
+        fm.Record(L"ram_clean", false); fm.Record(L"ram_clean", false); fm.Record(L"ram_clean", false);
+        Check(fm.ShouldSuppress(L"ram_clean"), "omega6: suppresses after 3 rejections");
+        FeedbackMemory fm2; fm2.Parse(fm.Serialize());
+        Check(fm2.ShouldSuppress(L"ram_clean"), "omega6: feedback round-trips");
+
+        const AiAction whs = AiCommandAssistant::ParseJsonAction("{\"action\":\"windhawk_setting\",\"mod\":\"wobbly-windows\",\"key\":\"stiffness\",\"value\":\"15\"}");
+        Check(whs.kind == AiActionKind::WindhawkSetting && whs.targetName == L"wobbly-windows" && whs.sourceDir == L"stiffness" && whs.destDir == L"15", "omega-settings: JSON parsed");
+
+        Check(ExtractPortFromQuery(L"مين حاجز بورت 8080؟") == 8080 && ExtractPortFromQuery(L"port 3000") == 3000 && ExtractPortFromQuery(L"hello") == 0, "4.0: port query parser");
+        const auto cr = ParseCrashEventText(L"Event[0]:\n  Log Name: Application\n  Source: Application Error\n  Date: 2026-12-02\n  Event ID: 1000\nFaulting application name: test.exe\n");
+        Check(cr.size() == 1 && cr[0].eventId == 1000 && cr[0].summary.find(L"test.exe") != std::wstring::npos, "4.0: crash event parser");
+        const auto bt = ParseBootEventText(L"BootTime : 14200\nMainPathBootTime : 8100\nBootPostBootTime : 6100\n");
+        Check(bt.valid && bt.totalMs == 14200 && bt.mainPathMs == 8100, "4.0: boot perf parser");
+        const auto tr = AnalyzeHealthTrends({{L"2026-12-01", 70, 65, 40, 88}, {L"2026-12-02", 75, 68, 42, 88}, {L"2026-12-03", 82, 70, 43, 88}});
+        Check(tr.risingCpuTemp && !tr.lowBatteryHealth, "4.0: predictive rising CPU temp");
+
+        AnkhPreset pr{1, L"Night", L"As3aD", L"anubis-hud", L"hud", L"As3aD", L"productivity", L"development"};
+        std::string ps = SerializePreset(pr);
+        AnkhPreset pr2{}; std::wstring perr;
+        Check(ParsePreset(ps, pr2, perr) && pr2.appTheme == L"anubis-hud" && pr2.author == L"As3aD", "4.0: .acpreset round-trip with SHA-256");
+        const size_t npos = ps.find("Night");
+        if (npos != std::string::npos) ps[npos] = 'X';
+        Check(!ParsePreset(ps, pr2, perr), "4.0: tampered .acpreset rejected");
+
+        const auto rules = DefaultSmartRules();
+        const SmartRule* mr = MatchSmartRule(rules, L"Code.exe");
+        Check(mr != nullptr && mr->workProfileId == L"development", "4.0: smart rule matches Code.exe");
+        Check(ContextOrbitProfileForExe(L"obs64.exe") == L"creator" && ContextOrbitProfileForExe(L"wt.exe") == L"system", "4.0: context-aware Orbit");
+        const auto confs = DetectWindhawkConflicts({"anubis-windows-animations", "wobbly-windows"});
+        Check(confs.size() == 1, "4.0: Windhawk conflict detector");
+        Check(BuildWindowsSandboxWsb(L"D:\\Test", true).find(L"<HostFolder>D:\\Test</HostFolder>") != std::wstring::npos, "4.0: Windows Sandbox .wsb generator");
+
+        Check(AnubisIsFollowUp(L"رجعه تاني") && AnubisIsFollowUp(L"ليه؟") && !AnubisIsFollowUp(L"فضي الرام") && !AnubisIsFollowUp(L"افتح صفحة المراوح"), "4.0: Anubis follow-up gate avoids stale context");
+        AiAction stale{}; stale.kind = AiActionKind::WindhawkMod; stale.targetName = L"wobbly-windows";
+        AiCommandAssistant::SkillOverride(L"فضي الرام", stale);
+        Check(stale.kind == AiActionKind::RunAppTask && stale.targetName == L"ram_clean", "4.0: SkillOverride replaces stale action with user command");
+
+        const AiAction clk = AiCommandAssistant::ParseNaturalCommand(L"خلي الساعة 12 ساعة");
+        Check(clk.kind == AiActionKind::AppSetting && clk.targetName == L"clock12h" && clk.sourceDir == L"1", "4.0: local AppSetting for 12h clock");
+        const AiAction qh = AiCommandAssistant::ParseNaturalCommand(L"شغل وضع الهدوء");
+        Check(qh.kind == AiActionKind::AppSetting && qh.targetName == L"quiet" && qh.sourceDir == L"1", "4.0: local AppSetting for quiet hours");
+        const AiAction rqs = AiCommandAssistant::ParseJsonAction("{\"action\":\"windhawk_setting\",\"mod\":\"wobbly-windows\",\"key\":\"stiffness\",\"value\":\"?\"}");
+        Check(rqs.kind == AiActionKind::WindhawkSetting && rqs.destDir == L"?", "4.0: windhawk_setting supports read (?)");
+
+        const std::wstring vClean = ak::AnubisVoicePrepareText(L"**عملنا يابرنس** \x2705 chrome.exe\nhttps://example.com\nسطر تاني\nسطر تالت\nسطر رابع\n\nAnubis-ai");
+        Check(vClean.find(L'*') == std::wstring::npos && vClean.find(L"https://") == std::wstring::npos && vClean.find(L"Anubis-ai") == std::wstring::npos && vClean.find(L"\x0631\x0627\x0628\x0639") == std::wstring::npos, "4.0.1.3: voice sanitizer strips markdown/urls/sig and caps lines");
+        const std::string sb = AnubisClient::BuildSpeechBody("m", "a \"q\"");
+        Check(sb.find("\"voice\":\"Charon\"") != std::string::npos && sb.find("a \\\"q\\\"") != std::string::npos && sb.find("\"store\":false") != std::string::npos, "4.0.1.3: the speech request");
+        const std::vector<uint8_t> w = ak::AnubisWav(std::vector<int16_t>(40, 7));
+        const std::string answer = "{\"steps\":[{\"content\":[{\"type\":\"audio\",\"data\": \"" + ak::AnubisBase64(w) + "\"}]}]}";
+        const std::vector<unsigned char> got = AnubisClient::SpeechAudio(answer);
+        Check(got.size() == w.size() && std::memcmp(got.data(), w.data(), w.size()) == 0 && AnubisClient::SpeechAudio("{\"data\":\"QUJD\"}").empty(), "4.0.1.3: the spoken answer is read back as a WAV");
+    }
+    {   // 4.0.1.3: Egyptian speech about windows, questions a read-only job answers, yes / no, the microphone's bytes
+        auto p = [](const wchar_t* t) { AiAction a = AiCommandAssistant::ParseNaturalCommand(t); AiCommandAssistant::HoldIfQuestion(t, a); return a; };
+        const AiAction c = p(L"اقفل كروم");
+        Check(c.kind == AiActionKind::WindowCmd && c.targetName == L"close" && c.sourceDir == L"chrome", "4.0.1.3: closing a named program is a window command");
+        Check(p(L"اقفل الانيميشن").kind == AiActionKind::WindhawkMod && p(L"اقفل الجهاز").kind != AiActionKind::WindowCmd && p(L"اقفل الديفندر").kind != AiActionKind::WindowCmd, "4.0.1.3: only windows are window commands");
+        Check(p(L"ازاي اقفل كروم").kind != AiActionKind::WindowCmd, "4.0.1.3: asking how closes nothing");
+        const AiAction d = p(L"الجهاز تقيل ليه");
+        Check(d.kind == AiActionKind::RunAppTask && d.targetName == L"detective" && d.readOnlyAsk, "4.0.1.3: why is it slow runs the read-only detective");
+        Check(p(L"شكرا يا انوبيس").kind == AiActionKind::ChatReply && p(L"المعالج مولع نجيبله مطافي").kind != AiActionKind::ToggleAppFeature && p(L"حرام عليك").kind != AiActionKind::RunAppTask, "4.0.1.3: talk is not a command");
+        Check(AnubisIsYes(L"ايوه اقفله") && !AnubisIsYes(L"اقفل كروم") && AnubisIsNo(L"لأ سيبه") && !AnubisIsYes(L"تمام"), "4.0.1.3: yes and no");
+        const AiAction j = AiCommandAssistant::ParseJsonAction("{\"action\":\"window\",\"target\":\"close\",\"app\":\"chrome\"}");
+        Check(j.kind == AiActionKind::WindowCmd && AiCommandAssistant::ParseJsonAction("{\"action\":\"window\",\"target\":\"kill\"}").kind == AiActionKind::Unknown, "4.0.1.3: the model can only ask for known window actions");
+        const std::vector<uint8_t> w = ak::AnubisWav({1, -1, 100});
+        Check(w.size() == 50 && std::memcmp(w.data(), "RIFF", 4) == 0 && ak::AnubisBase64({'M', 'a', 'n', 'y'}) == "TWFueQ==", "4.0.1.3: the recording is a WAV, sent as base64");
+        Check(AnubisClient::BuildProxyAudioBody("QQ==").find("messages") == std::string::npos, "4.0.1.3: an old proxy refuses audio instead of answering without it");
+        Check(ak::AnubisVoicePrepareText(L"الرام 78%.\n\x2022 chrome 3 GB\n\x2022 code 1 GB").find(L"chrome") == std::wstring::npos, "4.0.1.3: lists are shown, not spoken");
+    }
+    {   // 4.0.1.3: a busy speech service is tried again and elsewhere; a refused key is not
+        Check(AnubisClient::AudioWorthRetry(503) && AnubisClient::AudioWorthRetry(429) && AnubisClient::AudioWorthRetry(404) && !AnubisClient::AudioWorthRetry(403) && !AnubisClient::AudioWorthRetry(400), "4.0.1.3: which speech errors are retried");
+        Check(AnubisClient::AudioModels("a").size() == 5 && AnubisClient::AudioWhy(503).find(L"503") != std::wstring::npos, "4.0.1.3: other models stand in, and the error is named");
+    }
+    {   // 4.0.1.3: the proxy must get exactly one user message, the new one
+        const std::string b = AnubisClient::BuildProxyChatBody("NEWQ", {{true, L"OLDQ"}, {false, L"OLDA"}});
+        const size_t q = b.find("NEWQ");
+        Check(b.find("\"role\":\"user\"", b.find("\"role\":\"user\"") + 1) == std::string::npos && b.find("OLDQ") < b.find("\"role\":\"user\"") && q > b.find("\"role\":\"user\"") && b.find("\"assistant\"") == std::string::npos, "4.0.1.3: the proxy is asked the newest message");
+    }
+    {   // 4.0.1.3: the new mod can be asked for by name
+        Check(AiCommandAssistant::ParseNaturalCommand(L"شغل لمعه الاكسبلورر").kind == AiActionKind::WindhawkMod, "4.0.1.3: the Explorer glow mod is known");
+    }
+    {   // 4.0.1.3: the Explorer glow settings in plain words
+        const AiAction c = AiCommandAssistant::ParseNaturalCommand(L"خلي لون اللمعة احمر");
+        Check(c.kind == AiActionKind::WindhawkSetting && c.sourceDir == L"glowColor" && c.destDir == L"#FF4D4D", "4.0.1.3: the glow colour is a setting");
+        Check(AnubisParseGlow(L"اقفل اللمعة القطرية").value == L"0" && AnubisParseGlow(L"رجع لون اللمعة الأساسي").key == L"usePaletteGradient" && AnubisParseGlow(L"كبر اللمعة").key == L"spotlightRadius" && AnubisParseGlow(L"شغل لمعه الاكسبلورر").key.empty() && AnubisParseGlow(L"كبر الشباك").key.empty(), "4.0.1.3: parts, size, and what is not a glow setting");
+    }
+    {   // 4.0.1.3: the light that goes round the window, and the gradient
+        Check(AnubisParseGlow(L"اقفل اللمعة اللي بتلف").key == L"enablePerimeterOrbit" && AnubisParseGlow(L"سرع اللمعة اللي بتلف").value == L"8000" && AnubisParseGlow(L"اقفل تدرج اللمعة").key == L"usePaletteGradient", "4.0.1.3: the orbiting light and the gradient");
     }
     std::printf("%s (%d passed)\n", fails ? "FAILED" : "ALL PASSED", passes);
     return fails ? 1 : 0;

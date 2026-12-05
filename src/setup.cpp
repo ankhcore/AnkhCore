@@ -13,6 +13,7 @@
 // Command line: --silent (no wizard; exit code 0 = installed), --rollback (restore the newest backup of
 // another version), --allow-downgrade, and in the test build --sandbox-test (automated scenarios inside
 // the test folder; report in %LOCALAPPDATA%\AnkhCore-Test\setup-sandbox-report.txt).
+#include <filesystem>
 #include "base.h"
 #include "eng_powertoys.h"
 #include "inflate.h"
@@ -26,6 +27,10 @@
 #include "install.h"
 #include "eng_afterdark.h"
 #include "package_components.h"
+#include "ankpack.h"
+#include "eng_modsupdate.h"
+#include <thread>
+#include <mutex>
 #include "ui.h"
 #include "material.h"
 #include <tlhelp32.h>
@@ -202,6 +207,7 @@ struct Options {
     bool taskbarProfile = false;          // INS-3 / D44: unchecked by default, Windows 11 only
     bool osIsWin11 = GetWinVer().win11(); // actual OS build >= 22000 (overridable in sandbox test)
     std::vector<std::wstring> iconThemes; // INS-3 / D41: optional prebuilt icon theme IDs selected by user
+    bool defaultLook = false;             // 3.0.4: also install the HUD Machine Blue icon theme, apply it as the default and restart Explorer (set by the real Setup only)
     bool smartctl = false;                // WT-03: the optional smartctl component (only when the package carries and verifies it)
     unsigned osBuild = GetWinVer().build;  // 2.8.4: the Windows build (overridable in the sandbox test); the After Dark pack is chosen from it
     bool adInstall = false, adOffice = false, adSleepFix = false; int adVariant = 0;   // 2.8.4: After Dark for Windows 10: install it / the Office-background-fix pack / the white-after-sleep registry fix / which command-bar variant
@@ -211,8 +217,9 @@ struct Options {
     bool cleanConfirmed = false;          // explicit user confirmation required for CleanInstall
     bool reinstallWindhawk = false;       // CleanInstall opt-in: back up & reinstall AnkhCore-managed Windhawk components
     bool installWindhawkBundle = false;   // Auto-enabled in wWinMain when Windhawk\ bundle sits beside the setup
-    bool hideWindhawkTray = true;         // Official Windhawk HideTrayIcon=1 setting (checked by default)
+    bool hideWindhawkTray = true;         // Official Windhawk HideTrayIcon=1 setting. 4.0.1: always applied, no longer a choice in the window
     bool failUserBackupForTest = false;   // test seam: simulates user-data backup failure before CleanInstall
+    bool modsUpdateOnly = false;          // 4.0.1.2: the package is an update pack with changed mods (no Windhawk setup): settings are kept
 };
 struct Outcome {
     bool ok = false;
@@ -244,8 +251,38 @@ using Progress = std::function<void(const std::wstring&, int)>;
 // ---- optional components beside the setup (test package): IconThemes\, Mods\, the Taskbar Profile, COMPONENTS.sha256.
 // Only the folder the setup runs from is used, never a development folder (master changeset §5.7). The test build also
 // honours ANKH_COMPONENT_ROOT, so a development run can point at a staged package.
+// 3.0.4: the package can be a folder of *.ankhcore files (see ankpack.h) instead of plain folders. They are unpacked once into a
+// private temporary folder, which then plays the role of the package folder for everything below; it is deleted when Setup ends.
+// "Core.ankhcore" holds the loose files (COMPONENTS.sha256, the Taskbar Profile ...); every other file is one folder, named like it.
+std::wstring& StagedRoot() { static std::wstring s; return s; }
+std::wstring& StageError() { static std::wstring s; return s; }
+struct StageCleanup { ~StageCleanup() { if (!StagedRoot().empty()) { std::error_code ec; std::filesystem::remove_all(StagedRoot(), ec); } } };
+// Unpacks the packs beside the setup. `onText` gets short progress text (called from the worker thread's caller, see wWinMain).
+bool StagePackages(const std::wstring& exeDir, const std::function<void(const std::wstring&)>& onText) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> packs; std::error_code ec;
+    for (const auto& e : fs::directory_iterator(exeDir, ec)) if (e.is_regular_file() && _wcsicmp(e.path().extension().c_str(), L".ankhcore") == 0) packs.push_back(e.path());
+    if (packs.empty()) return true;   // a plain package folder (or the lone update installer): nothing to unpack
+    wchar_t tmp[MAX_PATH]{}; GetTempPathW(MAX_PATH, tmp);
+    const fs::path root = fs::path(tmp) / (L"AnkhCoreSetup-" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(root, ec); fs::create_directories(root, ec);
+    StagedRoot() = root.wstring();
+    ULARGE_INTEGER freeB{}; GetDiskFreeSpaceExW(tmp, &freeB, nullptr, nullptr);
+    uint64_t packed = 0; for (const auto& p : packs) packed += fs::file_size(p, ec);
+    if (freeB.QuadPart && freeB.QuadPart < packed * 3 + (256ull << 20)) { StageError() = L"There is not enough free space on the drive that holds the temporary folder (about " + std::to_wstring((packed * 3) >> 20) + L" MB are needed)."; return false; }
+    std::sort(packs.begin(), packs.end(), [](const fs::path& a, const fs::path& b) { return _wcsicmp(a.stem().c_str(), L"Core") == 0 && _wcsicmp(b.stem().c_str(), L"Core") != 0; });   // Core first
+    int i = 0;
+    for (const auto& p : packs) {
+        ++i; const bool core = _wcsicmp(p.stem().c_str(), L"Core") == 0;
+        onText(L"Preparing installation files (" + std::to_wstring(i) + L" of " + std::to_wstring(packs.size()) + L"): " + p.stem().wstring() + L"...");
+        const std::string err = ak::pack::Unpack(p, core ? root : root / p.stem());
+        if (!err.empty()) { StageError() = L"The installation file " + p.filename().wstring() + L" could not be opened (" + Utf8ToW(err) + L"). Download the package again."; return false; }
+    }
+    return true;
+}
 std::wstring ComponentRoot() {
     if (kTestBuild) { wchar_t b[MAX_PATH]{}; if (GetEnvironmentVariableW(L"ANKH_COMPONENT_ROOT", b, MAX_PATH) && *b) return b; }
+    if (!StagedRoot().empty()) return StagedRoot();
     wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
     return DirOf(self);
 }
@@ -400,6 +437,10 @@ constexpr wchar_t kWhRegRel[]       = L"Windhawk\\Windhawk_Mods_Settings.reg";
 constexpr wchar_t kWhSrcRel[]       = L"Windhawk\\ModsSource";
 constexpr wchar_t kWhMods64Rel[]    = L"Windhawk\\Mods64";
 constexpr wchar_t kWhMods32Rel[]    = L"Windhawk\\Mods32";
+int PackageWindhawkModCount() {   // 3.1.0: the number shown on the Options page is what the package really carries
+    const std::wstring dir = ComponentRoot() + L"\\" + L"Windhawk\\ModsSource";
+    return DirExists(dir) ? static_cast<int>(ListDir(dir, false, L"*.wh.cpp").size()) : 0;
+}
 bool PackageHasWindhawkBundle() {
     const std::wstring root = ComponentRoot();
     return FileExists(root + L"\\" + kWhSetupRel) &&
@@ -605,6 +646,48 @@ bool ReplaceWindhawkClean(std::wstring& note, std::vector<std::wstring>& warning
     note = L"Windhawk: the old version was removed and cleaned" + (bak.empty() ? std::wstring() : L" (data backed up to " + bak + L")");
     return true;
 }
+// 4.0.1.2: mods that came in an update pack. Verified like the full package; the person's choices stay (see eng_modsupdate.h).
+bool ApplyModsUpdate(const Components& comp, std::wstring& note) {
+    if (!comp.loaded) { note = L"The mods in the update were not applied: " + comp.err; return false; }
+    if (!kTestBuild && !FileExists(WindhawkExePath())) { note = L"The mods in the update were not applied: Windhawk is not installed. Run the full AnkhCore package once."; return false; }
+    const std::wstring data = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
+    int copied = 0, failed = 0;
+    const std::pair<const wchar_t*, std::wstring> dirs[] = {{kWhSrcRel, data + L"\\ModsSource"}, {kWhMods64Rel, data + L"\\Engine\\Mods\\64"}, {kWhMods32Rel, data + L"\\Engine\\Mods\\32"}};
+    for (const auto& [rel, dst] : dirs) {
+        if (!DirExists(comp.root + L"\\" + rel)) continue;
+        if (!Allowed(dst)) { TestRefused(L"copy to " + dst); continue; }
+        EnsureDir(dst);
+        for (const auto& f : ListDir(comp.root + L"\\" + rel, false)) {
+            const std::wstring r = std::wstring(rel) + L"\\" + f;
+            const auto it = comp.m.sha.find(ComponentKey(r));
+            if (it != comp.m.sha.end() && (PlaceVerifiedFile(comp.root + L"\\" + r, dst + L"\\" + f, it->second) || (FileExists(dst + L"\\" + f) && Sha256File(dst + L"\\" + f) == it->second))) ++copied;
+            else ++failed;
+        }
+    }
+    bool regOk = true;
+    const std::wstring reg = comp.root + L"\\" + kWhRegRel;
+    if (!kTestBuild && FileExists(reg)) {
+        const auto it = comp.m.sha.find(ComponentKey(kWhRegRel));
+        std::vector<uint8_t> b;
+        if (it == comp.m.sha.end() || Sha256File(reg) != it->second || !ReadAll(reg, b)) regOk = false;
+        else {
+            const std::wstring text = b.size() > 2 && b[0] == 0xFF && b[1] == 0xFE ? std::wstring(reinterpret_cast<const wchar_t*>(b.data() + 2), (b.size() - 2) / 2) : Utf8ToW(std::string(b.begin(), b.end()));
+            auto split = [](const std::wstring& key, std::wstring& sub) { const std::wstring pre = L"HKEY_LOCAL_MACHINE\\"; if (key.rfind(pre, 0) != 0) return false; sub = key.substr(pre.size()); return true; };
+            const std::wstring out = RegUpdateText(text,
+                [&](const std::wstring& key) { std::wstring sub; HKEY k = nullptr; if (!split(key, sub) || RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return false; RegCloseKey(k); return true; },
+                [&](const std::wstring& key, const std::wstring& name) { std::wstring sub; HKEY k = nullptr; if (!split(key, sub) || RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return false; const bool has = RegQueryValueExW(k, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; RegCloseKey(k); return has; });
+            if (!out.empty()) {
+                std::vector<uint8_t> w{0xFF, 0xFE};
+                w.insert(w.end(), reinterpret_cast<const uint8_t*>(out.data()), reinterpret_cast<const uint8_t*>(out.data() + out.size()));
+                const std::wstring tmp = comp.root + L"\\mods-update.reg";
+                regOk = WriteAll(tmp, w.data(), w.size()) && Run(SysDir() + L"\\reg.exe", L"import \"" + tmp + L"\" /reg:64", true, 60000) == 0;
+                DeleteFileW(tmp.c_str());
+            }
+        }
+    }
+    note = L"Mods updated: " + std::to_wstring(copied) + L" file(s)" + (failed ? L", " + std::to_wstring(failed) + L" could not be written" : L"") + (regOk ? L"; your mod settings were kept." : L"; their settings could not be applied.");
+    return failed == 0 && regOk;
+}
 Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, const Progress& status) {
     Outcome o;
     {   // FT-G01: what the user chose is part of the record, so "it was checked by default" can be told from "it was ticked"
@@ -795,7 +878,12 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             std::wstring patchErr;
             if (ConfigureAndVerifySux(suxSt, suxRestart, patchErr, AppDir() + L"\\Themetools")) {
                 o.suxSummary = L"SecureUxTheme: " + suxSt.summary;
-                ScheduleThemeReapply(HKEY_CURRENT_USER, 1);
+                {   // in the signed-in person's own registry, also when Setup was elevated with another account
+                    HKEY userHive = OpenUserHive();
+                    ScheduleThemeReapply(userHive ? userHive : HKEY_CURRENT_USER, 1);
+                    if (userHive) RegCloseKey(userHive);
+                }
+                MarkThemePending(0);
                 LogOk(L"Setup: " + o.suxSummary);
             } else {
                 o.suxSummary = L"SecureUxTheme warning: " + patchErr;
@@ -952,6 +1040,16 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         (o.afterDarkInstalled ? LogOk : LogI)(L"Setup: " + o.afterDarkSummary);
     }
 
+    // 3.3 (owner): the Anubis wallpapers go on as soon as the installation is done, without waiting for a restart or a first start of AnkhCore.
+    // The picture that was there is recorded first, so Recovery can put it back; the change itself runs as the signed-in person.
+    if (!kTestBuild && opt.mode != SetupMode::Repair && !WallImages().empty()) {
+        step(L"Putting on the Anubis wallpapers...");
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        RememberWallpaper();
+        if (RunAsUser(AppExe(), L"--wallpaper-on", 60000) == 0) LogOk(L"Setup: the Anubis wallpapers are on.");
+        else o.warnings.push_back(L"The Anubis wallpapers could not be put on now. Turn them on in AnkhCore > Windows Studio > Wallpaper Manager.");
+    }
+
     // WT-03: optional smartctl component (copied only when both files verified; never run by the setup)
     if (opt.smartctl) {
         step(L"Installing the optional smartctl component...");
@@ -979,6 +1077,12 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         LogI(L"Setup: " + o.smartctlSummary);
     } else {
         o.smartctlSummary = L"SMART component: not selected (core install)";
+    }
+
+    // 4.0.1.3: the speech programs of the unpublished test builds (about 700 MB) are no longer used: our own two folders are removed.
+    for (const wchar_t* part : {L"\\Tools\\whisper", L"\\Tools\\piper"}) {
+        std::error_code ec;
+        if (std::filesystem::remove_all(std::filesystem::path(AppDir() + part), ec) > 0 && !ec) LogI(L"Setup: removed the unused " + std::wstring(part + 1) + L".");
     }
 
     // 2.8: PowerToys (external component, installed silently with the official installer; skipped when it is already installed or cannot be verified)
@@ -1039,7 +1143,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     }
 
     if (doWhBundle) {
-        step(L"Installing Windhawk, 22 mods, and registry settings...");
+        step(L"Installing Windhawk, " + std::to_wstring(PackageWindhawkModCount()) + L" mods, and registry settings...");
         const Components comp = LoadComponents();
         const std::wstring bad = VerifyComponent(comp, kWhBundleDir);
         if (!bad.empty()) {
@@ -1089,8 +1193,9 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                         const std::wstring rel = std::wstring(relSub) + L"\\" + f;
                         const auto it = comp.m.sha.find(ComponentKey(rel));
                         if (it == comp.m.sha.end()) { ++copyFail; continue; }
-                        if (FileExists(dstDir + L"\\" + f) && Sha256File(dstDir + L"\\" + f) == it->second) { ++count; continue; }   // already the shipped file (an upgrade; it may be loaded by Explorer)
+                        // 4.0.1: written again even when it is already there. A target that cannot be replaced (loaded by Explorer) passes only when it already is the shipped file.
                         if (PlaceVerifiedFile(comp.root + L"\\" + rel, dstDir + L"\\" + f, it->second)) ++count;
+                        else if (FileExists(dstDir + L"\\" + f) && Sha256File(dstDir + L"\\" + f) == it->second) ++count;
                         else ++copyFail;
                     }
                 };
@@ -1123,6 +1228,13 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         }
     }
 
+    if (opt.modsUpdateOnly) {
+        status(L"Updating the AnkhCore mods...", 92);
+        std::wstring note;
+        if (ApplyModsUpdate(LoadComponents(), note)) LogOk(L"Setup: " + note);
+        else { o.warnings.push_back(note); LogW(L"Setup: " + note); }
+        o.windhawkBundleSummary = note;
+    }
     if (opt.installWindhawkBundle && PackageHasWindhawkBundle()) {   // 2.9: Windhawk is used through AnkhCore only
         std::wstring toolNote;
         const bool toolOk = ApplyWindhawkAsTool(toolNote);
@@ -1138,6 +1250,14 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         LogI(L"Setup: " + o.windhawkTraySummary);
     }
 
+    if (opt.defaultLook && !kTestBuild && o.iconThemesInstalled > 0 && IsIconThemeInstalled(L"hud")) {
+        // 3.0.4: before Setup asks about the restart, the HUD Machine Blue icons become the default and Explorer is restarted so they show now.
+        step(L"Applying the default icons (HUD Machine Blue)...");
+        Cfg().Load();   // 3.8.0: the person's settings are read before the icon engine reads and saves them
+        const bool applied = ApplyIconThemeRedirect(L"hud", [&](const std::wstring& s, int) { step(s); });
+        if (applied) { RestartExplorerShell(); LogOk(L"Setup: HUD Machine Blue icons applied as the default; Explorer restarted."); }
+        else o.warnings.push_back(L"The default icons (HUD Machine Blue) could not be applied now. Open AnkhCore > Windows Studio > Icon Manager and apply them there.");
+    }
     WriteUninstallEntry(FolderSize(AppDir()));
     o.restartRequired = true;   // Mandatory Windows restart after verified installation
     for (const auto& w : o.warnings) LogW(L"Setup: " + w);
@@ -1405,25 +1525,27 @@ void PageOptions(Ctx& c) {
             r.chips.push_back({adPk.officeOnly ? L"Office background fix version" : L"Matches this Windows", col::accent});
             r.onCheck = [] { g_opt.adInstall = !g_opt.adInstall; InvalidateRect(g_wnd, nullptr, FALSE); };
             Row(c, r);
-            if (g_opt.adInstall) {
+            // 3.1.0: always rendered (dimmed when After Dark is off) so ticking the parent box never changes the page's height and
+            // throws the scroll position at the end of it; a sub-row's own control still refuses the change while its parent is off.
+            {
                 if (adPk.variants.size() > 1) {
                     const int vi = (g_opt.adVariant >= 0 && g_opt.adVariant < static_cast<int>(adPk.variants.size())) ? g_opt.adVariant : 0;
-                    RowSpec o1; o1.icon = L"\xE790"; o1.title = L"File Explorer command bar: " + adPk.variants[vi];
+                    RowSpec o1; o1.icon = L"\xE790"; o1.title = L"File Explorer command bar: " + adPk.variants[vi]; o1.enabled = g_opt.adInstall;
                     o1.desc = L"The After Dark pack has a version with the command bar shown and one with it hidden. Press Change to switch.";
                     const size_t nv = adPk.variants.size();
-                    o1.buttons = {{L"Change", Btn::Secondary, true, [nv] { g_opt.adVariant = (g_opt.adVariant + 1) % static_cast<int>(nv); InvalidateRect(g_wnd, nullptr, FALSE); }}};
+                    o1.buttons = {{L"Change", Btn::Secondary, g_opt.adInstall, [nv] { g_opt.adVariant = (g_opt.adVariant + 1) % static_cast<int>(nv); InvalidateRect(g_wnd, nullptr, FALSE); }}};
                     Row(c, o1);
                 }
                 if (adPk.officeAvailable) {
-                    RowSpec o2; o2.icon = L"\xE790"; o2.title = L"Use the version that fixes the white background in Microsoft Office";
+                    RowSpec o2; o2.icon = L"\xE790"; o2.title = L"Use the version that fixes the white background in Microsoft Office"; o2.enabled = g_opt.adInstall;
                     o2.desc = L"A second After Dark pack for this release with the Office white-background fix. Unchecked: the standard pack.";
-                    o2.check = g_opt.adOffice ? 1 : 0; o2.onCheck = [] { g_opt.adOffice = !g_opt.adOffice; InvalidateRect(g_wnd, nullptr, FALSE); };
+                    o2.check = g_opt.adOffice ? 1 : 0; o2.onCheck = [] { if (!g_opt.adInstall) return; g_opt.adOffice = !g_opt.adOffice; InvalidateRect(g_wnd, nullptr, FALSE); };
                     Row(c, o2);
                 }
                 if (adPk.sleepFix) {
-                    RowSpec o3; o3.icon = L"\xE790"; o3.title = L"Fix the white colour that can appear after sleep (registry)";
+                    RowSpec o3; o3.icon = L"\xE790"; o3.title = L"Fix the white colour that can appear after sleep (registry)"; o3.enabled = g_opt.adInstall;
                     o3.desc = L"Changes the Windows DefaultColors registry keys the way the pack's own FIX.reg does. The key is exported to the Setup backup first and the undo file is kept in AnkhCore's folder. Unchecked by default.";
-                    o3.check = g_opt.adSleepFix ? 1 : 0; o3.onCheck = [] { g_opt.adSleepFix = !g_opt.adSleepFix; InvalidateRect(g_wnd, nullptr, FALSE); };
+                    o3.check = g_opt.adSleepFix ? 1 : 0; o3.onCheck = [] { if (!g_opt.adInstall) return; g_opt.adSleepFix = !g_opt.adSleepFix; InvalidateRect(g_wnd, nullptr, FALSE); };
                     Row(c, o3);
                 }
             }
@@ -1451,22 +1573,11 @@ void PageOptions(Ctx& c) {
         r.onCheck = [] { g_opt.replaceWindhawk = !g_opt.replaceWindhawk; InvalidateRect(g_wnd, nullptr, FALSE); };
         Row(c, r);
     }
-    if (PackageHasWindhawkBundle()) {
+    if (PackageHasWindhawkBundle()) {   // 4.0.1 (owner): the mods are part of AnkhCore, put in again by every full setup
         RowSpec r; r.icon = L"\xE74C";
-        r.title = L"Install Windhawk + 22 AnkhCore Mods & Settings";
-        r.desc = L"Installs Windhawk offline if missing, deploys all 22 precompiled AnkhCore mods (x64/x86 + sources), and applies the AnkhCore Windhawk registry settings.";
-        r.check = g_opt.installWindhawkBundle ? 1 : 0;
-        r.chips.push_back({L"Default", col::accent});
-        r.onCheck = [] { g_opt.installWindhawkBundle = !g_opt.installWindhawkBundle; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
-    }
-    {
-        RowSpec r; r.icon = L"\xED1A";
-        r.title = L"Hide Windhawk tray icon (official setting)";
-        r.desc = L"Applies Windhawk's official HideTrayIcon=1 setting so Windhawk runs quietly in the background without its own tray icon.";
-        r.check = g_opt.hideWindhawkTray ? 1 : 0;
-        r.chips.push_back({L"Default", col::accent});
-        r.onCheck = [] { g_opt.hideWindhawkTray = !g_opt.hideWindhawkTray; InvalidateRect(g_wnd, nullptr, FALSE); };
+        r.title = L"Windhawk + " + std::to_wstring(PackageWindhawkModCount()) + L" AnkhCore Mods & Settings";
+        r.desc = L"Always installed: Windhawk is installed offline if missing, then every AnkhCore mod, its source and its AnkhCore settings are put in again. Mods you added yourself stay.";
+        r.chips.push_back(g_opt.installWindhawkBundle ? std::make_pair(std::wstring(L"Required"), col::accent) : std::make_pair(std::wstring(L"Skipped (command line)"), col::warn));
         Row(c, r);
     }
     {
@@ -1486,8 +1597,7 @@ void PageOptions(Ctx& c) {
         if (g_opt.taskbarProfile) sum += L" + Win11 Taskbar Profile";
         if (g_opt.smartctl) sum += L" + smartctl";
         if (g_opt.powertoys) sum += L" + PowerToys";
-        if (g_opt.installWindhawkBundle && PackageHasWindhawkBundle()) sum += L" + Windhawk & 22 Mods";
-        if (g_opt.hideWindhawkTray) sum += L" + Hide Windhawk tray";
+        if (g_opt.installWindhawkBundle && PackageHasWindhawkBundle()) sum += L" + Windhawk & " + std::to_wstring(PackageWindhawkModCount()) + L" Mods";
         if (g_opt.mode == SetupMode::CleanInstall && g_existing.found) {
             sum += L"\nClean Install replaces: AnkhCore.exe, Sensors\\, obsolete Fan\\, Mods\\icon-resource-redirect.wh.cpp";
             sum += g_opt.reinstallWindhawk ? L", + Windhawk managed mod (custom mods & backup preserved)." : L" (Windhawk kept as-is).";
@@ -1500,6 +1610,13 @@ void PageOptions(Ctx& c) {
     }
 }
 int g_restartCountdownSec = 15;
+// 3.0.4: Finish with "Restart later" opens the program that was just installed. The test setup never starts anything.
+void LaunchInstalledApp() {
+    if (kTestBuild) return;
+    const std::wstring exe = AppDir() + L"\\AnkhCore.exe";
+    if (!FileExists(exe)) return;
+    ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, AppDir().c_str(), SW_SHOWNORMAL);
+}
 inline bool TriggerFirstInstallRestart(int delaySeconds) {
     if (kTestBuild) {
         TestRefused(L"mandatory post-install system restart");
@@ -1568,21 +1685,12 @@ void StartInstall() {
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 // ---------------------------------------------------------------- 2.9.5 Task 1: the installer looks like AnkhCore
-// Dark graphite surfaces with the gold of the AnkhCore mark as the accent, on the same Windows backdrop material the application uses (acrylic when Windows offers it and
-// transparency is on, otherwise solid). Painting stays GDI: every pixel is drawn as before, then the surfaces that are glass in the application (window base, cards, controls)
-// get their alpha in one pass, so the backdrop shows through them while text and edges stay fully opaque.
+// 3.1.0: the installer wears the look of the application's default theme (Aether Glass): deep aurora slate with two soft lights, a floating pill dock at the top,
+// rounded frosted cards and the sky-cyan accent. Painting stays GDI: every pixel is drawn flat, then one pass lays the aurora over the window base and gives the
+// surfaces their alpha, so text and edges stay fully opaque.
 bool g_glassWin = false;
 void ApplyInstallerTheme() {
-    ThemeSpec t = NeutralGlassTheme();                 // the application's own palette as the base
-    // 2.9.7 (owner): a solid black installer whose buttons and accents take the blue of the AnkhCore logo (the glass version showed the logo's black matte as a grey halo).
-    t.bg = RGB(3, 4, 6); t.side = RGB(3, 4, 6);
-    t.panel = RGB(13, 16, 22); t.panel2 = RGB(20, 25, 34); t.track = RGB(28, 34, 46); t.overlay = RGB(10, 13, 18);
-    t.border = RGB(30, 42, 58);
-    t.accent = RGB(38, 160, 255);                      // the blue of the AnkhCore mark
-    t.accentDim = RGB(28, 112, 190);
-    t.accentDeep = RGB(10, 46, 86);
-    t.borderHi = RGB(60, 150, 230);
-    t.text = RGB(240, 246, 252);
+    const ThemeSpec t = AetherGlassTheme();            // the application's own default theme, unchanged
     MutableActiveTheme() = t;
     col::bg = t.bg; col::side = t.side; col::panel = t.panel; col::panel2 = t.panel2; col::border = t.border; col::borderHi = t.borderHi;
     col::accent = t.accent; col::accentDim = t.accentDim; col::accentDeep = t.accentDeep; col::text = t.text; col::sub = t.sub; col::faint = t.faint;
@@ -1603,25 +1711,71 @@ void SetupGlassLook(HWND h) {
     const Material m = ResolveMaterial(in);
     g_glassWin = false;
     wchar_t diag[160]; swprintf(diag, 160, L"material=%d transparencyOn=%d highContrast=%d build=%lu", static_cast<int>(m), in.transparencyOn ? 1 : 0, in.highContrast ? 1 : 0, static_cast<unsigned long>(in.build));
-    constexpr bool kInstallerGlass = true;   // 2.9.7: black at 75 % opacity, see-through but not blurred (owner decision); false = solid black
+    constexpr bool kInstallerGlass = true;   // see-through but not blurred; false = solid
     if (!kInstallerGlass || (m != MatAcrylic && m != MatFrosted)) { SetupGlassDiag(std::wstring(diag) + L" -> solid by material"); return; }      // Windows 10, transparency off, high contrast: the solid installer
     // plain per-pixel transparency (no blur, owner: "75 % opacity is fine"): a layered window, redrawn atomically with UpdateLayeredWindow
     SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_LAYERED);
     g_glassWin = true;
     SetupGlassDiag(std::wstring(diag) + L" -> glass on (layered window, no blur)");
 }
-// The opacity of a surface colour on the glass installer. Colours the application draws as glass use the application's own layer values; the window base sits a little
-// denser so the setup text is always easy to read; every other colour (text, gold, logo, status colours) is fully opaque.
+// The opacity of a surface colour on the glass installer: the window base is 75 % (owner, 2.9.7: see-through, not blurred); cards and the dock sit denser so text reads.
 inline float InstallerSurfaceAlpha(COLORREF c) {
     if (c == col::bg) return 0.75f;
-    const float a = ThemeGlassAlpha(c);
-    return a;
+    return std::max(ThemeGlassAlpha(c), 0.84f);
 }
+// The window base with the two soft lights of Aether Glass: sky-cyan at the top right, violet at the bottom left. x, y, w, h in pixels; returns 0x00RRGGBB.
+inline uint32_t InstallerAurora(int x, int y, int w, int h) {
+    auto light = [&](float cx, float cy, float radius) {
+        const float dx = (x - cx * w) / (radius * w), dy = (y - cy * h) / (radius * w);
+        const float d = 1.f - std::min(1.f, std::sqrt(dx * dx + dy * dy));
+        return d * d;
+    };
+    const float a = light(0.86f, 0.04f, 0.62f) * 0.46f, b = light(0.06f, 1.02f, 0.58f) * 0.40f;
+    auto mix = [&](int base, int cyan, int violet) { return static_cast<uint32_t>(std::clamp(base + (cyan - base) * a + (violet - base) * b, 0.f, 255.f)); };
+    return (mix(GetRValue(col::bg), 44, 104) << 16) | (mix(GetGValue(col::bg), 118, 74) << 8) | mix(GetBValue(col::bg), 186, 178);
+}
+// Developer aid, test build only: writes a frame as a window shows it, over a bright checked "desktop" when it has per-pixel transparency.
+inline void WriteShot(const std::wstring& f, const uint32_t* bits, int w, int h, bool premultiplied) {
+    BITMAPFILEHEADER fh{}; BITMAPINFOHEADER ih{};
+    ih.biSize = sizeof(ih); ih.biWidth = w; ih.biHeight = -h; ih.biPlanes = 1; ih.biBitCount = 32;
+    fh.bfType = 0x4D42; fh.bfOffBits = sizeof(fh) + sizeof(ih); fh.bfSize = fh.bfOffBits + w * h * 4;
+    std::vector<uint8_t> out(fh.bfSize);
+    memcpy(out.data(), &fh, sizeof(fh)); memcpy(out.data() + sizeof(fh), &ih, sizeof(ih));
+    std::vector<uint32_t> view(bits, bits + static_cast<size_t>(w) * h);
+    if (premultiplied) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        uint32_t& px = view[static_cast<size_t>(y) * w + x];
+        const uint32_t left = 255 - (px >> 24), desk = ((x / 110 + y / 110) & 1) ? 250u : 195u;
+        auto over = [&](int shift) { return std::min(255u, ((px >> shift) & 0xFF) + desk * left / 255) << shift; };
+        px = 0xFF000000u | over(16) | over(8) | over(0);
+    }
+    memcpy(out.data() + fh.bfOffBits, view.data(), view.size() * 4);
+    WriteAll(f, out.data(), out.size());
+}
+// ANKH_SETUP_SHOT=<file.bmp>: every frame of the Setup window.
+inline void SetupShot(const uint32_t* bits, int w, int h, bool premultiplied) {
+    if (!kTestBuild) return;
+    wchar_t f[MAX_PATH] = L""; if (GetEnvironmentVariableW(L"ANKH_SETUP_SHOT", f, MAX_PATH)) WriteShot(f, bits, w, h, premultiplied);
+}
+#include "setup_intro.h"
+#include "update_anim.h"
+// ANKH_INTRO_SHOTS=<folder>: chosen frames of the opening, ending with the way into the given Setup frame.
+inline void IntroShots(int w, int h, float scale, const std::vector<uint32_t>& setup) {
+    if (!kTestBuild) return;
+    wchar_t dir[MAX_PATH] = L""; if (!GetEnvironmentVariableW(L"ANKH_INTRO_SHOTS", dir, MAX_PATH)) return;
+    SetupIntro art; if (!art.Load(w, h, scale, InstallerAurora)) return;
+    std::vector<uint32_t> f;
+    int n = 0;
+    for (float t : {0.80f, 1.38f, 1.95f, 2.25f, 3.40f}) { art.Frame(f, t); WriteShot(std::wstring(dir) + L"\\intro-" + std::to_wstring(++n) + L".bmp", f.data(), w, h, true); }
+    art.Reveal(f, 0.5f, setup); WriteShot(std::wstring(dir) + L"\\intro-6.bmp", f.data(), w, h, true);
+}
+// When set, the next paint of the Setup window goes into this buffer instead of the screen (the first frame the opening reveals).
+std::vector<uint32_t>* g_frameOut = nullptr;
 // GDI back buffer with alpha: a top-down 32-bit DIB, converted to premultiplied alpha just before it reaches the window.
 struct GlassPaint {
     HWND h; PAINTSTRUCT ps{}; HDC wdc = nullptr, dc = nullptr; HBITMAP bmp = nullptr; HGDIOBJ old = nullptr; RECT cr{}; uint32_t* bits = nullptr;
+    const Image32* logo = nullptr; int logoX = 0, logoY = 0;
     explicit GlassPaint(HWND w) : h(w) {
-        wdc = BeginPaint(h, &ps); GetClientRect(h, &cr);
+        wdc = g_frameOut ? GetDC(h) : BeginPaint(h, &ps); GetClientRect(h, &cr);
         dc = CreateCompatibleDC(wdc);
         BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = cr.right; bi.bmiHeader.biHeight = -cr.bottom; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
         bmp = CreateDIBSection(wdc, &bi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
@@ -1630,20 +1784,50 @@ struct GlassPaint {
         SetStretchBltMode(dc, HALFTONE);
     }
     ~GlassPaint() {
-        if (g_glassWin && bits) {
-            struct Key { uint32_t rgb; float a; } keys[6]; int nk = 0;
-            auto add = [&](COLORREF c) { const uint32_t k = (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c); for (int i = 0; i < nk; ++i) if (keys[i].rgb == k) return; if (nk < 6) keys[nk++] = {k, InstallerSurfaceAlpha(c)}; };
-            add(col::bg); add(col::panel); add(col::panel2); add(col::track); add(col::overlay); add(col::accentDeep);
-            const size_t n = static_cast<size_t>(cr.right) * static_cast<size_t>(cr.bottom);
-            for (size_t i = 0; i < n; ++i) {
-                const uint32_t px = bits[i] & 0x00FFFFFF; float a = 1.f;
-                bool keyed = false;
-                for (int k = 0; k < nk; ++k) if (keys[k].rgb == px) { a = keys[k].a; keyed = true; break; }
-                // the logo's near-black matte (anti-aliased, so not an exact key colour) takes the window's own opacity, so it does not show as a darker patch
-                if (!keyed && std::max({(px >> 16) & 0xFFu, (px >> 8) & 0xFFu, px & 0xFFu}) <= 18u) a = InstallerSurfaceAlpha(col::bg);
-                const uint32_t A = static_cast<uint32_t>(a * 255.f + 0.5f);
+        if (bits) {
+            GdiFlush();
+            struct Key { uint32_t rgb; float a; } keys[7]; int nk = 0;
+            auto add = [&](COLORREF c) { const uint32_t k = (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c); for (int i = 0; i < nk; ++i) if (keys[i].rgb == k) return; if (nk < 7) keys[nk++] = {k, InstallerSurfaceAlpha(c)}; };
+            add(col::bg); add(col::panel); add(col::panel2); add(col::track); add(col::overlay); add(col::accentDeep); add(col::side);
+            const int w = cr.right, ht = cr.bottom;
+            std::vector<float> alpha(g_glassWin ? static_cast<size_t>(w) * ht : 0, 1.f);
+            for (int y = 0; y < ht; ++y) for (int x = 0; x < w; ++x) {
+                const size_t i = static_cast<size_t>(y) * w + x;
+                uint32_t px = bits[i] & 0x00FFFFFF; float a = 1.f;
+                if (px == keys[0].rgb) { px = InstallerAurora(x, y, w, ht); a = keys[0].a; }
+                else for (int k = 1; k < nk; ++k) if (keys[k].rgb == px) { a = keys[k].a; break; }
+                bits[i] = 0xFF000000u | px;
+                if (g_glassWin) alpha[i] = a;
+            }
+            if (logo) {   // 3.1.0: guessing the logo's transparency from pixel colours left an opaque dark patch around it on the glass window
+                const Px art = ToPixels(*logo);   // premultiplied
+                for (int ly = 0; ly < art.h; ++ly) for (int lx = 0; lx < art.w; ++lx) {
+                    const int x = logoX + lx, y = logoY + ly;
+                    const uint32_t src = art.p[static_cast<size_t>(ly) * art.w + lx], sa = src >> 24;
+                    if (!sa || x < 0 || y < 0 || x >= w || y >= ht) continue;
+                    const size_t i = static_cast<size_t>(y) * w + x;
+                    const float s01 = sa / 255.f, under = g_glassWin ? alpha[i] : 1.f, outA = s01 + under * (1.f - s01);
+                    uint32_t rgb = 0;
+                    for (int shift : {16, 8, 0}) {
+                        const float c = (((src >> shift) & 0xFF) + ((bits[i] >> shift) & 0xFF) * under * (1.f - s01)) / outA;
+                        rgb |= static_cast<uint32_t>(std::min(255.f, c + 0.5f)) << shift;
+                    }
+                    bits[i] = 0xFF000000u | rgb;
+                    if (g_glassWin) alpha[i] = outA;
+                }
+            }
+            if (g_glassWin) for (size_t i = 0; i < alpha.size(); ++i) {
+                const uint32_t px = bits[i], A = static_cast<uint32_t>(alpha[i] * 255.f + 0.5f);
                 bits[i] = (A << 24) | ((((px >> 16) & 0xFF) * A / 255) << 16) | ((((px >> 8) & 0xFF) * A / 255) << 8) | ((px & 0xFF) * A / 255);
             }
+            SetupShot(bits, w, ht, g_glassWin);
+        }
+        if (g_frameOut) {
+            if (bits) g_frameOut->assign(bits, bits + static_cast<size_t>(cr.right) * cr.bottom);
+            SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(h, wdc);
+            return;
+        }
+        if (g_glassWin && bits) {
             // the window is a glass sheet: copy the whole buffer (pixel + alpha) so no old frame keeps showing through
             // SRCCOPY to a window DC drops the alpha byte (the surface came out opaque: the installer looked solid). The area is cleared to transparent first,
             // then the premultiplied frame is blended in with per-pixel alpha, which keeps it.
@@ -1661,34 +1845,37 @@ struct GlassPaint {
         SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); EndPaint(h, &ps);
     }
 };
-RECT ContentRect() { return RECT{g_ui.S(36), g_ui.S(118), g_ui.S(kW - 36), g_ui.S(kH - 76)}; }
+RECT ContentRect() { return RECT{g_ui.S(36), g_ui.S(122), g_ui.S(kW - 36), g_ui.S(kH - 76)}; }
 void PaintAll(HWND h) {
     GlassPaint p(h);
     HDC dc = p.dc;
     g_ui.hits.clear();
     FillRect2(dc, p.cr, col::bg);
-    if (g_brandLogo.bmp) DrawImage(dc, g_brandLogo, g_ui.S(kW - 170) - g_brandLogo.w / 2, g_ui.S(kH / 2 + 20) - g_brandLogo.h / 2);
+    if (g_brandLogo.bmp && p.bits) { p.logo = &g_brandLogo; p.logoX = g_ui.S(kW - 170) - g_brandLogo.w / 2; p.logoY = g_ui.S(kH / 2 + 20) - g_brandLogo.h / 2; }   // nothing else is painted there
+    else if (g_brandLogo.bmp) DrawImage(dc, g_brandLogo, g_ui.S(kW - 170) - g_brandLogo.w / 2, g_ui.S(kH / 2 + 20) - g_brandLogo.h / 2);
     else g_logo.Draw(dc, g_ui.S(kW - 170), g_ui.S(kH / 2 + 20), g_busy ? 1 : (g_done && !g_failed) ? 2 : g_failed ? 3 : 0, 0.5f);
-    if (g_brandLogoSmall.bmp) DrawImage(dc, g_brandLogoSmall, g_ui.S(34) + (g_ui.S(40) - g_brandLogoSmall.w) / 2, g_ui.S(22) + (g_ui.S(40) - g_brandLogoSmall.h) / 2);   // the unified logo beside the title
-    else if (g_ankh) DrawIconEx(dc, g_ui.S(34), g_ui.S(22), g_ankh, g_ui.S(40), g_ui.S(40), 0, nullptr, DI_NORMAL);
-    Text(dc, L"AnkhCore", RECT{g_ui.S(84), g_ui.S(18), g_ui.S(400), g_ui.S(48)}, g_ui.f.h1, col::text);
-    Text(dc, L"Setup  \x00B7  " + std::wstring(kVersionLabel) + L"  \x00B7  Developer: As3aD", RECT{g_ui.S(86), g_ui.S(46), g_ui.S(500), g_ui.S(66)}, g_ui.f.small, col::accent);
-    RECT rc = g_ui.R(kW - 50, 12, 36, 30), rm = g_ui.R(kW - 90, 12, 36, 30);
-    if (g_ui.Over(rc)) Round(dc, rc, g_ui.S(8), RGB(70, 24, 28), RGB(70, 24, 28));
-    if (g_ui.Over(rm)) Round(dc, rm, g_ui.S(8), col::panel2, col::panel2);
+    Round(dc, RECT{g_ui.S(20), g_ui.S(12), g_ui.S(kW - 20), g_ui.S(72)}, g_ui.S(56), col::side, col::border);   // the floating top dock
+    if (g_brandLogoSmall.bmp) DrawImage(dc, g_brandLogoSmall, g_ui.S(36) + (g_ui.S(40) - g_brandLogoSmall.w) / 2, g_ui.S(22) + (g_ui.S(40) - g_brandLogoSmall.h) / 2);   // the unified logo beside the title
+    else if (g_ankh) DrawIconEx(dc, g_ui.S(36), g_ui.S(22), g_ankh, g_ui.S(40), g_ui.S(40), 0, nullptr, DI_NORMAL);
+    Text(dc, L"AnkhCore Installer", RECT{g_ui.S(88), g_ui.S(19), g_ui.S(460), g_ui.S(47)}, g_ui.f.h2, col::text, DT_VCENTER | DT_SINGLELINE);
+    Text(dc, std::wstring(kVersionLabel) + L"  \x00B7  Developer: As3aD", RECT{g_ui.S(88), g_ui.S(45), g_ui.S(460), g_ui.S(65)}, g_ui.f.small, col::accent, DT_VCENTER | DT_SINGLELINE);
+    RECT rc = g_ui.R(kW - 68, 27, 34, 30), rm = g_ui.R(kW - 106, 27, 34, 30);
+    if (g_ui.Over(rc)) Round(dc, rc, g_ui.S(16), RGB(120, 38, 52), RGB(120, 38, 52));
+    if (g_ui.Over(rm)) Round(dc, rm, g_ui.S(16), col::panel2, col::panel2);
     Text(dc, L"\xE8BB", rc, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     Text(dc, L"\xE921", rm, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     g_ui.Add(rc, [] { PostMessageW(g_wnd, WM_CLOSE, 0, 0); });
     g_ui.Add(rm, [] { ShowWindow(g_wnd, SW_MINIMIZE); });
     int sx = g_ui.S(36);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 3; ++i) {   // the three steps as dock pills
         const bool active = g_step == i, past = i < g_step;
-        RECT d{sx, g_ui.S(82), sx + g_ui.S(22), g_ui.S(104)};
-        Ellipse2(dc, d, active ? col::accent : past ? col::accentDeep : col::panel, active || past ? col::accent : col::border);
-        Text(dc, past ? L"\xE73E" : std::to_wstring(i + 1), d, g_ui.f.tiny, active ? col::bg : past ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        Text(dc, kSteps[i], RECT{sx + g_ui.S(28), g_ui.S(82), sx + g_ui.S(140), g_ui.S(104)}, g_ui.f.small, active ? col::text : col::sub, DT_VCENTER | DT_SINGLELINE);
-        if (i < 2) Line(dc, sx + g_ui.S(120), g_ui.S(93), sx + g_ui.S(150), g_ui.S(93), past ? col::accent : col::border);
-        sx += g_ui.S(160);
+        RECT pill{sx, g_ui.S(80), sx + g_ui.S(128), g_ui.S(110)};
+        Round(dc, pill, g_ui.S(30), active ? col::accentDeep : col::panel, active ? col::accent : past ? col::accentDim : col::border);
+        RECT d{pill.left + g_ui.S(5), pill.top + g_ui.S(5), pill.left + g_ui.S(25), pill.top + g_ui.S(25)};
+        Ellipse2(dc, d, active ? col::accent : past ? col::accentDim : col::panel2, active ? col::accent : past ? col::accentDim : col::border);
+        Text(dc, past ? L"\xE73E" : std::to_wstring(i + 1), d, past ? g_ui.f.icon : g_ui.f.tiny, active ? col::bg : past ? col::text : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, kSteps[i], RECT{d.right + g_ui.S(8), pill.top, pill.right, pill.bottom}, g_ui.f.small, active ? col::text : col::sub, DT_VCENTER | DT_SINGLELINE);
+        sx += g_ui.S(138);
     }
     RECT cr = ContentRect();
     const int save = SaveDC(dc);
@@ -1727,7 +1914,7 @@ void PaintAll(HWND h) {
         DrawButton(g_ui, dc, fin, L"Finish", Btn::Primary, !g_finishing, g_ui.Over(fin));
         g_ui.Add(fin, [] {
             if (g_finishing) return;       // a second click never starts a second restart
-            if (!g_restartNow) { DestroyWindow(g_wnd); return; }
+            if (!g_restartNow) { LaunchInstalledApp(); DestroyWindow(g_wnd); return; }   // 3.0.4: "Restart later" + Finish opens AnkhCore at once
             g_finishing = true;
             const bool ok = TriggerFirstInstallRestart(0);
             if (ok) { DestroyWindow(g_wnd); return; }
@@ -1748,7 +1935,7 @@ void PaintAll(HWND h) {
                         L"Clean Install will:\n"
                         L"1. Back up your user settings, journal, and network counters.\n"
                         L"2. Remove the existing AnkhCore application and obsolete runtime folders (including Fan\\).\n"
-                        L"3. Install AnkhCore 2.5 cleanly and restore compatible user settings.\n\n"
+                        L"3. Install this version of AnkhCore cleanly and restore compatible user settings.\n\n"
                         L"Your Backup\\ folder, themes, icons, and unrelated personal files will NOT be deleted.\n\n"
                         L"Proceed with Clean Install?",
                         L"Confirm Clean Install", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
@@ -1904,7 +2091,7 @@ int SandboxTest() {
     {
         std::vector<PkEntry> files; std::wstring err;
         const bool verified = VerifyPayload(g_entries, files, want, err);   // evaluated first: the message below reports its result
-        Chk(verified && files.size() == 354 && want.size() == 354, L"payload: manifest present, every entry listed and intact (" + std::to_wstring(files.size()) + L" files, 354 expected: 22 core + 84 of the bundled UniGetUI + 4 PawnIO modules and licence + 243 notebook fan configurations + 1 notice)" + (err.empty() ? L"" : L": " + err));
+        Chk(verified && files.size() == 366 && want.size() == 366, L"payload: manifest present, every entry listed and intact (" + std::to_wstring(files.size()) + L" files, 366 expected: 23 core + 3 of 7-Zip + 84 of the bundled UniGetUI + 4 PawnIO modules and licence + 243 notebook fan configurations + 8 licence texts + 1 notice)" + (err.empty() ? L"" : L": " + err));
         bool onlyCore = true; int fanCfgs = 0;
         for (const auto& e : g_entries) { onlyCore &= e.path == L"MANIFEST" || e.path.rfind(L"APP/", 0) == 0 || e.path.rfind(L"SENS/", 0) == 0 || e.path.rfind(L"SUX/", 0) == 0 || e.path.rfind(L"THEMETOOLS/", 0) == 0 || e.path.rfind(L"UNIGET/", 0) == 0; if (e.path.rfind(L"SENS/FanConfigs/", 0) == 0 && e.path.size() > 4 && e.path.compare(e.path.size() - 4, 4, L".xml") == 0) ++fanCfgs; }
         Chk(onlyCore, L"payload: only APP/, SENS/, SUX/, and THEMETOOLS/ (verified core + application-local As3aD.theme & SecureUxTheme)");
@@ -1929,8 +2116,9 @@ int SandboxTest() {
         L"fresh install: helper files, PawnIO setup and third-party notices, the fan configurations and the PawnIO modules in place");
     {
         HMODULE m = LoadLibraryExW(AppExe().c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-        bool held = false; for (const wchar_t* r : {L"BGLOGO", L"INTRO", L"PV_HUD", L"PV_TECH", L"PV_MAGNUM", L"PV_SWEET", L"PV_BIGSUR"}) held |= m && FindResourceW(m, r, RT_RCDATA);
-        Chk(m && !held && FindResourceW(m, L"ANKHMARK", RT_RCDATA), L"installed AnkhCore.exe: official ankh mark embedded; no held assets (BGLOGO, INTRO, pack previews)");
+        bool held = false; for (const wchar_t* r : {L"PV_HUD", L"PV_TECH", L"PV_MAGNUM", L"PV_SWEET", L"PV_BIGSUR"}) held |= m && FindResourceW(m, r, RT_RCDATA);
+        Chk(m && !held && FindResourceW(m, L"ANKHMARK", RT_RCDATA) && FindResourceW(m, L"BGLOGO", RT_RCDATA) && FindResourceW(m, L"INTRO", RT_RCDATA),
+            L"installed AnkhCore.exe: official ankh mark and the Anubis card pictures embedded; no held assets (pack previews)");
         {   // unified logo (owner brief 2026-11-14): the installed program and this setup carry the same transparent logo.png, byte for byte
             auto res = [](HMODULE mod, const uint8_t*& d, DWORD& n) {
                 HRSRC r = mod ? FindResourceW(mod, L"BRANDLOGO", RT_RCDATA) : nullptr; HGLOBAL g = r ? LoadResource(mod, r) : nullptr;
@@ -1946,8 +2134,9 @@ int SandboxTest() {
         }
         if (m) FreeLibrary(m);
         HMODULE self = GetModuleHandleW(nullptr); held = false;
-        for (const wchar_t* r : {L"BGLOGO", L"INTRO", L"PV_HUD"}) held |= FindResourceW(self, r, RT_RCDATA) != nullptr;
-        Chk(!held && FindResourceW(self, L"ANKHMARK", RT_RCDATA), L"setup: official ankh mark embedded; no held assets");
+        for (const wchar_t* r : {L"PV_HUD", L"PV_TECH", L"PV_MAGNUM"}) held |= FindResourceW(self, r, RT_RCDATA) != nullptr;
+        Chk(!held && FindResourceW(self, L"ANKHMARK", RT_RCDATA) && FindResourceW(self, L"BGLOGO", RT_RCDATA) && FindResourceW(self, L"INTRO", RT_RCDATA),
+            L"setup: official ankh mark and the two opening pictures embedded (owner 2026-11-28); no held pack previews");
     }
     // B. upgrade over a copy of the installed 2.2 (read from Program Files, written only into the sandbox)
     wipe();
@@ -2009,7 +2198,7 @@ int SandboxTest() {
     }
     // E. downgrade refused
     {
-        RegSetStr(UninstallHive(), UninstallKey(), L"DisplayVersion", L"2.99");   // newer than any shipped version (was 2.6 until the 2.7 release)
+        RegSetStr(UninstallHive(), UninstallKey(), L"DisplayVersion", L"99.0");   // newer than any shipped version (2.99 until 3.0: use a number no release will reach)
         const auto before = HashTree(app);
         Outcome e = InstallCore(g_entries, opt, quiet);
         Chk(!e.ok && e.kind == InstallKind::Downgrade && HashTree(app) == before, L"newer version installed: setup refuses (no --allow-downgrade), nothing changed");
@@ -2366,7 +2555,7 @@ int SandboxTest() {
                 else if (bad7.empty()) bad7 = std::wstring(id) + L": " + (err.empty() ? go.message : err);
             }
             Chk(ok7 == 7, L"package: each of the 7 newly included icon packs (3d-purple, amy-dark, coloration, hal-green, macos-elegance, tela-black, windows-23) installs individually (" + std::to_wstring(ok7) + L"/7" + (bad7.empty() ? L"" : L"; " + bad7) + L")");
-            // Default GUI selection: all 18 themes selected by default, deselecting 1 leaves 17, preserved across page navigation
+            // Default GUI selection: all 17 themes selected by default, deselecting 1 leaves 16, preserved across page navigation
             wipe();
             Options guiOpt = defOpt;
             guiOpt.iconThemes = PackageIconThemes();
@@ -2376,8 +2565,8 @@ int SandboxTest() {
             // Simulate step navigation (Welcome -> Options -> Welcome -> Options): g_opt.iconThemes is preserved
             int stepSim = 0; stepSim = 1; stepSim = 0; stepSim = 1; (void)stepSim;
             Outcome gDesel = InstallCore(g_entries, guiOpt, quiet);
-            Chk(totalDef == 18 && guiOpt.iconThemes.size() == 17 && gDesel.ok && gDesel.iconThemesInstalled == 17 && !DirExists(app + L"\\IconThemes\\sweet"),
-                L"package: default GUI selection has all 18 themes; deselecting sweet installs 17 and skips sweet");
+            Chk(totalDef == 17 && guiOpt.iconThemes.size() == 16 && gDesel.ok && gDesel.iconThemesInstalled == 16 && !DirExists(app + L"\\IconThemes\\sweet"),
+                L"package: default GUI selection has all 17 themes; deselecting sweet installs 16 and skips sweet");
             // Re-install all themes for section H
             wipe(); InstallCore(g_entries, allOpt, quiet);
         }
@@ -2605,6 +2794,8 @@ int SandboxTest() {
 }
 #endif
 
+#include "setup_autoupdate.h"
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
@@ -2617,10 +2808,59 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         return 1;
     }
     if (!LoadPayload()) { MessageBoxW(nullptr, L"The setup package is damaged. Please download it again.", L"AnkhCore Setup", MB_OK | MB_ICONERROR); return 1; }
+    static StageCleanup stageCleanup;   // deletes the unpacked components when Setup ends, whichever way it ends
+    SetupIntroWindow intro;   // 3.1.0: BGLOGO, a glitch into INTRO, a glitch into Setup. Not for silent runs or the sandbox test.
+    if (cmd.find(L"--silent") == std::wstring::npos && cmd.find(L"--sandbox-test") == std::wstring::npos && cmd.find(L"--update") == std::wstring::npos) {
+        g_ui.dpi = SystemDpi();
+        ApplyInstallerTheme();
+        const int iw = g_ui.S(kW), ih = g_ui.S(kH);
+        RECT work; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        intro.Open(inst, work.left + (work.right - work.left - iw) / 2, work.top + (work.bottom - work.top - ih) / 2, iw, ih, g_ui.dpi / 96.f);
+    }
+    {   // 3.0.4: unpack the .ankhcore files first (the opening, or a small waiting window, shows while it runs; nothing when the package is a plain folder)
+        wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring exeDir = DirOf(self);
+        bool have = false; { WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((exeDir + L"\\*.ankhcore").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { have = true; FindClose(h); } }
+        // 4.0.1.2: an update installer can carry the changed mods inside itself. The program of 4.0.1 downloads only this exe,
+        // so this is how they reach it. Used only for an update, and only when no .ankhcore file is beside the installer.
+        std::wstring ownPack;
+        const uint8_t* packData = nullptr; size_t packSize = 0;
+        if (!have && cmd.find(L"--update") != std::wstring::npos && ResourceBytes(L"MODSPACK", packData, packSize)) {
+            wchar_t tmp[MAX_PATH]{}; GetTempPathW(MAX_PATH, tmp);
+            ownPack = (kTestBuild ? SandboxRoot() + L"\\Temp\\" : std::wstring(tmp)) + L"AnkhCoreMods-" + std::to_wstring(GetCurrentProcessId());
+            EnsureDir(ownPack);
+            if (WriteAll(ownPack + L"\\Core.ankhcore", packData, packSize)) { exeDir = ownPack; have = true; }
+            else { RemoveDirectoryW(ownPack.c_str()); ownPack.clear(); LogW(L"Setup: the mods inside this installer could not be written to the temporary folder; the program is updated without them."); }
+        }
+        if (have) {
+            HWND wait = nullptr; std::wstring shown;
+            if (cmd.find(L"--silent") == std::wstring::npos && cmd.find(L"--update") == std::wstring::npos && !intro.Active()) {
+                wait = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"Preparing installation files...", WS_POPUP | WS_VISIBLE | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
+                                       GetSystemMetrics(SM_CXSCREEN) / 2 - 300, GetSystemMetrics(SM_CYSCREEN) / 2 - 30, 600, 60, nullptr, nullptr, inst, nullptr);
+            }
+            std::mutex mu; bool done = false, ok = false;
+            std::thread worker([&] { const bool r = StagePackages(exeDir, [&](const std::wstring& s) { std::lock_guard<std::mutex> lk(mu); shown = s; }); std::lock_guard<std::mutex> lk(mu); ok = r; done = true; });
+            if (intro.Active()) intro.Play([&] { std::lock_guard<std::mutex> lk(mu); return done; }, [&] { std::lock_guard<std::mutex> lk(mu); return shown.empty() ? std::wstring(L"Preparing installation files...") : shown; });
+            for (;;) {
+                { std::lock_guard<std::mutex> lk(mu); if (wait && !shown.empty()) SetWindowTextW(wait, shown.c_str()); if (done) break; }
+                MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+                Sleep(40);
+            }
+            worker.join();
+            if (wait) DestroyWindow(wait);
+            if (!ownPack.empty()) { DeleteFileW((ownPack + L"\\Core.ankhcore").c_str()); RemoveDirectoryW(ownPack.c_str()); }
+            if (!ok) { intro.Close(); MessageBoxW(nullptr, (StageError().empty() ? std::wstring(L"The installation files could not be prepared.") : StageError()).c_str(), L"AnkhCore Setup", MB_OK | MB_ICONERROR); return 1; }
+        }
+    }
     // the test build never looks at the real installation: every mode works on its sandbox program folder
     if (kTestBuild) AppDirOverride() = SandboxRoot() + L"\\Program Files\\AnkhCore";
 #ifdef ANKH_TEST_BUILD
     if (cmd.find(L"--sandbox-test") != std::wstring::npos) return SandboxTest();
+    if (cmd.find(L"--update-window-test") != std::wstring::npos) {   // 4.0.1.2: the silent update's window, on the sandbox folder only
+        g_opt.mode = SetupMode::Update; g_opt.driver = g_opt.startup = g_opt.desktop = g_opt.taskbarProfile = g_opt.hideWindhawkTray = false;
+        g_opt.modsUpdateOnly = !PackageHasWindhawkBundle() && DirExists(LoadComponents().root + L"\\Windhawk\\ModsSource");
+        return RunAutoUpdate(inst);
+    }
 #endif
     g_opt.allowDowngrade = cmd.find(L"--allow-downgrade") != std::wstring::npos;
     g_rollbackMode = cmd.find(L"--rollback") != std::wstring::npos;
@@ -2633,6 +2873,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_have = g_existing.version;
     if (g_existing.found && g_opt.mode == SetupMode::Auto) g_opt.mode = SetupMode::CleanInstall;
     g_kind = ResolveEffectiveInstallKind(g_opt.mode, g_installed, g_have, ParseVer(kVersion));
+    if (!kTestBuild && !g_installed && !g_rollbackMode && !LoadComponents().loaded) {   // 4.0.1.2 (owner): one full package installs; the rest are updates from inside the program
+        if (cmd.find(L"--silent") == std::wstring::npos)
+            MessageBoxW(nullptr, L"This file updates an installed AnkhCore. It cannot install AnkhCore on this PC.\n\nDownload the full AnkhCore package for a first installation.", L"AnkhCore Setup", MB_OK | MB_ICONINFORMATION);
+        LogW(L"Setup: the update installer was started on a PC without AnkhCore; nothing was done.");
+        return 1;
+    }
     if (g_kind == InstallKind::Downgrade && g_opt.allowDowngrade) g_kind = InstallKind::Upgrade;
     g_pawn = PawnIOInstalled();
     g_opt.startup = g_installed && !kTestBuild ? StartupTaskRegistered() : false;
@@ -2640,7 +2886,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_opt.desktop = !g_installed || FileExists(UserFolder(FOLDERID_Desktop) + L"\\AnkhCore.lnk");
     if (cmd.find(L"--no-icon-themes") == std::wstring::npos) g_opt.iconThemes = PackageIconThemes();
     if (cmd.find(L"--no-windhawk-bundle") == std::wstring::npos && PackageHasWindhawkBundle()) g_opt.installWindhawkBundle = true;
+    if (!kTestBuild && DirExists(LoadComponents().root + L"\\IconThemes\\" + IconThemeFolderName(L"hud"))) {   // 3.0.4: HUD Machine Blue is the default look: always installed and applied
+        g_opt.defaultLook = true;
+        if (std::find(g_opt.iconThemes.begin(), g_opt.iconThemes.end(), L"hud") == g_opt.iconThemes.end()) g_opt.iconThemes.push_back(L"hud");
+    }
     if (!g_opt.osIsWin11 && cmd.find(L"--no-after-dark") == std::wstring::npos && AdFindPack(LoadComponents().root + L"\\AfterDark", g_opt.osBuild).found) g_opt.adInstall = true;   // 2.8.4: the pack for this Windows 10 release, on by default
+    if (g_installed && !g_rollbackMode && g_opt.mode == SetupMode::Update && cmd.find(L"--silent") == std::wstring::npos) {
+        // 4.0.1.2 (owner): an update from inside AnkhCore asks nothing: it installs, closes and opens AnkhCore again by itself.
+        // The older program passes only --update, so this holds for the update from it too.
+        g_opt.defaultLook = false;                    // an update keeps the person's icons and does not restart Explorer
+        g_opt.modsUpdateOnly = !PackageHasWindhawkBundle() && DirExists(LoadComponents().root + L"\\Windhawk\\ModsSource");
+        return RunAutoUpdate(inst);
+    }
     if (cmd.find(L"--silent") != std::wstring::npos) {
         SetUserToken(ShellUserToken()); SecureDataDir();
         const Outcome o = g_rollbackMode ? RollbackCore([](const std::wstring& s, int) { LogI(s); }) : InstallCore(g_entries, g_opt, [](const std::wstring& s, int) { LogI(s); });
@@ -2659,8 +2916,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     HWND wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, kInstallerProduct, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
                                wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    if (intro.Active()) intro.Play([] { return true; });   // a plain-folder package: nothing to wait for, the opening has its own time
+    {
+        std::vector<uint32_t> first;
+        wchar_t shots[8] = L"";
+        if (intro.Active() || (kTestBuild && GetEnvironmentVariableW(L"ANKH_INTRO_SHOTS", shots, 8))) {
+            g_frameOut = &first; PaintAll(wnd); g_frameOut = nullptr;
+            if (!g_glassWin) for (auto& px : first) px |= 0xFF000000u;
+            IntroShots(w, h, g_ui.dpi / 96.f, first);
+        }
+        intro.Reveal(first);
+    }
     ShowWindow(wnd, SW_SHOW);
     UpdateWindow(wnd);
+    intro.Close();   // after Setup has painted: nothing flashes in between
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return 0;

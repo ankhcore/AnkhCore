@@ -21,6 +21,8 @@ struct ProcBackend {
     std::function<bool(DWORD pid, uint64_t mask, std::wstring& why)> setAffinity;
     std::function<bool(DWORD pid, bool eco, std::wstring& why)> setEfficiency;
     std::function<bool(DWORD pid, std::wstring& why)> terminate;
+    std::function<bool(DWORD pid, std::wstring& why)> suspend;   // 3.9.0
+    std::function<bool(DWORD pid, std::wstring& why)> resume;
 };
 struct ProcHistoryItem { DWORD pid = 0; std::wstring name; ProcState before; };
 using ProcHistory = std::map<DWORD, ProcHistoryItem>;
@@ -39,7 +41,7 @@ inline ProcChange ProcApplyChange(const ProcEntry& e, ProcAction a, uint64_t val
     if (!be.read) { r.detail = L"There is no way to read the process."; return r; }
     const ProcState before = be.read(e.raw.pid);
     if (!before.ok) { r.detail = L"The process could not be opened (it may have ended, or it belongs to another user)."; return r; }
-    if (a != ProcAction::Terminate && !hist.count(e.raw.pid)) { ProcHistoryItem h; h.pid = e.raw.pid; h.name = e.raw.name; h.before = before; hist[e.raw.pid] = h; }   // the first state is the one restored
+    if (a != ProcAction::Terminate && a != ProcAction::Suspend && a != ProcAction::Resume && !hist.count(e.raw.pid)) { ProcHistoryItem h; h.pid = e.raw.pid; h.name = e.raw.name; h.before = before; hist[e.raw.pid] = h; }   // the first state is the one restored
     std::wstring why; bool did = false;
     switch (a) {
     case ProcAction::SetPriority: did = be.setPriority && be.setPriority(e.raw.pid, static_cast<DWORD>(value), why); break;
@@ -49,8 +51,14 @@ inline ProcChange ProcApplyChange(const ProcEntry& e, ProcAction a, uint64_t val
         did = be.setAffinity && be.setAffinity(e.raw.pid, m, why); value = m; break; }
     case ProcAction::SetEfficiency: did = be.setEfficiency && be.setEfficiency(e.raw.pid, value != 0, why); break;
     case ProcAction::Terminate: did = be.terminate && be.terminate(e.raw.pid, why); break;
+    case ProcAction::Suspend: did = be.suspend && be.suspend(e.raw.pid, why); break;
+    case ProcAction::Resume: did = be.resume && be.resume(e.raw.pid, why); break;
     }
     if (!did) { r.detail = why.empty() ? std::wstring(L"Windows refused the change.") : why; return r; }
+    if (a == ProcAction::Suspend || a == ProcAction::Resume) {   // Windows gives no state to read back: the call's own answer is all there is, and it is said so
+        r.ok = true; r.detail = a == ProcAction::Suspend ? L"Suspended (Windows accepted it). Resume it from the same place." : L"Resumed (Windows accepted it).";
+        return r;
+    }
     const ProcState after = be.read(e.raw.pid);
     if (a == ProcAction::Terminate) { r.ok = !after.ok; r.detail = r.ok ? L"The process was ended." : L"The process is still running."; return r; }
     const bool verified = after.ok && (a == ProcAction::SetPriority ? after.prio == static_cast<DWORD>(value) : a == ProcAction::SetAffinity ? after.affinity == value : (after.eco == -1 || after.eco == (value ? 1 : 0)));
@@ -156,6 +164,18 @@ inline ProcBackend ProcLiveBackend() {
         HANDLE h = OpenProcess(PROCESS_SET_INFORMATION, FALSE, pid); if (!h) { why = L"Windows refused access (error " + std::to_wstring(GetLastError()) + L")."; return false; }
         PROCESS_POWER_THROTTLING_STATE t{}; t.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION; t.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED; t.StateMask = eco ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0;
         const BOOL ok = SetProcessInformation(h, ProcessPowerThrottling, &t, sizeof(t)); if (!ok) why = L"Windows refused the change (error " + std::to_wstring(GetLastError()) + L"); efficiency mode needs Windows 10 version 1709 or newer."; CloseHandle(h); return ok != 0; };
+    auto ntProc = [](const char* fn, DWORD pid, const wchar_t* verb, std::wstring& why) {   // NtSuspendProcess / NtResumeProcess (ntdll)
+        if (kTestBuild) { TestRefused(std::wstring(verb) + L" process " + std::to_wstring(pid)); why = L"the test build changes no process"; return false; }
+        using Fn = LONG (NTAPI*)(HANDLE);
+        const Fn f = reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), fn));
+        if (!f) { why = L"This Windows has no such call."; return false; }
+        HANDLE h = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, pid); if (!h) { why = L"Windows refused access (error " + std::to_wstring(GetLastError()) + L")."; return false; }
+        const LONG st = f(h); CloseHandle(h);
+        if (st < 0) { why = L"Windows refused (status " + std::to_wstring(st) + L")."; return false; }
+        return true;
+    };
+    b.suspend = [ntProc](DWORD pid, std::wstring& why) { return ntProc("NtSuspendProcess", pid, L"suspend", why); };
+    b.resume = [ntProc](DWORD pid, std::wstring& why) { return ntProc("NtResumeProcess", pid, L"resume", why); };
     b.terminate = [](DWORD pid, std::wstring& why) {
         if (kTestBuild) { TestRefused(L"end process " + std::to_wstring(pid)); why = L"the test build ends no process"; return false; }
         HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid); if (!h) { why = L"Windows refused access (error " + std::to_wstring(GetLastError()) + L")."; return false; }

@@ -19,7 +19,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring mode = argc > 1 ? argv[1] : L"old";
     const std::wstring root = argc > 2 ? argv[2] : L"C:\\Program Files\\AnkhCore\\IconThemes";
     // the cards of the page: one per group; the selected theme (bigsur-dark) is validated once more for the Apply button
-    const wchar_t* cards[] = {L"bigsur-dark", L"sweet", L"candy", L"tech", L"pear-blue-dark", L"alienware-invader", L"magnum", L"hud-machine-blue", L"alienware-eclipse"};
+    const wchar_t* cards[] = {L"bigsur-dark", L"sweet", L"candy", L"tech", L"pear-blue-dark", L"alienware-invader", L"magnum", L"hud-machine-blue"};
     std::printf("mode %ls, root %ls, start peak working set %.1f MB\n", mode.c_str(), root.c_str(), Peak() / 1048576.0);
     if (mode == L"old") {
         for (int rep = 1; rep <= 3; ++rep) {

@@ -40,7 +40,7 @@ def main():
         kind, _, name = src.partition(':')
         sux_root = os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'SUX')
         theme_root = os.path.dirname(REPO)
-        path = {'build': a.app, 'repo': os.path.join(REPO, name), 'inputs': os.path.join(a.inputs, name), 'sux': os.path.join(sux_root, name), 'theme': os.path.join(theme_root, name), 'apps': os.path.join(theme_root, 'apps', name), 'fancontrol': os.path.join(theme_root, 'Fan control', name)}.get(kind)
+        path = {'build': a.app, 'repo': os.path.join(REPO, name), 'inputs': os.path.join(a.inputs, name), 'sux': os.path.join(sux_root, name), 'common': os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.inputs))), name), 'theme': os.path.join(theme_root, name), 'apps': os.path.join(theme_root, 'apps', name), 'fancontrol': os.path.join(theme_root, 'Fan control', name)}.get(kind)
         if not path or not os.path.isfile(path):
             fail(f'{p}: input not found ({src} -> {path})')
         data = open(path, 'rb').read()

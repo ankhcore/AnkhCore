@@ -115,7 +115,7 @@ inline InstallKind ResolveEffectiveInstallKind(SetupMode mode, bool installed, c
 }
 // Program-folder items the setup replaces (backed up first on an upgrade). Everything else in the
 // program folder (7tsp, IconPacks, SecureUxTheme, Assets from 2.2 appearance features) is left alone.
-inline const std::vector<std::wstring>& ReplacedItems() { static const std::vector<std::wstring> v{L"AnkhCore.exe", L"Sensors", L"SecureUxTheme", L"Themetools", L"UniGetUI", L"THIRD-PARTY-NOTICES.txt"}; return v; }
+inline const std::vector<std::wstring>& ReplacedItems() { static const std::vector<std::wstring> v{L"AnkhCore.exe", L"Sensors", L"SecureUxTheme", L"Themetools", L"UniGetUI", L"7-Zip", L"THIRD-PARTY-NOTICES.txt"}; return v; }
 inline const std::vector<std::wstring>& KeptItems() { static const std::vector<std::wstring> v{L"7tsp", L"IconPacks", L"IconThemes", L"Mods", L"Tools", L"Assets"}; return v; }
 // Backup folder for the previous version: Backup\AnkhCore-2.2.0-20261108-142530
 inline std::wstring BackupName(const Ver& v, int y, int mo, int d, int h, int mi, int s) {

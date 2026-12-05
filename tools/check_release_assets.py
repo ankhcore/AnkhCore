@@ -12,6 +12,8 @@ ALLOWED = {
     'res/ankh256.png': 'official AnkhCore mark, 256 px frame of res/ankh.ico (ship)',
     'res/brand_logo.png': 'official AnkhCore logo (transparent), copy of D:/Ankh core/Ankhcore Desigen/logo.png (ship, owner 2026-11-14; replaces brand_logo.jpg)',
     'res/brand_background.png': 'Main Window and Candy background, sharp original supplied 2026-11-16, see docs/ASSETS.md (ship, D44: owner accepts the trademark risk)',
+    'res/bglogo.png': 'first picture of the installer opening (ship, owner 2026-11-28; see the trademark note in docs/ASSETS.md)',
+    'res/intro.png': 'second picture of the installer opening (ship, owner 2026-11-28)',
     'app.manifest': 'own file',
     'setup.manifest': 'own file',
     'payload.bin': 'core payload, gated by tools/pack_payload.py',

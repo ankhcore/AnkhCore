@@ -57,8 +57,10 @@ static class FanPolicyTests
         d = p.Tick(at(6), "manual 40", at(6), true, 99, true);
         d = p.Tick(at(12), "manual 40", at(12), true, 99, true);
         Check(d.Mode == FanMode.Manual, "spike timer resets when the temperature falls");
-        d = p.Tick(at(14), "manual 40", at(14), true, 95, true);
-        Check(d.Mode == FanMode.Auto && d.Reason.Contains("thermal"), "sustained heat (8 s >= 92 C) -> automatic");
+        for (int s = 14; s <= 95; s += 3) d = p.Tick(at(s), "manual 40", at(s), true, 96, true);
+        Check(d.Mode == FanMode.Manual, "backstop waits while AnkhCore's own stages act (under 90 s at 95 C or more)");
+        for (int s = 98; s <= 107; s += 3) d = p.Tick(at(s), "manual 40", at(s), true, 96, true);
+        Check(d.Reason.Contains("thermal"), "sustained heat (90 s >= 95 C) -> automatic");
 
         // no controllable fan: manual refused (never a false success)
         p = new FanPolicy(t0);
@@ -101,6 +103,37 @@ static class FanPolicyTests
         lv.Observe("HP BIOS:CPU Fan", 3100);
         Check(lv.IsLive("HP BIOS:CPU Fan"), "changed vendor reading becomes live");
         Check(!lv.IsLive("HP BIOS:GPU Fan"), "unseen fan not live");
+
+        // HWiNFO Gadget values: only usable fan speeds are taken
+        var reg = new System.Collections.Generic.Dictionary<string, string>();
+        Action<int, string, string, string, string> add = delegate(int i, string sensor, string label, string shown, string raw)
+        { reg["Sensor" + i] = sensor; reg["Label" + i] = label; reg["Value" + i] = shown; if (raw != null) reg["ValueRaw" + i] = raw; };
+        add(0, "EC", "CPU Fan", "2100 RPM", "2100");
+        add(1, "EC", "CPU", "55 °C", "55");
+        add(2, "GPU", "CPU Fan", "1800 RPM", "1800,0");
+        add(3, "EC", "CPU Fan", "2100 RPM", "2100");
+        add(4, "EC", "Too fast", "90000 RPM", "90000");
+        add(5, "EC", "No raw", "1500 RPM", null);
+        add(6, "EC", "Bad raw", "1500 RPM", "NaN");
+        add(10, "EC", "Stopped", "0 RPM", "0");
+        var names = new System.Collections.Generic.List<string>(reg.Keys).ToArray();
+        Func<string, string> get = delegate(string n) { string s; return reg.TryGetValue(n, out s) ? s : null; };
+        var hw = HwinfoFans.Parse(names, get);
+        Check(hw.Count == 3, "hwinfo: temperatures, duplicates and unusable values are skipped");
+        Check(hw.Count == 3 && hw[0].Name == "CPU Fan" && hw[0].Rpm == 2100 && hw[0].Source == "HWiNFO", "hwinfo: label, speed and source");
+        Check(hw.Count == 3 && hw[1].Name == "CPU Fan - GPU" && hw[1].Rpm == 1800, "hwinfo: comma decimals parse and a repeated label names its sensor");
+        Check(hw.Count == 3 && hw[2].Name == "Stopped" && hw[2].Rpm == 0, "hwinfo: a stopped fan is a real value");
+        reg.Clear();
+        for (int i = 0; i < 40; ++i) add(i, "S", "Fan " + i, "1000 RPM", "1000");
+        Check(HwinfoFans.Parse(new System.Collections.Generic.List<string>(reg.Keys).ToArray(), get).Count == HwinfoFans.MaxFans, "hwinfo: the list is capped");
+
+        // "watch only": a register value outside the configuration's range gives no number
+        var wf = new EcFanCfg(); wf.Min = wf.MinRead = 0; wf.Max = wf.MaxRead = 100;
+        Check(EcEngine.WatchValue(wf, 45) == 45f && EcEngine.WatchValue(wf, 200) == -1 && EcEngine.WatchValue(wf, -3) == -1, "watch: in range is a percentage, out of range is no value");
+        wf.MinRead = 255; wf.MaxRead = 0;
+        Check(Math.Abs(EcEngine.WatchValue(wf, 0) - 100f) < .01f && Math.Abs(EcEngine.WatchValue(wf, 255)) < .01f, "watch: an inverted register range reads correctly");
+        wf.ReadOverrides[300] = 77;
+        Check(EcEngine.WatchValue(wf, 300) == 77f, "watch: the configuration's own override value is honoured");
 
         // FCD-01: per-fan capability assessment
         var capNone = FanCapabilityDetector.Assess(false, -1f, -1f, "", false);

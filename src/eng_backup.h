@@ -141,6 +141,7 @@ inline bool AcbSanitizeSetting(const std::string& key, JVal& val) {
         {"sidebar.netMode", 0, 2}, {"sidebar.locked", 0, 1}, {"sidebar.animate", 0, 1},
         {"sidebar.accent", -1, 0xFFFFFF}, {"sidebar.tempColor", -1, 0xFFFFFF},
         {"sidebar.textColor", -1, 0xFFFFFF}, {"sidebar.tintColor", -1, 0xFFFFFF},
+        {"sidebar.cardOpacity", 0, 100}, {"sidebar.cardTint", 0, 100}, {"sidebar.cardColor", -1, 0xFFFFFF},
         {"mini.layout", 0, 1}, {"mini.layer", 0, 2}, {"mini.opacity", 15, 100},
         {"mini.width", 0, 520}, {"mini.rowHeight", 0, 48}, {"mini.scale", 75, 175},
         {"mini.background", 0, 2}, {"mini.tint", 0, 100}, {"mini.glow", 0, 2},
