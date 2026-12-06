@@ -162,6 +162,10 @@ the theme applied to the Start menu, File Explorer and the quick settings flyout
 Dashboard · Monitor · Sidebar · Windows Studio · Tweaks · Optimize & Repair · Apps Manager ·
 Recovery · Activity · About. The Settings button opens the configuration categories.
 
+**Quick Orbit** - a customizable radial menu around the cursor jumps straight to any page:
+
+![Quick Orbit radial navigation](docs/images/quick-orbit-nav.jpg)
+
 ## Dashboard
 
 - **Anubis System Health** gauge: reflects the last scan result, a cleanup preview and the first problem found.
@@ -169,8 +173,15 @@ Recovery · Activity · About. The Settings button opens the configuration categ
 - Security and disk summary (antivirus, firewall, UAC, Secure Boot, system disk, disk health / restore points).
 - System summary (Windows version, uptime, theme, theme patch, Windhawk state, icons / cursors).
 - Quick actions: Scan & clean, Repair, Apply theme, Open Windhawk. Scan actions route to System Care.
+- Anubis-ai chat, Anubis watch status, Live telemetry, Work profiles and the System scan gauge, all on one page.
+
+![Dashboard](docs/images/dashboard.jpg)
 
 ## Monitor
+
+File Explorer themed by Windhawk, with the AnkhCore Sidebar always live on the right:
+
+![File Explorer and drives, with the live Sidebar](docs/images/explorer-this-pc-drives.jpg)
 
 ### System Monitor
 Live system readings, graphs and historical monitoring data.
@@ -195,6 +206,8 @@ AnkhCore includes its own fan-control engine.
 - Never lowers fans below the hardware's own behavior.
 - Limits: actual fan writes depend on the notebook's embedded controller. Some Lenovo Legion, ASUS, MSI and Acer models may not expose a supported driverless reader; unsupported hardware is reported as "not exposed" with the reason.
 
+![Fan Control](docs/images/fan-control.jpg)
+
 ### Startup & Background
 Start with Windows (scheduled task, no service), start minimized to the system tray, and a
 background monitoring engine that keeps the Sidebar and Mini-Monitor running while the window is closed.
@@ -218,6 +231,8 @@ reserving screen space or taking mouse input.
 
 ## Windows Studio
 
+![Windows Studio](docs/images/windows-studio-hub.jpg)
+
 ### Appearance & Themes
 - **Theme Manager:** the BIB and BIB3 theme families (theme application is Windows 11 only), theme patch check and repair.
 - **Wallpaper Manager:** Anubis / AnkhCore wallpapers, shuffle and interval setting.
@@ -228,6 +243,14 @@ reserving screen space or taking mouse input.
 [Windhawk](https://windhawk.net) is integrated as a tool managed through AnkhCore: mods are listed in
 collapsible categories, with per-mod settings and staged application. No automatic Windhawk update and
 no extra Windhawk shortcuts.
+
+**Magic Mods** - every mod, grouped by category, toggled on or off from one page:
+
+![Magic Mods](docs/images/magic-mods.jpg)
+
+**Explorer Context Menu Classic** in action - the classic right-click menu, no Shift or "Show more options":
+
+![Classic right-click context menu](docs/images/context-menu-classic.png)
 
 Documented mod catalog (31):
 Anubis - Windows Animations · Icon Resource Redirect · Explorer Reveal Glow · Translucent Windows ·
@@ -257,6 +280,15 @@ Setup detects the Windows 10 release (1607 through 22H2) and installs a matching
 remote registry, Media Player network sharing). Each tweak describes what it changes, and every change can be undone.
 
 ## Optimize & Repair
+
+![Optimize & Repair](docs/images/optimize-repair-hub.jpg)
+
+![System tools and Health and care](docs/images/optimize-repair-tools.jpg)
+
+**Utilities** - ten file and system tools (organize, rename, find duplicates, compare, analyze space,
+unlock, permissions, pictures, file details and archives):
+
+![Utilities](docs/images/utilities.jpg)
 
 ### System Care (Smart scan)
 One **read-only** scan for:
@@ -288,6 +320,10 @@ rules and Restore. Critical and security processes are protected.
 
 ## Apps Manager
 
+![Apps Manager](docs/images/apps-manager.jpg)
+
+![Apps Manager, live stats](docs/images/apps-manager-updates.jpg)
+
 - **Installed Apps** and **Built-in / Store Apps** inventories.
 - **Uninstall Manager:** select several programs and run each program's own uninstaller one after another, clean supported leftovers, use a recovery folder, and Undo recoverable cleanup.
 - **App Updates** (a private UniGetUI session, separate from Windows Update): Update All or one by one, create a recovery point first, verify afterwards, cancel between programs, Skip this version, Always skip, Restore skip settings.
@@ -311,6 +347,15 @@ glow, motion and battery behavior.
 - Acrylic / frosted use Windows 11 22H2 or later; older Windows versions get a simulated wallpaper glass.
 - Solid is used when transparency is disabled, high contrast is on, or Battery Saver requires it.
 - Clear Glass makes the window itself see-through and applies a light wallpaper blur inside cards.
+
+That same acrylic material carries over to system dialogs, such as a file-copy progress window:
+
+![Acrylic blur on a file-copy dialog](docs/images/file-copy-acrylic.jpg)
+
+### About
+Version, update check, and links to the developer, support and GitHub - reachable from Quick Orbit too:
+
+![About page](docs/images/about.jpg)
 
 ## Installer
 
