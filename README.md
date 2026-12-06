@@ -162,9 +162,10 @@ the theme applied to the Start menu, File Explorer and the quick settings flyout
 Dashboard · Monitor · Sidebar · Windows Studio · Tweaks · Optimize & Repair · Apps Manager ·
 Recovery · Activity · About. The Settings button opens the configuration categories.
 
-**Quick Orbit** - a customizable radial menu around the cursor jumps straight to any page:
+Every page carries its own radial shortcut wheel around the live CPU/GPU dial - hover it to jump
+straight to another page:
 
-![Quick Orbit radial navigation](docs/images/quick-orbit-nav.jpg)
+![The in-app radial navigation wheel](docs/images/quick-orbit-nav.jpg)
 
 ## Dashboard
 
@@ -247,6 +248,21 @@ no extra Windhawk shortcuts.
 **Magic Mods** - every mod, grouped by category, toggled on or off from one page:
 
 ![Magic Mods](docs/images/magic-mods.jpg)
+
+**Quick Orbit** - a customizable radial command center that opens around the cursor on the desktop,
+with quick actions (Snip to Clipboard, Copy, Paste, Calculator, Process Hunter, Active Window, Show
+Desktop, File Explorer and more):
+
+![Quick Orbit opening on the desktop](docs/images/quick-orbit.gif)
+
+Its own settings page controls the wheel's geometry, colors, actions and triggers:
+
+![Quick Orbit settings](docs/images/quick-orbit-settings.jpg)
+
+**Context Profiles** - gaming, development, content creation, maintenance and silent work profiles,
+switched by hand or automatically:
+
+![Context Profiles](docs/images/context-profiles.jpg)
 
 **Explorer Context Menu Classic** in action - the classic right-click menu, no Shift or "Show more options":
 
