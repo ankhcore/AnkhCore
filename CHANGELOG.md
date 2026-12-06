@@ -2,24 +2,46 @@
 
 All notable changes to AnkhCore Control Center.
 
-## 4.0.2.0 Beta
+## AnkhCore 4.0.2.0 Beta
 
-### Anubis AI
-- Voice replies no longer stop mid-sentence: a reply trimmed for the card now closes with a short spoken line
-  instead of just cutting off, and a reply containing "..." or an ellipsis character no longer makes the speech
-  model trail off and stop generating audio partway through.
-- In "Always" voice mode, Anubis now speaks proactive notifications too (a finished scan, a recovered
-  temperature...), not only direct chat replies.
-- Egyptian terms of address ("يا ريس", "يا هندسة", "يا نجم"...) are now picked contextually and never repeat from
-  one reply to the next, instead of the same word every time.
+> **Status.** AnkhCore is now **feature-complete**. It keeps the Beta label only because we are waiting for reports from real users on real PCs before calling a release Stable. The **Anubis-ai assistant is still under development**: it works today, but its understanding, voice and microphone input are still growing.
 
-### Windhawk
-- New mod: Classic Context Menu, restores the full Windows right-click menu instead of the shortened Windows 11
-  one. 31 mods in the package.
+**This release is the difference between 4.0.2.0 and the last published release, 3.2.0.** Versions 3.3 to 4.0.1.3 were never published on their own, so everything they added is listed here.
+
+### New: the Anubis-ai service
+- An assistant with its own page, a Dashboard chat card, small corner cards and a `Ctrl+K` entry, in Egyptian Arabic, Arabic and English. It understands plain speech and slang, and knows every AnkhCore page and all the mods (read from their own source files).
+- **`Ctrl+Alt+A` summons Anubis from anywhere**, without opening AnkhCore: a reply box, command history, mute, copy and "open in AnkhCore".
+- **Microphone:** hold `Ctrl+Alt+A` (or press the microphone button), speak, let go. The recording is held in memory only, sent once to become text, and never saved. A command that would change something is put in the reply box to be read first.
+- **Spoken replies** in Egyptian Arabic (Off / Quick-Summon / Always), using your own Gemini key. Lists, paths and links are shown, not read. `Esc` or mute stops the voice at once. In "Always" mode he also speaks proactive notices (a finished scan, a recovered temperature...).
+- **Works in the background:** mods on and off, mod and app settings (read back and rolled back on failure, with Undo), memory status and freeing, scan, clean (asks first), slow-PC check, screen read. Say "close / minimize / maximize / restore it" or name a program (closing is asked first and only asks the window to close), "why is it slow?", "what is eating the RAM?", "undo", "again".
+- **Watches:** memory, system drive, CPU temperature, hung programs, critical services; Process Hunter, System Detective, Screen Intelligence (UI Automation only, no screenshots, field text never read); one notification queue with priorities and quiet hours.
+- **Nothing is sent until you opt in.** Online use is optional; your own key is stored encrypted for the Windows account; offline, a local command parser still works. Anubis acts only through the same actions the interface offers.
+- Voice replies no longer stop mid-sentence, and Egyptian terms of address are chosen by context and never repeat from one reply to the next.
+
+### Updates and installer
+- **One-press updates:** the update downloads (size, speed, resume), installs, closes AnkhCore and reopens it. No Next buttons and no Windows restart.
+- Every update must be signed with the developer's key and match GitHub's SHA-256; an unsigned or altered release is ignored. If the new version crashes while starting, the previous one is put back.
+- Installing waits while a full-screen game or presentation is in front. Setup keeps your settings, including fan limits, automation and Dashboard choices.
+
+### Dashboard, navigation and look
+- Navigation circle with live readings (movable, resizable, configurable); free widget board with drag, resize, add and remove; Work profiles; full-page search from `Ctrl+K`.
+- Glass cards with a gradient edge and hover glow; card tint and colour; 12/24-hour clock; Sidebar in Start-menu-style glass with its own card opacity and presets; Windhawk page renamed **Magic Mods**.
+
+### Power tools
+- Quick Orbit radial launcher (new actions, smarter paste and copy, theme colours), clipboard history, Quick Bar, context profiles, workspaces, storage radar, startup watchdog, Port Hunter and per-app connections, crash and boot detective, health trends, `.acpreset` bundles, smart rules, mod conflict detector.
+
+### Windhawk mods and icons
+- **31 mods.** New in this release: **Explorer Context Menu Classic** (the full right-click menu, no "Show more options") and **Explorer Reveal Glow**. Dynamic Island backdrop and Anubis capture fixes.
+- Anubis - Windows Animations 6.0 (AnkhCore only); 17 icon themes (`alienware-eclipse` withdrawn, Amy Dark's `explorer.exe` icons are Magnum Dark's, because Windows Defender flagged the old files).
+
+### Fans
+- Optional read-only HWiNFO source, "Watch only" mode, smoother changes, best-match configuration chosen for you (nothing is applied until you press Apply). Not tested on every model.
+
+### Fixed
+- Setup could wipe saved settings during an update; a failed fan read was shown as a made-up percentage; removing or moving a Quick Orbit item could close AnkhCore; "No release found" was shown as an update failure; a confirmation could be drawn inside a minimised window; calling Anubis dropped waiting warning cards.
 
 ### Verification
-- Installer sandbox test, loose and packed packages: 122/125 (3 known, pre-existing icon-asset gaps unrelated
-  to this release: magnum/accessibilitycpl.dll, amy-dark/display.dll, and the cascading "sweet" theme check).
+- Installer sandbox test, loose and packed packages: 122/125 (3 known, pre-existing icon-asset gaps: magnum/accessibilitycpl.dll, amy-dark/display.dll, and the cascading "sweet" theme check).
 - Unit tests: 2761 passed.
 
 ## 4.0.1 Beta
