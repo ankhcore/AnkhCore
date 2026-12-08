@@ -1,6 +1,7 @@
 {
   "enabled": true,
   "platform": "website",
+  "note": "",
   "name": "OpenAI",
   "url": "https://chatgpt.com"
 }
