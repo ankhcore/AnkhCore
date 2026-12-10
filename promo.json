@@ -1,7 +1,28 @@
 {
   "enabled": true,
-  "platform": "website",
-  "note": "Thanx",
+  "platform": "facebook",
   "name": "As3aD",
-  "url": "https://facebook.com/As3aD.Elba7ary"
+  "note": "Thanx",
+  "url": "https://www.facebook.com/As3aD.Elba7ary",
+  "sponsors": [
+    {
+      "name": "As3aD",
+      "note": "Thanx",
+      "links": [
+        { "platform": "facebook", "url": "https://www.facebook.com/As3aD.Elba7ary" },
+        { "platform": "whatsapp", "url": "https://wa.me/as3ad" },
+        { "platform": "website", "url": "https://github.com/ankhcore/AnkhCore" }
+      ]
+    },
+    {
+      "enabled": false,
+      "name": "Second sponsor",
+      "note": "",
+      "links": [
+        { "platform": "website", "url": "https://example.com" },
+        { "platform": "facebook", "url": "https://facebook.com/example" },
+        { "platform": "whatsapp", "url": "https://wa.me/000000000" }
+      ]
+    }
+  ]
 }
