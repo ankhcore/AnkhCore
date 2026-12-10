@@ -1,4 +1,6 @@
 {
+  "_help": "AnkhCore reads this file about every 5 minutes. Each _help line explains the line under it; AnkhCore ignores the _help lines.",
+  "_help_enabled": "enabled: false here hides everything in this file at once.",
   "enabled": true,
   "platform": "website",
   "name": "Support AnkhCore",
@@ -6,8 +8,11 @@
   "url": "https://www.patreon.com/As3aDelbahary",
   "sponsors": [
     {
+      "_help_name": "name: the title shown above the buttons.",
       "name": "Support AnkhCore",
+      "_help_place": "place: header = the top bar, about = the right panel of the About page, anubis = the Follow Anubis part of his profile.",
       "place": "header",
+      "_help_links": "links: up to 4 buttons. platform: facebook, whatsapp, youtube, github, patreon, paypal, instagram, tiktok, telegram, x, email, website. url: the address (https only). tip: the words shown with the mouse on it.",
       "links": [
         {
           "platform": "patreon",
@@ -20,11 +25,15 @@
           "tip": "A one-time donation with PayPal"
         }
       ],
+      "_help_legacy": "legacy: true = shown only by AnkhCore versions before 4.1.0.7. Remove this line (or put false) to show it in new versions too.",
       "legacy": true
     },
     {
+      "_help_name": "name: the title shown above the buttons.",
       "name": "Contact Developer",
+      "_help_place": "place: header = the top bar, about = the right panel of the About page, anubis = the Follow Anubis part of his profile.",
       "place": "header",
+      "_help_links": "links: up to 4 buttons. platform: facebook, whatsapp, youtube, github, patreon, paypal, instagram, tiktok, telegram, x, email, website. url: the address (https only). tip: the words shown with the mouse on it.",
       "links": [
         {
           "platform": "facebook",
@@ -47,13 +56,19 @@
           "tip": "AnkhCore on GitHub"
         }
       ],
+      "_help_legacy": "legacy: true = shown only by AnkhCore versions before 4.1.0.7. Remove this line (or put false) to show it in new versions too.",
       "legacy": true
     },
     {
+      "_help_enabled": "enabled: true = this entry shows, false = it is hidden (change true to false to hide it, false to true to show it).",
       "enabled": false,
+      "_help_name": "name: the title shown above the buttons.",
       "name": "Second sponsor",
+      "_help_note": "note: a short line beside the name (may be empty).",
       "note": "",
+      "_help_place": "place: header = the top bar, about = the right panel of the About page, anubis = the Follow Anubis part of his profile.",
       "place": "about",
+      "_help_links": "links: up to 4 buttons. platform: facebook, whatsapp, youtube, github, patreon, paypal, instagram, tiktok, telegram, x, email, website. url: the address (https only). tip: the words shown with the mouse on it.",
       "links": [
         {
           "platform": "website",
@@ -71,7 +86,29 @@
           "tip": "Message them on WhatsApp"
         }
       ]
+    },
+    {
+      "_help_enabled": "enabled: true = this entry shows, false = it is hidden (change true to false to hide it, false to true to show it).",
+      "enabled": false,
+      "_help_name": "name: the title shown above the buttons.",
+      "name": "Anubis",
+      "_help_note": "note: a short line beside the name (may be empty).",
+      "note": "",
+      "_help_place": "place: header = the top bar, about = the right panel of the About page, anubis = the Follow Anubis part of his profile.",
+      "place": "anubis",
+      "_help_links": "links: up to 4 buttons. platform: facebook, whatsapp, youtube, github, patreon, paypal, instagram, tiktok, telegram, x, email, website. url: the address (https only). tip: the words shown with the mouse on it.",
+      "links": [
+        {
+          "platform": "facebook",
+          "url": "https://facebook.com/example",
+          "tip": "Anubis on Facebook"
+        },
+        {
+          "platform": "facebook",
+          "url": "https://facebook.com/groups/example",
+          "tip": "The Anubis group"
+        }
+      ]
     }
-  ],
-  "_help": "4.1.0.7+: \"place\": \"header\" or \"about\" (default about). \"legacy\": true = shown only by versions before 4.1.0.7 (the new header already has YouTube, GitHub and Support)."
+  ]
 }
