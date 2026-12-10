@@ -1,29 +1,49 @@
 {
   "enabled": true,
-  "platform": "facebook",
-  "name": "Contact Developer",
+  "platform": "website",
+  "name": "Support AnkhCore",
   "note": "",
-  "url": "https://www.facebook.com/As3aD.Elba7ary",
+  "url": "https://www.patreon.com/As3aDelbahary",
   "sponsors": [
     {
+      "name": "Support AnkhCore",
+      "place": "header",
+      "links": [
+        {
+          "platform": "patreon",
+          "url": "https://www.patreon.com/As3aDelbahary",
+          "tip": "Support AnkhCore monthly on Patreon"
+        },
+        {
+          "platform": "paypal",
+          "url": "https://www.paypal.com/paypalme/as3adelbahary",
+          "tip": "A one-time donation with PayPal"
+        }
+      ]
+    },
+    {
       "name": "Contact Developer",
-      "note": "",
+      "place": "header",
       "links": [
         {
           "platform": "facebook",
-          "url": "https://www.facebook.com/As3aD.Elba7ary"
+          "url": "https://www.facebook.com/As3aD.Elba7ary",
+          "tip": "The developer on Facebook"
         },
         {
           "platform": "facebook",
-          "url": "https://www.facebook.com/AnkhCore.Pts"
+          "url": "https://www.facebook.com/AnkhCore.Pts",
+          "tip": "AnkhCore's Facebook page"
         },
         {
           "platform": "whatsapp",
-          "url": "https://wa.me/as3ad"
+          "url": "https://wa.me/as3ad",
+          "tip": "Message the developer on WhatsApp"
         },
         {
-          "platform": "website",
-          "url": "https://github.com/ankhcore/AnkhCore"
+          "platform": "github",
+          "url": "https://github.com/ankhcore/AnkhCore",
+          "tip": "AnkhCore on GitHub"
         }
       ]
     },
@@ -31,18 +51,22 @@
       "enabled": false,
       "name": "Second sponsor",
       "note": "",
+      "place": "header",
       "links": [
         {
           "platform": "website",
-          "url": "https://example.com"
+          "url": "https://example.com",
+          "tip": "Their website"
         },
         {
           "platform": "facebook",
-          "url": "https://facebook.com/example"
+          "url": "https://facebook.com/example",
+          "tip": "Their Facebook page"
         },
         {
           "platform": "whatsapp",
-          "url": "https://wa.me/000000000"
+          "url": "https://wa.me/000000000",
+          "tip": "Message them on WhatsApp"
         }
       ]
     }
