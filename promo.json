@@ -1,17 +1,30 @@
 {
   "enabled": true,
   "platform": "facebook",
-  "name": "As3aD",
-  "note": "Thanx",
+  "name": "Contact Developer",
+  "note": "",
   "url": "https://www.facebook.com/As3aD.Elba7ary",
   "sponsors": [
     {
-      "name": "As3aD",
-      "note": "Thanx",
+      "name": "Contact Developer",
+      "note": "",
       "links": [
-        { "platform": "facebook", "url": "https://www.facebook.com/As3aD.Elba7ary" },
-        { "platform": "whatsapp", "url": "https://wa.me/as3ad" },
-        { "platform": "website", "url": "https://github.com/ankhcore/AnkhCore" }
+        {
+          "platform": "facebook",
+          "url": "https://www.facebook.com/As3aD.Elba7ary"
+        },
+        {
+          "platform": "facebook",
+          "url": "https://www.facebook.com/AnkhCore.Pts"
+        },
+        {
+          "platform": "whatsapp",
+          "url": "https://wa.me/as3ad"
+        },
+        {
+          "platform": "website",
+          "url": "https://github.com/ankhcore/AnkhCore"
+        }
       ]
     },
     {
@@ -19,9 +32,18 @@
       "name": "Second sponsor",
       "note": "",
       "links": [
-        { "platform": "website", "url": "https://example.com" },
-        { "platform": "facebook", "url": "https://facebook.com/example" },
-        { "platform": "whatsapp", "url": "https://wa.me/000000000" }
+        {
+          "platform": "website",
+          "url": "https://example.com"
+        },
+        {
+          "platform": "facebook",
+          "url": "https://facebook.com/example"
+        },
+        {
+          "platform": "whatsapp",
+          "url": "https://wa.me/000000000"
+        }
       ]
     }
   ]
