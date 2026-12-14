@@ -2,6 +2,19 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.1.3 Beta
+
+Changes since 4.6.0.8. Built and tested by code, and the extension files were written into an empty folder. Not yet tried on a second PC.
+
+### Fixed
+- The Thoth browser extension installs again. Its files could not be written because of the new icons, so Install did nothing and Load unpacked reported an error.
+- After adding an API key, Anubis asks to allow online answers if they are not on yet. Without that the key was saved but the voice kept asking for one.
+
+### Anubis
+- Settings is also beside the chat buttons.
+- The key rows follow your choice: Gemini, Groq, or both on Automatic.
+- With the program in English, these settings show English text.
+
 ## AnkhCore 4.6.0.8 Beta
 
 Changes since 4.6.0.7. Built and tested by code; replies were spoken through the shared server from one PC. Not yet tried: sharing between two devices.
