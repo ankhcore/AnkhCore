@@ -2,6 +2,13 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.0.8 Beta
+
+Changes since 4.6.0.7. Built and tested by code; replies were spoken through the shared server from one PC. Not yet tried: sharing between two devices.
+
+### Anubis settings
+- The Voice tab shows the Google Gemini keys row again beside the voice choice, so keys for Shared keys can be added there.
+
 ## AnkhCore 4.6.0.7 Beta
 
 Changes since 4.5.9.9. Built and tested by code; the server was checked with a fake key only. Not yet tried: sharing with a real key, and hearing a reply spoken through the server. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.
