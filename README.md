@@ -48,7 +48,7 @@ Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.6 Beta
 4. [Installer and updates](#installer-and-updates)
 5. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
 6. [Requirements](#requirements)
-7. [What is new in 4.5.0.6](#what-is-new-in-4500)
+7. [What is new in 4.5.0.6](#what-is-new-in-4506)
 8. [About this repository](#about-this-repository) · [Support](#support-the-project) · [Special thanks](#special-thanks)
 
 ## What AnkhCore is
