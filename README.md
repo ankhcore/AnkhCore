@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.9.9 Beta**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.0.7 Beta**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -161,6 +161,8 @@ share a name and a mascot, not code. *(Still under development.)*
 - **Nothing is sent anywhere until you say yes.** Online use is an explicit opt-in; your own key is stored
   encrypted for your Windows account. Without opt-in, Anubis only understands the offline command set on
   this PC.
+- **Shared keys is the one exception, and only if you switch it on:** your Gemini key is then kept encrypted on the
+  Anubis server and used for other members' spoken replies; nobody is shown it. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.
 
 ### Monitor
 
@@ -465,6 +467,7 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - **No telemetry and no location access.** Logs and support bundles stay on your PC (they may contain folder paths).
 - The sensor helper reads hardware information; fan writes happen only after you confirm a configuration.
 - The assistant sends nothing online until you opt in, and acts only through the same actions the interface offers.
+- Your API keys stay on your PC, unless you switch **Shared keys** on (see above).
 
 ## Requirements
 
@@ -474,6 +477,20 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What is new in 4.6.0.7
+
+### Shared keys (opt-in)
+- A **Shared keys** switch in Anubis settings: people who switch it on use each other's Gemini voice allowance through the Anubis server. It is off until you switch it on and accept what it does.
+- A shared key is checked with Google first, works from one device only, and is removed when you switch off.
+- The settings row counts the keys connected, and the connections drawing has a road for them.
+
+### Anubis
+- The connections drawing is in English.
+- An apology is read by meaning: a refusal, a question or a quoted apology no longer counts.
+- After an insult he offers apology buttons, and you can always write your own.
+
+*Built and tested by code; the server was checked with a fake key only. Not yet tried: sharing with a real key, and hearing a reply spoken through the server. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.*
 
 ## What is new in 4.5.9.9
 
