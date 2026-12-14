@@ -2,6 +2,20 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.0.7 Beta
+
+Changes since 4.5.9.9. Built and tested by code; the server was checked with a fake key only. Not yet tried: sharing with a real key, and hearing a reply spoken through the server. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.
+
+### Shared keys (opt-in)
+- A **Shared keys** switch in Anubis settings: people who switch it on use each other's Gemini voice allowance through the Anubis server. It is off until you switch it on and accept what it does.
+- A shared key is checked with Google first, works from one device only, and is removed when you switch off.
+- The settings row counts the keys connected, and the connections drawing has a road for them.
+
+### Anubis
+- The connections drawing is in English.
+- An apology is read by meaning: a refusal, a question or a quoted apology no longer counts.
+- After an insult he offers apology buttons, and you can always write your own.
+
 ## AnkhCore 4.5.9.9 Beta
 
 Changes since 4.5.8.2. Built and tested by code; the card, the connections window and the snow were checked on a test build picture. Not yet tried on a real PC: the fan and heat guard commands, the voice with several keys, a recorded message, the Jelly shape from the new package, the moving voice bar, the snow falling under the pointer, and the look picture and share code.
