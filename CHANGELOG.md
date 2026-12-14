@@ -2,6 +2,59 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.5.0.6 Beta
+
+127 changes since 4.3.7.9, in one Beta. Items marked as not yet seen live are tested by code and builds only.
+
+### Stability (new mod guard)
+- A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back.
+- The last working set of mods is saved before every change; restore it from Ptah Mods or from `--recovery`.
+- After a new Windows build, mods pause until you turn them back on.
+- Each Explorer mod shows whether it is really loaded; known mod conflicts are pointed out.
+- An icon theme that leaves Explorer unstable is rolled back to the Windows icons.
+- A damaged settings file is completed from the last good copy.
+- A crash leaves a local note and dump, and is mentioned once at the next start. Nothing is sent.
+- Release gate for idle CPU and memory budgets.
+- *The guard has not yet been exercised by a real mod crash or a real Windows feature update.*
+
+### Anubis
+- Much better Egyptian Arabic (200 test phrases with typos), follow-ups such as "close it", choices instead of guesses.
+- Says what an action will change before doing it, then offers to undo it.
+- Step-by-step help for sound, network, slowness, heat and disk space; a local weekly health summary.
+- "Why was the PC slow?" from a short local performance history.
+- New glass notification bar: three transparency levels, three sizes, drag and pin, grouping, history, "stop reminding me", meeting mode.
+- Smoother character animation and clearer state icons.
+
+### Control center
+- Change timeline with result and Undo, saved snapshots, before/after comparison.
+- Component health, file check, repair preview, targeted reset, per-component usage, privacy page, sanitized support report.
+- Setting search with synonyms, favorites, shortcuts, "What is running", effect preview, section restore, restart indicator.
+- Start by goal, release tour, "What's new" card, cancel for cleanup tasks, lower background drawing.
+- Arabic and right-to-left fixes, keyboard and screen-reader support, no clipped buttons from 100% to 200% scaling.
+
+### Modes, themes and mods
+- Profiles for gaming, creation, streaming, cinema, battery, silent and your own, with a before/after comparison and scheduled scans.
+- Eight themes (Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance), theme import and export.
+- Settling snow on the Dashboard buttons, and a more see-through Anubis popup.
+- Frost is now on by default in winter.
+- Installer: one press installs with the recommended settings, and it says in plain steps what will happen.
+- Installer: a check list of the steps while it installs.
+- Installer: leftovers of older versions are cleared in every install mode; personal files stay.
+- Anubis: while a key or the browser link is missing, his button shows the steps and the buttons for them.
+- Safe mod packs (Calm, Egyptian, Performance), Arabic mod descriptions, "stop all", icon theme preview.
+
+### Setup and updates
+- The update is shown before it downloads; low space and locked files are found first; an interrupted update resumes.
+- Multi-component update with rollback, migration that can resume, rebuildable package.
+- The mod engine's "mod tasks in progress" window is no longer shown during setup.
+
+### Components and browser extension
+- PowerToys 0.102.3290.
+- Thoth: the edge light now draws around Facebook cards even without a background picture.
+
+
+Versions 4.0.3 to 4.3.7.9 are described in their release notes; this file continues from here.
+
 ## AnkhCore 4.0.2.0 Beta
 
 > **Status.** AnkhCore is now **feature-complete**. It keeps the Beta label only because we are waiting for reports from real users on real PCs before calling a release Stable. The **Anubis-ai assistant is still under development**: it works today, but its understanding, voice and microphone input are still growing.
