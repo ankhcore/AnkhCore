@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.8 Beta**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.8.2 Beta**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -101,6 +101,30 @@ The **Dashboard** is a free widget board: drag, resize, add and remove cards.
 
 ### Anubis-ai - the built-in assistant
 
+**Anubis 2 is a team, not a single assistant.** You talk to Anubis; he hands the job to the colleague who owns it
+and tells you the name.
+
+| Colleague | What they do |
+|---|---|
+| **Amon** (آمون) | Checks and diagnosis of the PC |
+| **Ptah** (بتاح) | Mods and looks |
+| **Thoth** (تحوت) | The browser extension |
+| **Bastet** (باستت) | The AI built into **Chrome** |
+| **Seshat** (سشات) | The AI built into **Edge** |
+| **Osiris** (أوزوريس) | Temperatures |
+| **Hapi** (حابي) | Fans |
+
+**See how he is connected.** The Anubis button at the top carries three small marks: the screen (your API key and
+the online roads), the cat (**Bastet**, lit when Chrome is connected) and the scroll (**Seshat**, lit when Edge is
+connected). The **Connections** button draws the whole picture: Anubis in the middle, **Chrome → Bastet** and
+**Edge → Seshat** on one side, your keys and the AnkhCore proxy on the other. A lit line works now; a dashed one
+does not.
+
+**To connect them**, open AnkhCore's Browsers page. For Bastet, install AnkhCore Thoth in Chrome. For Seshat,
+press **Set up AI in Edge**: it asks first, closes Edge, switches the feature on (with administrator permission only
+if this PC blocks it) and Edge downloads its model, a few gigabytes, once. What a browser's model can do depends on
+the browser and your hardware, and its Arabic is much weaker than an online key.
+
 **Anubis-ai** is a chat and voice assistant built into the Dashboard, its own Anubis page and a small card you
 can summon from anywhere. It is a separate system from the Anubis window-animation mod further down; they
 share a name and a mascot, not code. *(Still under development.)*
@@ -117,9 +141,9 @@ share a name and a mascot, not code. *(Still under development.)*
   Quick-Summon only, or Always. In Always mode he also speaks up for things worth telling you (a finished
   scan, a temperature back to normal, a cleanup done). Lists, paths and links are shown, not read aloud;
   `Esc` or mute stops the voice at once.
-- **Smart routing, so he always answers something:** your own free Google Gemini key
-  (`aistudio.google.com/apikey`), then a keyless pooled proxy, then a free keyless online fallback, and with no
-  internet at all a fully offline local parser that still understands a wide vocabulary of direct commands.
+- **All roads at once, first answer wins:** your own free keys (Google Gemini at `aistudio.google.com/apikey`,
+  Groq, OpenRouter), the AnkhCore proxy and the browser's own model are asked together; a free keyless service is
+  the last resort, and with no internet at all a local parser still understands many direct commands.
 - **Things you can say:** close / minimize / maximize / restore a window or a named program (closing is asked
   first and only *asks* the window to close; nothing is force-terminated), "why is the PC slow?", "what is
   eating the RAM?", "undo that", "again", clean the RAM, run a scan, open a page, turn a mod on or off or change
@@ -451,9 +475,29 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
 
-## What is new in 4.5.0.8
+## What is new in 4.5.8.2
 
-Everything that changed since 4.0.2.0, the previous version described in this README, in one place. The version-by-version list is in [CHANGELOG.md](https://github.com/ankhcore/AnkhCore/blob/main/CHANGELOG.md). This is a Beta: items marked as not yet seen live are tested by code and builds only. Please report what does not work.
+### Anubis 2 and the browsers
+- Anubis works as a team and names who is answering; **Seshat** (Edge) joins **Bastet** (Chrome).
+- The connections drawing, and Bastet and Seshat marks on the top button.
+- One button sets up Edge's AI; the browser is woken with no window while you use Anubis.
+- Invisible characters that browser models put inside answers are removed.
+- Witty is the default tone.
+- Anubis says who has joined him: Bastet, Seshat, and when your API key is linked for spoken replies.
+- **Three faces** (Gamer, Customization, Work) in the looks page: each arranges the Dashboard and wears its look, after you agree.
+- A short vague complaint gets choices; cleaning temporary files now warns that it cannot be undone; a cancelled
+  request never reports success; keys and tokens are blanked in the local action history.
+
+### Also
+- Thoth has a new blue ankh icon.
+- Readable Office mod 1.2, with a dark page mode *(not yet tried on a real accounting program)*.
+- Settings, Store and Task Manager glass no longer stops the mouse in Task Manager.
+
+*Built and tested by code, and the connections drawing was checked on screen in English. Not yet tried: the Edge setup button, the three faces, the arrival messages and the drawing in Arabic.*
+
+## Since 4.0.2.0
+
+Everything that changed from 4.0.2.0 to 4.5.0.8, in one place. The version-by-version list is in [CHANGELOG.md](https://github.com/ankhcore/AnkhCore/blob/main/CHANGELOG.md). This is a Beta: items marked as not yet seen live are tested by code and builds only. Please report what does not work.
 
 **Once after updating:** restart Windows, then open your browser's extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and press **Reload** on AnkhCore Thoth.
 
