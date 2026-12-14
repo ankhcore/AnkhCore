@@ -2,9 +2,9 @@
 
 All notable changes to AnkhCore Control Center.
 
-## AnkhCore 4.5.0.6 Beta
+## AnkhCore 4.5.0.8 Beta
 
-127 changes since 4.3.7.9, in one Beta. Items marked as not yet seen live are tested by code and builds only.
+Changes since 4.3.7.9. Items marked as not yet seen live are tested by code and builds only.
 
 ### Stability (new mod guard)
 - A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back.
@@ -41,6 +41,8 @@ All notable changes to AnkhCore Control Center.
 - Installer: a check list of the steps while it installs.
 - Installer: leftovers of older versions are cleared in every install mode; personal files stay.
 - Anubis: while a key or the browser link is missing, his button shows the steps and the buttons for them.
+- The taskbar Dock no longer stops after a click (it moved once and then stayed still until the mod was reloaded). Mod 2.0.5.
+- After an in-app update, Anubis no longer reports mods as missing when they are installed under their new names; a full uninstall removes them too.
 - Safe mod packs (Calm, Egyptian, Performance), Arabic mod descriptions, "stop all", icon theme preview.
 
 ### Setup and updates
@@ -52,8 +54,416 @@ All notable changes to AnkhCore Control Center.
 - PowerToys 0.102.3290.
 - Thoth: the edge light now draws around Facebook cards even without a background picture.
 
+## AnkhCore 4.3.7.9 Beta
 
-Versions 4.0.3 to 4.3.7.9 are described in their release notes; this file continues from here.
+This is a Beta with many first editions of new features. Please report what does not work.
+
+### Start and settings
+1. A three-step welcome guide: language, dashboard and motion (reopen it in Settings > Essentials).
+2. A short tour of what is new, in Settings > Updates.
+3. Choose Simple or Full dashboard. Simple warns about high memory and a nearly full drive.
+4. Try a layout for 30 seconds, then keep it or go back.
+5. Recovery mode: `AnkhCore.exe --recovery` resets the look after a backup.
+6. Choose Stable only, or Stable and Beta updates.
+7. More of the app in Arabic, with mirrored buttons (not complete yet).
+
+### Looks and profiles
+8. Eight ready looks: Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance.
+9. Save your look to a file and import it.
+10. Look history in Activity: compare and restore an earlier look.
+11. Profiles for gaming, battery, creative work, streaming, cinema, silence and your own, with a daily schedule.
+12. Command search keeps pinned and recent commands.
+
+### Thoth (browser extension)
+13. Put a tab to sleep, or let idle tabs sleep after a time you choose.
+14. Find duplicate tabs.
+15. Save tab sessions on your PC and open them again.
+16. The edge light sits on its box, and the WhatsApp info page is solid.
+
+### Fixes
+17. Explorer opens with its animation when you double-click on the desktop.
+18. No stray light lines in Explorer.
+19. Full-screen detection no longer treats the plain desktop as a game.
+20. A new install starts with Windows.
+21. The dashboard centre circle returns after an upgrade.
+22. Ptah Mods icons stay inside their card.
+23. The Dynamic Island takes the top back from the taskbar, and retries its blur after start.
+24. A dock animation fault is fixed.
+25. New hieroglyph rain animation in Anubis Window Animations.
+26. The "Anubis watch" card is now **Eye of Horus**.
+27. Safer moving of your mod settings during setup.
+28. Anubis no longer warns that a mod's own process (`windhawk-mod.exe`) stopped responding.
+
+## AnkhCore 4.3.0.7 Beta
+
+58 improvements since 4.2.4.9.
+
+### Anubis answers at once, from your PC
+1. Processor load and temperature.
+2. Graphics load and temperature.
+3. Memory in use.
+4. Free space on the Windows drive.
+5. How long the PC has been on.
+6. Sums, percentages and brackets, in Arabic or English digits.
+7. "What can you do?"
+
+### Anubis in the chat
+8. "اسكت" / "quiet" stops him.
+9. "قول تاني" / "say again".
+10. "انسخ" / "copy".
+11. "اختصر" / "shorter".
+12. "ترجم" / "translate".
+13. Up arrow brings back your last message.
+14. Esc stops speaking or thinking.
+15. Ctrl+L starts a new chat.
+16. The time under every reply.
+17. The characters left, near the limit.
+18. Seconds counted while he thinks.
+19. A Retry button.
+20. Press your own message to change it and send again.
+
+### Faster and smoother
+21. With your own key the online service is asked first.
+22. The quick text model leads.
+23. The voice models that answer in seconds lead.
+24. Five round buttons on the chat card: open, settings, voice on, voice off, play.
+25. Each of them is explained on the Scan circle.
+26. The dashboard badge is gone.
+27. A ring of light leaves the Scan circle when AnkhCore comes to the front.
+28. Cheaper glow drawing.
+29. Text layouts are kept, so a frame takes less than half the time.
+30. Fast animations follow the screen's refresh (about 60 frames a second).
+31. A new install starts with Anubis witty.
+32. A new install starts with him always speaking, in Gemini's voice.
+33. The glass terminal switch moved to the Ptah Mods page.
+34. The "disk space low" alert shows % instead of °C.
+
+### Thoth (تحوت), the browser extension
+35. It has its name: Thoth.
+36. Explain a selection from the right-click menu.
+37. Proofread a selection from the right-click menu.
+38. An "ON" badge while privacy blur is on.
+39. Copy the text of a result.
+40. Word count and reading time on results.
+41. Copy an excerpt.
+42. Save all excerpts as a text file.
+43. Tab search shows the website.
+44. Tab search by keyboard: Enter opens, Esc clears.
+45. Open panels are remembered.
+46. Fixes: a caption can no longer unblur a photo, each blur switch touches its own kind, the WhatsApp background shows, and diagnostics receive their results.
+
+### Ptah Mods
+47. The package now carries the mods and settings as they run on the developer's PC.
+48. Duplicate mods are removed: your settings move to the new copy.
+49. The quick settings tiles light up under the pointer.
+50. Split tiles are one shape, with an outline when on.
+51. Notifications have a lit edge.
+52. The calendar day lights up.
+53. A lit edge on the notification menu.
+54. A lit edge on the Start right-click menu.
+55. A moving ring of cyber colours round the Dynamic Island in the taskbar.
+56. The ring shows charging and low battery.
+57. The ring rests while battery saver is on.
+58. A new install's clock shows seconds, with the date and weekday number under it (an update keeps your own clock settings).
+
+## AnkhCore 4.2.4.9 Beta
+
+31 improvements since 4.2.1.8. Ptah Mods are the same as in 4.2.1.8.
+
+### New look
+1. New dashboard with a large Scan circle in the middle.
+2. The floating navigation circle stays off the dashboard and sits at the top on other pages.
+3. A compact Anubis chat header with a new intro.
+4. A redesigned floating Anubis window, with a reply panel and a separate writing box.
+5. Listen/Stop and Copy under every reply.
+6. The window menu: pin, mute, full chat, profile, new chat. Tab and Enter work in it.
+7. Suggested actions are laid out more clearly.
+8. Settings are grouped by topic, and Anubis has tabs.
+9. Fan Control shows target, applied and measured speed separately.
+10. Ptah: the active count stops the engine, and the mod list has search and a "running only" filter.
+11. Theme gallery with search.
+12. Icon packs show real samples before you apply them.
+13. The browser toolkit can show diagnostics and clear its data.
+
+### Anubis
+14. The browser voice is male.
+15. The browser speaks English only. An Arabic reply without a key is translated on your PC and spoken in English.
+16. Arabic voice needs your own API key: **Gemini for Egyptian, Groq for Saudi**. Add more than one key, from different accounts, so the voice stays steady.
+17. He no longer jumps back into the chat card when you point at the icon row.
+18. A punishment is always said aloud, even with the voice off or without a key.
+19. A new AnkhCore version is always said aloud.
+20. Browser commands (WhatsApp privacy, Facebook light) are understood in your own words.
+
+### Point at it and the circle tells you
+21. Anubis and his API: online or not, which browsers are connected, how many keys.
+22. Bastet (the new cat mark at the top): connected or not, and whether browser AI is ready.
+23. The status lines are written round the circle's edge.
+24. YouTube, GitHub and Support.
+25. Work profiles.
+
+### Fixes and reliability
+26. Browser edge light no longer boxes chat rows; menus and pictures keep their round shape.
+27. "The mod was switched off" appears only after it really was.
+28. Browser connection status can no longer be read half-written.
+29. After a crash, a small note (version and place, no personal data) is kept in the log folder.
+30. A very slow screen frame is noted in the log.
+31. The browser says when a long selection was cut to 6,000 characters.
+
+## AnkhCore 4.2.1.8 Beta
+
+### Anubis
+- **Fixed: he was silent.** An old browser extension is no longer asked to speak or think, and AnkhCore tells you which browser needs a Reload.
+- When no browser makes a sound within a few seconds, or none is available, Windows' own voice speaks (Arabic voice included).
+- Mute and Voice are now two buttons and the chosen one is lit. A new Play button beside the settings gear reads the latest reply.
+- Two small marks under his picture show whether the browser and the AI are connected.
+
+### Dashboard
+- **Magic Mods is now Ptah Mods**, with a new icon for every mod.
+- Fixed: the circles around Scan kept replaying their entrance while AnkhCore was in the background.
+- Snow settles along the top of the buttons so icons and words stay readable, in three different shapes.
+
+### Browser extension 0.8.1
+- Edge light lines are twice as wide, with a new "Edge light lines" choice in AnkhCore (Thin, Normal, Thick, Very thick).
+
+### Updating
+- The Update button is now at the top, in the middle, above the change log.
+
+## AnkhCore 4.2.1.7 Beta
+
+### Dashboard and app
+- When you are not using the Dashboard, the circle says "Ready" and the icons around it stand still.
+- Smoother animation timing (less stutter).
+- One snow drift on the pill buttons instead of repeated clumps.
+- A damaged settings file no longer resets everything: the readable settings are recovered.
+- Appearance page: "Light" effects for slower PCs, and a switch to stop the automatic lightening.
+
+### Anubis and Bastet
+- Chrome running, bridge connection and model readiness are tracked separately and checked regularly.
+- Optional priority for Bastet, with an independent fallback for text and voice.
+- A replaced or stopped request is cancelled, and late replies are not shown.
+- If the voice stops half way, the other browser continues from the first unfinished part.
+- The log records the time to first text and first sound.
+
+### Browser extension 0.8.0
+- Edge light: distance, strength and thickness per site, preview before applying, correct at any zoom, smoother, clipped under menus.
+- Theme editor with save, import and export; clearer secondary text.
+- Per-site exceptions for dark mode, and a schedule for dark mode or screen privacy.
+- Screen privacy mode for WhatsApp and Facebook; blurred items can be revealed with the keyboard.
+- Simple page reader with Arabic support, saved snippets, and search in open tabs.
+- Summarise or translate selected text with the browser's local model.
+- Anubis can turn WhatsApp privacy and the Facebook light on and off.
+
+## AnkhCore 4.2.1.6 Beta
+
+### New
+- **Frost and snow**: the Sidebar freezes like the cards (on by default), snow settles on every raised button (Edit dashboard, the round buttons, the window buttons, Settings, Anubis), new snow fades in smoothly, and it stays on the buttons while you scroll.
+- **Anubis**: the "speaking" pill now sits under the Support button, and his picture, state and the two voice buttons moved into the free space of the Dashboard's button row, so they no longer cover the chat.
+- The mouse light on the edge of cards and buttons is now round and follows the mouse, so the middle of a wide button lights up too.
+- The Dashboard fits the window without scrolling.
+- The Magic Mods circles: the last short row lines up under the row above.
+- The update page shows the whole change log.
+- The installer's agreement now contains the full terms (what you may do, administrator rights, fans and hardware, backups, privacy, third-party services, updates, antivirus, removal, no warranty).
+- New installs start with the author's own look settings.
+
+### Also changed since 4.1.5.6
+- Anubis understands Arabic and Egyptian requests better, asks you when two pages could match instead of guessing, and no longer opens the Dashboard for an unknown page. He keeps your latest message when a conversation gets long, and replies that arrive out of order are still spoken.
+- Safer slowdown handling: effects are reduced only after sustained slow frames. Game Mode and service settings are rolled back or restored correctly when something fails.
+- Smoother frost edges, sharper icons and text on high-DPI screens, better text contrast in every theme, and the file version Windows shows now matches the app.
+- **Fixed (4.1.5.6):** updating from inside the app no longer fails with "AnkhCore is still running". Anubis's "speaking" card no longer stays on screen forever, two Anubis cards no longer overlap, and the light around the Scan circle no longer jumps away from the mouse.
+- **Game Mode** also pauses the Explorer light, window animations, wobbly windows and the mouse trail, and brings them back after the game (can be turned off on the Context profiles page).
+- **Lamp button with three states** (off, on, on with click effects); right-click or hold it for strength, style, click effects and frost.
+- **Refresh button** next to the lamp: refreshes Windows (settings, icons, file types) and restarts Explorer.
+- **Anubis buttons**: stop talking, and read his last reply aloud. He also catches insults however they are written; the first stops the Sidebar and effects, the second stops AnkhCore until you apologise.
+- **Explorer light 1.0.2**: no click effect on the Desktop.
+
+## AnkhCore 4.2.1.5 Beta
+
+### Changed
+- Anubis understands Arabic and Egyptian requests better, asks you when two pages could match instead of guessing, and no longer opens the Dashboard for an unknown page.
+- Anubis keeps your latest message when a conversation gets long.
+- Safer slowdown handling: effects are reduced only after sustained slow frames.
+- Game Mode and service settings are rolled back or restored correctly when something fails.
+- Chat replies that arrive out of order are still spoken while streaming.
+- Smoother frost edges on the dashboard, sharper icons and text on high-DPI screens, and better text contrast in every theme.
+- The file version shown by Windows now matches the version shown in the app.
+
+## AnkhCore 4.1.5.6 Beta
+
+### Fixed
+- **Updating from inside the app failed** with "AnkhCore is still running": the browser toolkit kept starting AnkhCore again as its bridge. The installer now takes the bridge out of the browsers first (AnkhCore puts it back when it starts).
+- Anubis's "speaking" card no longer stays on screen forever when the browser never says it has finished. This also stops the window slowing down while it waited.
+- Two Anubis cards can no longer sit on top of each other.
+- The light around the Scan circle and the cards no longer jumps away from the mouse.
+
+### New
+- **Game Mode** also pauses the Explorer light, the window animations, wobbly windows and the mouse trail, and brings them back after the game. You can turn this off on the Context profiles page (right-click or hold the Game Mode circle).
+- **Lamp button with three states**: off, on, or on with click effects. Right-click or hold it to set the strength, the style, the click effects and the **frost**: where it shows (top bar, cards, Scan circle, Sidebar) and how much.
+- Frost on the desktop Sidebar is off by default, because it is heavy to draw.
+- **Explorer light 1.0.2**: no click effect on the Desktop.
+- **Refresh button** next to the lamp: refreshes Windows (settings, icons, file types) and restarts Explorer.
+- **Anubis**:
+  - Two buttons on his card: stop talking, and read his last reply aloud.
+  - He catches insults however they are written: stretched letters, split or joined words, Franco spellings.
+  - The first insult stops the Sidebar and the effects. The second stops AnkhCore until you apologise.
+- The installer's agreement now explains what AnkhCore is and how it changes Windows. For example, the mods run in the memory of programs through the Ptah engine, and Windows' own files are not changed.
+
+## AnkhCore 4.1.5.5 Beta
+
+### New
+- **Anubis voice**: when a browser with the AnkhCore toolkit is connected, Anubis speaks through it first; otherwise Gemini (with a key). Groq voice is a manual choice. Anubis starts speaking the first sentence before the whole answer is ready.
+- **Game Mode** saves your settings and power plan before it changes anything and puts them back exactly after the game.
+- **Anubis Windows Animations 6.0.1**: new Egyptian emblems and an Egyptian Matrix effect.
+- **Taskbar Dock 2.0.3**: icons no longer shift, and a dragged icon no longer hides behind its neighbour.
+- **Explorer light 1.0.1**: the light stays on the items under the mouse; no more outlines in empty places and no huge ring on click.
+- Browser toolkit 0.7.12.
+
+### Fixed
+- **"Running the wintips-osd mod failed"**: restarting AnkhCore Ptah now waits until every mod host has closed before starting again. This also fixes Ptah sometimes staying stopped (all mods off) after a restart.
+- The installer now says "AnkhCore Ptah" instead of "Windhawk".
+- Speech stops properly when you cancel or ask something new; a failing AI provider waits before it is tried again.
+- Background update status shows correctly; backups check the new file before replacing the old one; restore tells you what could not be restored.
+
+## AnkhCore 4.1.0.8 Beta
+
+### New
+- **Anubis speaks without an API key**: when Edge or Chrome has the AnkhCore toolkit, the browser speaks for him with its own voices (Edge's natural Arabic voices first). Update the toolkit in your browser to 0.7.1.
+- **The lamp controls the light mod too**: its strength (Full, Medium, Low, Off) and its style (AnkhCore, Pharaoh, Cyber, Crystal) now change the light that follows the mouse in Windows, and AnkhCore's colours follow it.
+- **Respect for Anubis**: insulting Anubis gets a warning; a second insult stops AnkhCore and the Ptah engine on this PC until you apologise to him in the chat.
+
+### Fixed
+- The winter frost no longer shows outside the cards on other screens (Windows Studio and the like).
+- The light on the cards no longer jumps to a spot away from the mouse.
+- "Open Chrome" and Bastet open the Chrome profile that has the toolkit, not Chrome's profile picker.
+- WhatsApp: the messages now pass under the see-through header.
+
+## AnkhCore 4.1.0.7 Beta
+
+### New
+- **Anubis profile**: press his face to see who he is, who made him, how he is connected (API, browser or both) and which model he uses, with his contact buttons.
+- **Anubis is always visible**: while he listens, speaks or thinks, a small bar shows it on every page, with a stop button.
+- **A better Anubis window**: live microphone bars, the words he heard ("سمعتك"), thinking dots, and a new order replaces the one still running.
+- **Bastet**: a third way to connect the browser AI. She keeps Chrome running quietly in the background (no window), so Anubis's bridge to the browser AI is always ready.
+- **Lamp button** next to "Edit dashboard": click to turn the light on the cards off (faster on a slow PC). Right-click or hold for Full / Medium / Low light and a style (AnkhCore ice, Pharaoh gold, Cyber neon, Crystal).
+- **AnkhCore's colours follow the light mod**: Cyber in the mod gives Cyber colours here too (you can switch this off in the lamp menu).
+- **Home, Back and Forward** under the top-left menu; Home starts the way again.
+- **Mouse Orbit**: the middle mouse button by default, several shortcuts, and it does not open over the taskbar.
+- **About page**: the update box sits in the logo card; the developer's links on one side, sponsors on the other.
+- **Header**: YouTube, GitHub and a Support menu.
+- **Browser toolkit**: choose Automatic, Manual or Bastet, and see for each browser if the toolkit is connected.
+- **Apps updater** closes the app it is updating first, so the update installs safely.
+- **Dynamic Island**: the small island shows AnkhCore's live numbers (CPU, GPU, RAM, temperatures, network).
+- **High-performance graphics** switch.
+
+### Improved
+- Winter frost on the Dashboard: soft joins between the pieces. It shows only from December to February and goes away by itself.
+- The page now scrolls under the header up to the top of the window.
+- The light on the cards and the icons glides smoothly instead of jumping.
+- The lit lines around the Scan circle glow.
+- Live telemetry: an empty spot in the last row is filled with more readings.
+- Anubis no longer waits forever for the browser AI (12 seconds at most).
+- Browser AI: each browser has its own status, and "Open Chrome" shows when Chrome is installed.
+- WhatsApp: rounded light on the chat rows, a smoother light, a see-through header, and reactions stay visible when messages are blurred.
+
+## AnkhCore 4.1.0.6 Beta
+
+- Smoother window: the Dashboard animations (Scan ring, Anubis) run at their full speed again, and the frost is no longer redrawn every frame.
+- Winter frost: the ice now grows in from the card edges as connected crystals, thinning toward the middle.
+- Updates are found by themselves: AnkhCore checks shortly after it starts and every 30 minutes, even while something else is running, and tells you (in the window, from the tray, and through Anubis) with an Update now button.
+- The header shows a Contact Developer button with its links, and sponsors under it.
+
+## AnkhCore 4.1.0.5 Beta
+
+- New installer: components as cards, an Effects page (switch off any mod or animation), an Icons page (Amy Dark by default, look inside any pack before installing), and an agreement page that says what AnkhCore does (Copy, or ask Gemini to explain it).
+- The As3aD theme is checked after it is applied at sign-in, and AnkhCore tells you the result.
+- Browser toolkit is now set from AnkhCore (Browsers page). WhatsApp: themes, glass menus, blur behind the messages, blur for pictures, and an AnkhCore button with quick replies, scheduled messages, export and statistics. Gmail menus are dark and glass.
+- Anubis: understands more without internet (topic rooms, typing mistakes), shows his notices offline, can think with the AI built into Chrome or Edge, and stops Mouse Trail when the graphics card is overloaded. He warns you when a mod crashes a program.
+- Dashboard: the circles around Scan open topics with a Back circle; Scan shows a reading every few seconds.
+- Mouse Trail has levels (hold its circle): Ultra, High, Medium (default), Low.
+- Explorer light: the click ring starts where you click, and the title bar no longer lights up.
+
+## AnkhCore 4.1.0.4 Beta
+
+- Browser toolkit (WhatsApp, Facebook, dark mode) from Appearance.
+- Glass terminal switch: CMD and PowerShell in Windows Terminal; tab row and Terminal left out of Translucent Windows.
+- Readable Office 1.1 (type your program's name in its settings) and fixed mod ids.
+- Setup is now one file: it downloads the packs it needs, checks them against a signed list, and removes an old Windhawk by itself (folders kept as .old, registry saved). Remove-Windhawk.cmd does the same by hand.
+- Updating from inside the program closes AnkhCore, installs and opens it again.
+
+## AnkhCore 4.1.0.3 Beta
+
+### New
+
+- **Game Mode:** press the game button to turn it on, press again to go back. It closes the Sidebar and heavy background programs, pauses background services, uses High performance and silences pop-ups, then restores them. Choose programs to keep open on the Context profiles page. Save your work first.
+- **Header link:** a button beside search for featured pages.
+- **Glass for Settings, Microsoft Store and Task Manager**, and an updated Translucent Windows mod.
+
+### Improved
+
+- **Shortcuts:** CPU and memory readings open the Process Manager, and slow-PC findings open the page that fixes them.
+- **Mod previews** stay inside the scan circle.
+
+## AnkhCore 4.1.0.2 Beta
+
+### New
+
+- **Readable Excel:** a new mod keeps Excel and Access rows readable under a dark theme, with an on/off button under Appearance.
+- **Mod previews:** rest the mouse on a Magic Mod and the scan circle shows what it does.
+- **Several Gemini and Groq keys:** add more than one, and Anubis moves on to the next when one fails.
+
+### Fixed
+
+- **In-app update:** AnkhCore opens again after updating, and the updated mods are applied.
+- **CPU temperature and fans** retry when the sensor helper is not ready after an update.
+- **CPU heat guard** keeps working in the background.
+- **Sidebar** is rebuilt after Explorer restarts.
+- **Explorer Reveal Glow:** fixes the square shadows over the light.
+- **Anubis errors** no longer blame the internet when the service refused the request.
+
+### Improved
+
+- **Mouse light:** softer, picked up from farther away, fades out more gently, and lights the outer ring too.
+- **Fan control:** when profiles match your PC, only those are listed, and Apply works from the list.
+- **Anubis:** services that just failed are tried last; the OpenAI and ElevenLabs key rows are gone.
+
+## AnkhCore 4.1.0.1 Beta
+
+### Fixed
+
+- **Scan stuck near 96%:** the update checks now have their own share of the progress bar, and the scan circle shows the current step.
+- **Dashboard:** the Anubis chat box and its suggestion buttons no longer slide under the scan circle.
+- **Explorer Reveal Glow:** no more dark squares around menus and tooltips.
+- **Theme and wallpaper:** applying the AnkhCore theme no longer fails because of a wallpaper file name, and the wallpaper slideshow is detected correctly.
+- **Cursors:** a new install applies the AnkhCore pointers even if a custom scheme was already set.
+- **Setup:** an icon theme folder without its theme file is skipped.
+- **Anubis shortcut and Listen:** the shortcut is on by default, and Listen now explains when it needs your own API key.
+- **Groq voice:** moved to Groq's Orpheus voices (the old model was shut down). Groq may ask you to accept the model's terms in its console first.
+- **Anubis no longer reports AnkhCore's own files.**
+
+### Improved
+
+- **Process Hunter:** reads the window under the mouse and answers in the Anubis card without opening AnkhCore. A new report replaces the old one in the open card.
+- **Mouse light:** cards fade out smoothly, and the scan circle catches the light.
+- **Window buttons:** new round glass minimize, maximize and close buttons.
+- **CPU heat guard:** on by default at 85°C if you never changed it.
+- **Explorer light controls:** colour preset, click shape and edge strength under Appearance.
+- **Defaults for new installs:** new Sidebar look and Quick Orbit layout.
+
+## AnkhCore 4.1.0.0 Beta
+
+- AnkhCore Ptah: AnkhCore's own mod engine (built on the Windhawk engine, GPL-3.0, https://github.com/ramensoftware/windhawk). If Windhawk is installed, Setup asks to remove it first and keeps your mod settings.
+- Much smaller download: icon themes, PowerToys and the Windows 10 After Dark theme are downloaded when needed.
+- The desktop sidebar comes back after Explorer restarts.
+- Buttons and the scan circle catch the mouse light.
+- Mod fixes: Explorer reveal glow, Dynamic Island after startup, taskbar animation, acrylic blur, wobbly windows.
+- magnum and amy-dark icon themes install correctly.
+
+## AnkhCore 4.0.3.6 to 4.0.3.10 Beta
+
+- Anubis answers aloud from the floating reply card and from the Dashboard card; a Listen button on reply toasts; greetings that change.
+- Better text routing and neural voice with several providers and fallbacks; full replies are read; voice and key settings on his card.
+- Winter frost and snowflakes, previews of the tools inside the Scan circle, and Magic Mods icons that tell mods apart.
+- Self-update runs the installer silently. Release builds always carry the Beta channel, so the app finds its own updates.
+- Applying an icon theme no longer fails when its mod source file is missing or the theme is locked by Explorer.
 
 ## AnkhCore 4.0.2.0 Beta
 
