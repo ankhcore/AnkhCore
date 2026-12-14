@@ -2,6 +2,34 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.5.9.9 Beta
+
+Changes since 4.5.8.2. Built and tested by code; the card, the connections window and the snow were checked on a test build picture. Not yet tried on a real PC: the fan and heat guard commands, the voice with several keys, a recorded message, the Jelly shape from the new package, the moving voice bar, the snow falling under the pointer, and the look picture and share code.
+
+### Anubis
+- His replies and notices follow the language you type in, so an Arabic user gets Arabic.
+- Fan speed by command: ask him to read it or change it. He applies only a configuration that matches this device or one you chose; otherwise he says so and offers the fan page.
+- Processor heat guard by command: on, off, or a limit from 70 to 90 °C.
+- With a key of your own, only your key answers; AnkhCore's proxy is used when you have none or it fails.
+- With several Google keys, each model is now asked with every key before a slower voice model is used.
+- "احا" is ordinary Egyptian slang to him, not an insult.
+- Recording a voice message answers in seconds again: the retired voice model was replaced and one time limit covers all keys.
+- The connections drawing opens in a window from his picture on the title bar.
+- His notification card shows his name in hieroglyphs, and the voice bar moves while he speaks.
+
+### Mods
+- Wobbly Windows 0.115.4.3: a new **Jelly** shape and a larger deformation range.
+
+### Dashboard
+- Snow gathers on the cards, and the pointer knocks it to the card below and then to the floor.
+- The pile at the bottom has a smooth edge instead of blocks.
+
+### Looks
+- Export a picture of your look, and share or receive it as a short code.
+
+### Safety
+- A list of mods that break a Windows build can switch them off. It is used only when signed with AnkhCore's key.
+
 ## AnkhCore 4.5.8.2 Beta
 
 Changes since 4.5.0.8. Built and tested by code; not installed and not all seen on screen.
