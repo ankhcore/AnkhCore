@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.6 Beta**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.8 Beta**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -48,7 +48,7 @@ Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.6 Beta
 4. [Installer and updates](#installer-and-updates)
 5. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
 6. [Requirements](#requirements)
-7. [What is new in 4.5.0.6](#what-is-new-in-4506)
+7. [What is new in 4.5.0.8](#what-is-new-in-4508)
 8. [About this repository](#about-this-repository) · [Support](#support-the-project) · [Special thanks](#special-thanks)
 
 ## What AnkhCore is
@@ -451,57 +451,85 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
 
-## What is new in 4.5.0.6
+## What is new in 4.5.0.8
 
-127 changes since 4.3.7.9, in one Beta. Items marked as not yet seen live are tested by code and builds only.
+Everything that changed since 4.0.2.0, the previous version described in this README, in one place. The version-by-version list is in [CHANGELOG.md](https://github.com/ankhcore/AnkhCore/blob/main/CHANGELOG.md). This is a Beta: items marked as not yet seen live are tested by code and builds only. Please report what does not work.
 
-### Stability (new mod guard)
-- A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back.
-- The last working set of mods is saved before every change; restore it from Ptah Mods or from `--recovery`.
-- After a new Windows build, mods pause until you turn them back on.
-- Each Explorer mod shows whether it is really loaded; known mod conflicts are pointed out.
-- An icon theme that leaves Explorer unstable is rolled back to the Windows icons.
-- A damaged settings file is completed from the last good copy.
-- A crash leaves a local note and dump, and is mentioned once at the next start. Nothing is sent.
-- Release gate for idle CPU and memory budgets.
-- *The guard has not yet been exercised by a real mod crash or a real Windows feature update.*
+**Once after updating:** restart Windows, then open your browser's extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and press **Reload** on AnkhCore Thoth.
+
+### Fixed in this version
+- The taskbar Dock no longer stops after a click (it moved once and then stayed still until the mod was reloaded). Dock 2.0.5.
+- After an in-app update, Anubis no longer reports mods as missing when they are installed under their new names, and a full uninstall removes them too.
+
+### Ptah, the mod engine
+- AnkhCore now has its own mod engine, **AnkhCore Ptah** (built on the Windhawk engine, GPL-3.0). Setup removes an installed Windhawk after asking, and keeps your mod settings.
+- **Magic Mods is now Ptah Mods**, with a new icon for every mod, search, a "running only" filter, a preview of what a mod does, and an active count that stops the engine.
+- Each Explorer mod shows whether it is really loaded, and known conflicts are pointed out.
+- A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back. The last working set is saved before every change and can be restored, also from `AnkhCore.exe --recovery`.
+- After a new Windows build, mods pause until you turn them back on. *(The guard has not yet been exercised by a real mod crash or a real Windows feature update.)*
+- Safe mod packs (Calm, Egyptian, Performance), mod descriptions in Arabic, and "stop all".
+- Restarting Ptah waits for every mod host to close first, which fixes "Running the wintips-osd mod failed" and Ptah staying stopped.
+- Duplicate mods are removed and your settings move to the new copy.
+
+### Mods
+- **New:** Readable Excel and Office, glass for Settings, Microsoft Store and Task Manager, updated Translucent Windows, a glass terminal switch for CMD and PowerShell.
+- **Taskbar Dock 2.0.5:** icons no longer shift or hide while dragging.
+- **Anubis Windows Animations 6.0.3:** Egyptian emblems, an Egyptian Matrix effect and hieroglyph rain.
+- **Explorer light 1.0.2 and later:** the light stays on the items under the mouse, no dark squares around menus, no click effect on the Desktop.
+- **Dynamic Island:** AnkhCore's live numbers, a moving ring of colours that also shows charging and low battery, and it takes the top back from the taskbar.
+- Lit edges on notifications, quick settings, the calendar and the Start right-click menu.
+- Explorer opens with its animation from a desktop double-click, and full-screen detection no longer treats the plain desktop as a game.
 
 ### Anubis
-- Much better Egyptian Arabic (200 test phrases with typos), follow-ups such as "close it", choices instead of guesses.
+- Far better understanding of Arabic and Egyptian, including typing mistakes; he asks when two things could be meant instead of guessing, follows up ("close it"), and keeps your latest message in long talks.
+- Answers at once from your PC: processor, graphics, memory, free space, uptime, sums and percentages, and "what can you do?".
 - Says what an action will change before doing it, then offers to undo it.
-- Step-by-step help for sound, network, slowness, heat and disk space; a local weekly health summary.
-- "Why was the PC slow?" from a short local performance history.
-- New glass notification bar: three transparency levels, three sizes, drag and pin, grouping, history, "stop reminding me", meeting mode.
-- Smoother character animation and clearer state icons.
+- Step-by-step help for sound, network, slowness, heat and disk space, "why was the PC slow?", and a local weekly health summary.
+- In the chat: stop, say again, copy, shorter, translate, Retry, edit and resend a message, Up arrow for your last message, Esc to stop, Ctrl+L for a new chat, time under every reply.
+- A redesigned floating window with a reply panel and a writing box, Listen and Copy under every reply, a profile card, and a bar that shows when he listens, thinks or speaks.
+- **A new notification bar:** three transparency levels, three sizes, drag and pin, grouping, history, "stop reminding me" and meeting mode.
+- **Voice:** with a browser running AnkhCore Thoth he speaks without a key (English); an Arabic voice needs your own key (Gemini for Egyptian, Groq for Saudi). Several keys can be added and he moves to the next when one fails.
+- Three ways to connect: your API key, the AI built into Chrome or Edge, or **Bastet**, who keeps Chrome ready in the background.
+- While a key or the browser link is missing, his button shows the steps and the buttons for them.
+- Insults: the first one stops the Sidebar and the effects, the second stops AnkhCore until you apologise.
 
-### Control center
-- Change timeline with result and Undo, saved snapshots, before/after comparison.
-- Component health, file check, repair preview, targeted reset, per-component usage, privacy page, sanitized support report.
-- Setting search with synonyms, favorites, shortcuts, "What is running", effect preview, section restore, restart indicator.
-- Start by goal, release tour, "What's new" card, cancel for cleanup tasks, lower background drawing.
-- Arabic and right-to-left fixes, keyboard and screen-reader support, no clipped buttons from 100% to 200% scaling.
+### Dashboard and app
+- A new dashboard with a large Scan circle, topic circles around it, live readings while scanning, and a Simple or Full choice.
+- A compact Anubis chat header, the **Eye of Horus** watch card, shortcuts from CPU and memory readings to the Process Manager, and from "slow PC" findings to the page that fixes them.
+- Change timeline with result and Undo, saved snapshots and before/after comparison.
+- Component health, file check, repair preview, targeted reset, per-component usage, a privacy page and a sanitized support report.
+- Setting search with synonyms, favorites, shortcuts, "What is running", effect preview, section restore and a restart indicator.
+- Start by goal, a welcome guide, a release tour and a "What's new" card. **Home, Back and Forward** under the menu.
+- Trying a layout for 30 seconds, then keeping it or going back. Cancel for cleanup tasks.
+- More of the app in Arabic with mirrored layout (not complete yet), keyboard and screen reader support, no clipped buttons from 100% to 200% scaling.
+- Fan Control shows target, applied and measured speed separately. The CPU heat guard is on by default at 85°C.
+- A damaged settings file is recovered instead of resetting everything; a crash leaves a local note that is mentioned once. Nothing is sent.
 
-### Modes, themes and mods
-- Profiles for gaming, creation, streaming, cinema, battery, silent and your own, with a before/after comparison and scheduled scans.
-- Eight themes (Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance), theme import and export.
-- Settling snow on the Dashboard buttons, and a more see-through Anubis popup.
-- Frost is now on by default in winter.
-- Installer: one press installs with the recommended settings, and it says in plain steps what will happen.
-- Installer: a check list of the steps while it installs.
-- Installer: leftovers of older versions are cleared in every install mode; personal files stay.
-- Anubis: while a key or the browser link is missing, his button shows the steps and the buttons for them.
-- Safe mod packs (Calm, Egyptian, Performance), Arabic mod descriptions, "stop all", icon theme preview.
+### Looks and performance
+- Eight looks (Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance), saved to a file, imported, and compared in history.
+- **Lamp button:** off, on, or on with click effects; strength, style, and it drives the Explorer light too. A **Refresh** button refreshes Windows and restarts Explorer.
+- **Winter frost and snow** (December to February, on by default): ice grows from card edges and snow settles on the buttons.
+- Smoother animation, cheaper drawing, sharper text on high-DPI screens, lower background use, a "Light" effects option for slower PCs.
+- A theme gallery with search, icon packs with real samples before applying, and an icon theme that leaves Explorer unstable is rolled back.
+
+### Game Mode and profiles
+- One button: closes the Sidebar and heavy background programs, pauses background services and effects, uses High performance, silences pop-ups, and restores everything exactly afterwards.
+- Profiles for gaming, creation, streaming, cinema, battery, silence and your own, with a daily schedule and a before/after comparison.
+
+### Thoth (تحوت), the browser extension
+- WhatsApp and Facebook themes, glass menus and edge light (with distance, strength, thickness and preview), dark mode with exceptions and a schedule.
+- Screen privacy mode, quick replies, scheduled messages, export and statistics for WhatsApp; dark glass menus in Gmail.
+- Page reader with Arabic support, saved snippets and excerpts, explain or proofread a selection, translate or summarise with the browser's own model.
+- Tabs: search, sleep, find duplicates, save sessions.
+- The edge light now draws around Facebook cards even without a background picture. *(Not yet seen live on Facebook in this build.)*
 
 ### Setup and updates
-- The update is shown before it downloads; low space and locked files are found first; an interrupted update resumes.
-- Multi-component update with rollback, migration that can resume, rebuildable package.
-- The mod engine's "mod tasks in progress" window is no longer shown during setup.
-
-### Components and browser extension
+- Setup is one file that downloads what it needs and checks it against a signed list; icon themes, PowerToys and After Dark download only when needed.
+- One press installs the recommended settings, the plan is said in plain steps, a check list shows progress, and leftovers of older versions are cleared while your files stay.
+- Effects, icons and agreement pages: switch off any mod or animation, look inside icon packs, read the full terms.
+- The update is shown before it downloads, low space and locked files are found first, an interrupted update resumes, and a failed one rolls back.
+- AnkhCore checks for updates by itself and updates from inside the app, without the wizard.
 - PowerToys 0.102.3290.
-- Thoth: the edge light now draws around Facebook cards even without a background picture.
-
-The full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## About this repository
 
