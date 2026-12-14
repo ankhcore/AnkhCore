@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.0.7 Beta**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.0.8 Beta**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -477,6 +477,13 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What is new in 4.6.0.8
+
+### Anubis settings
+- The Voice tab shows the Google Gemini keys row again beside the voice choice, so keys for Shared keys can be added there.
+
+*Built and tested by code; replies were spoken through the shared server from one PC. Not yet tried: sharing between two devices.*
 
 ## What is new in 4.6.0.7
 
