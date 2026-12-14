@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.0.2.0**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.5.0.6 Beta**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -48,7 +48,7 @@ Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.0.2.0**
 4. [Installer and updates](#installer-and-updates)
 5. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
 6. [Requirements](#requirements)
-7. [What is new in 4.0.2.0](#what-is-new-in-4020)
+7. [What is new in 4.5.0.6](#what-is-new-in-4500)
 8. [About this repository](#about-this-repository) · [Support](#support-the-project) · [Special thanks](#special-thanks)
 
 ## What AnkhCore is
@@ -59,7 +59,7 @@ AnkhCore replaces a pile of separate tools with one application that looks after
 |---|---|
 | **See** what the PC is doing | Live dashboard, system / hardware / network monitors, a desktop Sidebar and a floating Mini-Monitor |
 | **Keep it cool and quiet** | Its own notebook fan-control engine with 243 built-in configurations and automatic hand-back to the BIOS |
-| **Make it yours** | Themes, wallpapers, cursors, a 17-theme icon manager that switches without a restart, 31 Windhawk mods |
+| **Make it yours** | Themes, wallpapers, cursors, an 18-theme icon manager that switches without a restart, 30+ Windhawk mods |
 | **Animate Windows** | *Anubis*: 20 effects, 56 Reality Effects and a signature library for open, close, minimize and restore |
 | **Clean and repair it** | Read-only smart scan, Windows Update detection, process manager, SFC / DISM, SMART disk health |
 | **Manage programs** | Batch uninstall with leftover cleanup, application updates with a recovery point first |
@@ -70,7 +70,7 @@ Everything follows one rule: **read first, change only after you choose, and kee
 
 ## Install
 
-1. Download `AnkhCore_4.0.2.0_Beta_Release.zip` from the
+1. Download `AnkhCore_Installer.zip` from the
    [Releases page](https://github.com/ankhcore/AnkhCore/releases) and extract it.
 2. Run `AnkhCore_Installer.exe` (administrator rights are requested).
 3. Pick the options you want and press Install. Windows is never restarted automatically.
@@ -225,7 +225,7 @@ Explorer, the Start menu, This PC, drives, folders, system dialogs - from one cl
   libraries stay exactly as Microsoft shipped them. A mod redirects the *loading* of those resources in
   memory to the theme you chose, so **Restore default icons** is instant and nothing can be left broken
   on disk.
-- **17 icon themes**, each converted by AnkhCore into the form the redirect needs, validated before it is
+- **18 icon themes**, each converted by AnkhCore into the form the redirect needs, validated before it is
   applied, with a recovery point first.
 - The older method of swapping the icon files (which needs a restart) is still there as a secondary
   recovery option.
@@ -244,7 +244,7 @@ or off from one page:
 
 ![Magic Mods](docs/images/magic-mods.jpg)
 
-**Documented mod catalog (31):**
+**Documented mod catalog:**
 Anubis - Windows Animations · Icon Resource Redirect · Explorer Reveal Glow · Translucent Windows ·
 Wobbly Windows · AnkhCore Acrylic Tuner · Dynamic Island for Windows · Taskbar Dock Animation ·
 Windows 11 Start Menu Styler · **Explorer Context Menu Classic** (always shows the classic right-click menu,
@@ -451,15 +451,57 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
 
-## What is new in 4.0.2.0
+## What is new in 4.5.0.6
 
-- **Anubis-ai voice and microphone**: `Ctrl+Alt+A` summons him from anywhere; hold it to talk; spoken replies in
-  Egyptian Arabic; replies no longer cut off mid-sentence; proactive spoken notices in "Always" mode.
-- **Smarter Egyptian Arabic**: terms of address chosen by context and never repeated back to back; new
-  conversational commands (close / minimize / restore a window, "why is it slow?", undo, again).
-- **New mod**: Explorer Context Menu Classic (31 mods in the package).
-- **Updates**: signed one-press updates, with automatic rollback if the new version cannot start.
-- Plus every improvement since 3.2.0 - see the [changelog](CHANGELOG.md).
+127 changes since 4.3.7.9, in one Beta. Items marked as not yet seen live are tested by code and builds only.
+
+### Stability (new mod guard)
+- A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back.
+- The last working set of mods is saved before every change; restore it from Ptah Mods or from `--recovery`.
+- After a new Windows build, mods pause until you turn them back on.
+- Each Explorer mod shows whether it is really loaded; known mod conflicts are pointed out.
+- An icon theme that leaves Explorer unstable is rolled back to the Windows icons.
+- A damaged settings file is completed from the last good copy.
+- A crash leaves a local note and dump, and is mentioned once at the next start. Nothing is sent.
+- Release gate for idle CPU and memory budgets.
+- *The guard has not yet been exercised by a real mod crash or a real Windows feature update.*
+
+### Anubis
+- Much better Egyptian Arabic (200 test phrases with typos), follow-ups such as "close it", choices instead of guesses.
+- Says what an action will change before doing it, then offers to undo it.
+- Step-by-step help for sound, network, slowness, heat and disk space; a local weekly health summary.
+- "Why was the PC slow?" from a short local performance history.
+- New glass notification bar: three transparency levels, three sizes, drag and pin, grouping, history, "stop reminding me", meeting mode.
+- Smoother character animation and clearer state icons.
+
+### Control center
+- Change timeline with result and Undo, saved snapshots, before/after comparison.
+- Component health, file check, repair preview, targeted reset, per-component usage, privacy page, sanitized support report.
+- Setting search with synonyms, favorites, shortcuts, "What is running", effect preview, section restore, restart indicator.
+- Start by goal, release tour, "What's new" card, cancel for cleanup tasks, lower background drawing.
+- Arabic and right-to-left fixes, keyboard and screen-reader support, no clipped buttons from 100% to 200% scaling.
+
+### Modes, themes and mods
+- Profiles for gaming, creation, streaming, cinema, battery, silent and your own, with a before/after comparison and scheduled scans.
+- Eight themes (Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance), theme import and export.
+- Settling snow on the Dashboard buttons, and a more see-through Anubis popup.
+- Frost is now on by default in winter.
+- Installer: one press installs with the recommended settings, and it says in plain steps what will happen.
+- Installer: a check list of the steps while it installs.
+- Installer: leftovers of older versions are cleared in every install mode; personal files stay.
+- Anubis: while a key or the browser link is missing, his button shows the steps and the buttons for them.
+- Safe mod packs (Calm, Egyptian, Performance), Arabic mod descriptions, "stop all", icon theme preview.
+
+### Setup and updates
+- The update is shown before it downloads; low space and locked files are found first; an interrupted update resumes.
+- Multi-component update with rollback, migration that can resume, rebuildable package.
+- The mod engine's "mod tasks in progress" window is no longer shown during setup.
+
+### Components and browser extension
+- PowerToys 0.102.3290.
+- Thoth: the edge light now draws around Facebook cards even without a background picture.
+
+The full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## About this repository
 
