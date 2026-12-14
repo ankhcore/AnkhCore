@@ -2,6 +2,29 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.5.8.2 Beta
+
+Changes since 4.5.0.8. Built and tested by code; not installed and not all seen on screen.
+
+### Anubis
+- Anubis 2 works as a team and says who is answering. New colleague: **Seshat**, the AI inside Edge; Bastet is Chrome's.
+- A connections drawing on the Anubis page (Chrome to Bastet, Edge to Seshat, your keys, the proxy) and a mark for each on the top button.
+- All online roads and the browser model are asked at once; the first good answer wins.
+- "Set up AI in Edge": one button. The browser downloads its model and is woken with no window.
+- Invisible characters in browser answers are removed.
+- Witty is the default tone.
+- Anubis says who has joined him: Bastet, Seshat, and when your API key is linked for spoken replies.
+- **Three faces** (Gamer, Customization, Work) in the looks page: each arranges the Dashboard and wears its look, after you agree.
+- A short vague complaint gets choices; cleaning temporary files says it cannot be undone; a cancelled request never reports success.
+- The self-check now reports sensors, the mod engine and the knowledge pack. Keys and tokens are blanked in the action history.
+
+### Browser extension
+- New blue ankh icon for Thoth.
+
+### Mods
+- Readable Office 1.2: light or enhanced dark page, Office and classic accounting programs found by themselves *(not yet tried on a real accounting program)*.
+- Task Manager responds to the mouse again under the system apps glass.
+
 ## AnkhCore 4.5.0.8 Beta
 
 Changes since 4.3.7.9. Items marked as not yet seen live are tested by code and builds only.
