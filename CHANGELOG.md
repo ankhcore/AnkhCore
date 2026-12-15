@@ -2,6 +2,14 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.1.5 Beta
+
+Changes since 4.6.1.3. Built and tested by code, and the slider and the button were checked on pictures of the test build. The new version of the glow mod has not yet been tried on a running system.
+
+### New
+- Window darkness: a slider in Settings, Appearance (also in the lamp's right-click menu) darkens the window. It is separate from the blur, the tint and the background picture, and is off by default.
+- Reveal glow mod: the "AnkhCore only" button on its row in Ptah Mods keeps the light on AnkhCore and removes it from Windows. "Windows too" brings it back.
+
 ## AnkhCore 4.6.1.3 Beta
 
 Changes since 4.6.0.8. Built and tested by code, and the extension files were written into an empty folder. Not yet tried on a second PC.
