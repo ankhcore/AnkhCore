@@ -26,11 +26,22 @@ public:
         std::lock_guard<std::mutex> lk(mx_);
         values_.clear();
         const std::string text = ReadText(Path());
-        if (!text.empty() && !Parse(Utf8ToW(text))) {
-            // keep the damaged file for inspection and start from defaults
+        const std::wstring goodPath = Path() + L".good";   // the last file that read back whole
+        const bool whole = !text.empty() && Parse(Utf8ToW(text));
+        if (whole && (!kTestBuild || InTestArea(goodPath)) && ReadText(goodPath) != text)
+            WriteAtomic(goodPath, reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        if (!text.empty() && !whole) {
+            // keep the damaged file for inspection; every setting that can still be read is kept, only the broken lines are lost
             const std::wstring bad = Path() + L".damaged";
             if (!kTestBuild || InTestArea(bad)) MoveFileExW(Path().c_str(), bad.c_str(), MOVEFILE_REPLACE_EXISTING);
+            size_t kept = Salvage(Utf8ToW(text));
+            // what the damaged file no longer says comes from the last good copy
+            const auto readable = values_;
+            const std::string good = ReadText(goodPath);
             values_.clear();
+            if (!good.empty() && Parse(Utf8ToW(good))) { for (const auto& [k, v] : readable) values_[k] = v; kept = values_.size(); }
+            else values_ = readable;
+            LogE(L"Settings file was damaged: " + std::to_wstring(kept) + L" settings recovered, a copy is in " + bad);
         }
         if (text.empty()) Migrate22();
         // 2.7 F1: the version is READ and migrated by explicit steps (settings_migrate.h). A newer file is left as it is, nothing is
@@ -52,6 +63,29 @@ public:
     void SetPathForTest(const std::wstring& p) { pathOverride_ = p; }
     bool Save() {
         std::lock_guard<std::mutex> lk(mx_);
+        return SaveLocked();
+    }
+
+    // Apply typed entries under one lock so a failed save cannot leak into a later write.
+    template<class Entries> bool RestoreEntries(const Entries& entries) {
+        std::lock_guard<std::mutex> lk(mx_);
+        if (!loaded_ && !MergeFileUnderLocked()) return false;
+        auto next = values_;
+        for (const auto& e : entries) {
+            if (e.absent) next.erase(e.key);
+            else if (e.type == 's') next[e.key] = L"\"" + Esc(e.value) + L"\"";
+            else if (e.type == 'b' && (e.value == L"true" || e.value == L"false")) next[e.key] = e.value;
+            else if (e.type == 'i') next[e.key] = std::to_wstring(_wtoi(e.value.c_str()));
+            else return false;
+        }
+        values_.swap(next);
+        if (SaveLocked()) return true;
+        values_.swap(next);
+        return false;
+    }
+
+private:
+    bool SaveLocked() {
         if (!loaded_ && !MergeFileUnderLocked()) { LogE(L"Settings were not saved: the existing file could not be read (" + Path() + L"). It is left as it is."); return false; }
         std::wstring out = L"{\r\n";
         size_t i = 0;
@@ -65,6 +99,7 @@ public:
         return ok;
     }
 
+public:
     int Int(const std::wstring& key, int def, int lo, int hi) {
         std::lock_guard<std::mutex> lk(mx_);
         auto it = values_.find(key);
@@ -94,6 +129,7 @@ public:
 
     // for tests: parse a document without touching the file
     bool LoadFromText(const std::wstring& text) { std::lock_guard<std::mutex> lk(mx_); values_.clear(); loaded_ = true; return Parse(text); }
+    size_t SalvageForTest(const std::wstring& text) { std::lock_guard<std::mutex> lk(mx_); loaded_ = true; return Salvage(text); }
     std::wstring RawForTest(const std::wstring& key) { std::lock_guard<std::mutex> lk(mx_); auto it = values_.find(key); return it == values_.end() ? L"" : it->second; }
 
 private:
@@ -178,6 +214,20 @@ private:
             if (t[i] == L'}') return true;
             return false;
         }
+    }
+    // A damaged file: the writer puts one setting on each line, so each line is read on its own.
+    size_t Salvage(const std::wstring& text) {
+        values_.clear();
+        for (size_t a = 0; a < text.size();) {
+            size_t b = text.find(L'\n', a);
+            if (b == std::wstring::npos) b = text.size();
+            std::wstring line = text.substr(a, b - a);
+            a = b + 1;
+            while (!line.empty() && (iswspace(line.back()) || line.back() == L',')) line.pop_back();
+            const size_t q = line.find_first_not_of(L" \t{");
+            if (q != std::wstring::npos && line[q] == L'"') Parse(L"{" + line.substr(q) + L"}");
+        }
+        return values_.size();
     }
     // 2.2 kept two preferences in HKCU\Software\AnkhCore. They are copied once, and the registry is left as it is.
     void Migrate22() {

@@ -7,11 +7,39 @@
 #pragma once
 #include "eng_icons.h"
 #include <map>
+#include <memory>
 #include <mutex>
 #include <atomic>
 #include <thread>
 
 namespace ak {
+
+struct IconPackSamples {
+    std::vector<HICON> icons;
+    ~IconPackSamples() { for (HICON icon : icons) DestroyIcon(icon); }
+};
+
+inline std::shared_ptr<const IconPackSamples> ReadIconPackSamples(const std::wstring& dir) {
+    constexpr size_t maxSamples = 6;
+    auto samples = std::make_shared<IconPackSamples>();
+    samples->icons.reserve(maxSamples);
+    for (const wchar_t* file : {L"imageres.dll", L"shell32.dll", L"explorer.dll", L"Display.dll", L"imagesp1.dll", L"zipfldr.dll"}) {
+        if (samples->icons.size() >= maxSamples) break;
+        const HMODULE module = LoadLibraryExW((dir + L"\\" + file).c_str(), nullptr,
+                                              LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
+        if (!module) continue;
+        struct SampleTarget { IconPackSamples& samples; size_t limit; };
+        SampleTarget target{*samples, std::min(maxSamples, samples->icons.size() + 2)};
+        EnumResourceNamesW(module, RT_GROUP_ICON, [](HMODULE mod, LPCWSTR, LPWSTR name, LONG_PTR ptr) -> BOOL {
+            auto& out = *reinterpret_cast<SampleTarget*>(ptr);
+            if (HICON icon = static_cast<HICON>(LoadImageW(mod, name, IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR)))
+                out.samples.icons.push_back(icon);
+            return out.samples.icons.size() < out.limit;
+        }, reinterpret_cast<LONG_PTR>(&target));
+        FreeLibrary(module);
+    }
+    return samples->icons.empty() ? nullptr : samples;
+}
 
 struct IconThemeStatus {
     bool checked = false;        // false: not looked at yet (the card shows "checking")
@@ -19,6 +47,7 @@ struct IconThemeStatus {
     std::wstring dir;            // the theme folder
     std::wstring problem;        // why it is not installed, in words
     int modules = 0;             // modules named by theme.ini
+    std::shared_ptr<const IconPackSamples> samples;
     std::wstring preview;        // path of the theme's own preview picture (FT-3 uses it); empty when it has none
 };
 
@@ -68,10 +97,11 @@ inline IconCardView IconCardState(const IconCardInput& i) {
     if (i.applyingHere) { v.label = L"Applying\u2026"; return v; }
     if (i.active) { v.label = i.restartPending ? L"Restart needed" : L"Applied"; return v; }
     v.label = L"Apply"; v.primary = true;
-    v.enabled = !i.busy && i.checked && i.installed && i.windhawk;
+    v.enabled = !i.busy && i.checked && i.windhawk;
+    if (i.checked && !i.installed) v.label = L"Download & apply";
     if (!i.busy && i.lastResult == 2) { v.note = L"Failed: details are in Activity."; v.noteKind = 2; }
     else if (!v.enabled) {
-        v.note = !i.windhawk ? L"Windhawk is not installed" : !i.checked ? L"Checking\u2026" : !i.installed ? L"Theme not installed" : L"Busy\u2026"; v.noteKind = 3;
+        v.note = !i.windhawk ? L"Ptah is not installed" : !i.checked ? L"Checking\u2026" : L"Busy\u2026"; v.noteKind = 3;
     }
     return v;
 }
@@ -110,6 +140,7 @@ public:
                 if (GetModuleFileNameW(nullptr, self, MAX_PATH) > 0)
                     st.preview = FindIconThemePreviewFile(DirOf(self) + L"\\IconThemes\\" + IconThemeFolderName(p.id));
             }
+            if (st.installed) st.samples = ReadIconPackSamples(st.dir);
             m[p.id] = std::move(st);
         }
         std::lock_guard<std::mutex> lk(mx_); map_ = std::move(m); ++generation_;

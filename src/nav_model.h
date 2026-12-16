@@ -10,6 +10,7 @@
 // Every page still has exactly one home; a sub-page has a parent (Back goes there) and has no rail entry of its own.
 #pragma once
 #include <vector>
+#include "ui_glyphs.h"
 
 namespace ak {
 
@@ -26,6 +27,7 @@ enum Page { PDashboard, PMonitor, PFan, PAppearance, PWindhawk, PTweaks, POptimi
             PQuickOrbit,                                                                           // 3.2: Quick Orbit radial command center (appended)
             PClipboard, PContextProfiles, PStorageRadar, PWorkspaces, PWatchdog,                  // 3.3 (appended)
             PAnubis,                                                                              // 3.8: the Anubis conversation (appended)
+            PAppBrowsers,                                                                         // 4.1.0.5: Apps & browsers (browser toolkit), a sub-page of Appearance (appended)
             PageCount };
 
 struct NavSection { const wchar_t* name; const wchar_t* icon; std::vector<int> pages; };
@@ -33,23 +35,23 @@ struct NavSection { const wchar_t* name; const wchar_t* icon; std::vector<int> p
 constexpr int kNavLayoutVersion = 2;   // 1 = the rail of 2.5/2.6; 2 = the 2.7 rail
 
 inline const std::vector<NavSection> kNav = {
-    {L"Dashboard", L"\xE80F", {PDashboard}},
-    {L"Monitor", L"\xE9D2", {PMonitor, PHardware, PNetwork, PFan, PStartup}},
-    {L"Sidebar", L"\xE9D9", {PDesktop}},
-    {L"Windows Studio", L"\xE771", {PAppearance, PWindhawk, PPowerToys, PQuickOrbit, PClipboard, PWorkspaces, PContextProfiles}},
-    {L"Tweaks", L"\xE713", {PTweaks}},
-    {L"Optimize & Repair", L"\xE90F", {POptimize, PUtilities, PStorageRadar}},
-    {L"Apps Manager", L"\xE71D", {PApps}},
-    {L"Recovery", L"\xE81C", {PRecovery}},
-    {L"Activity", L"\xE8FD", {PActivity, PErrLog, PWatchdog}},
-    {L"About", L"\xE946", {PAbout}},
-    {L"Anubis AI", L"\xE99A", {PAnubis}},   // appended last: saved circle orders refer to sections by position
+    {L"Dashboard", glyph::DashboardHome, {PDashboard}},
+    {L"Monitor", glyph::SystemMonitor, {PMonitor, PHardware, PNetwork, PFan, PStartup}},
+    {L"Sidebar", glyph::DesktopSidebar, {PDesktop}},
+    {L"Windows Studio", glyph::WindowsStudio, {PAppearance, PWindhawk, PPowerToys, PQuickOrbit, PClipboard, PWorkspaces, PContextProfiles}},
+    {L"Tweaks", glyph::SystemTweaks, {PTweaks}},
+    {L"Optimize & Repair", glyph::OptimizeRepair, {POptimize, PUtilities, PStorageRadar}},
+    {L"Apps Manager", glyph::Applications, {PApps}},
+    {L"Recovery", glyph::Recovery, {PRecovery}},
+    {L"Activity", glyph::ActivityLog, {PActivity, PErrLog, PWatchdog}},
+    {L"About", glyph::AboutInfo, {PAbout}},
+    {L"Anubis AI", glyph::AnubisAssistant, {PAnubis}},   // appended last: saved circle orders refer to sections by position
 };
 
 inline int NavParent(int page) {
     if (page >= PSbLayout && page <= PMonPrefs) return PDesktop;
     if (page == PAppMaterial) return PSettings;   // 2.7 J2: "AnkhCore Appearance" is the application's own look: a Settings page, not Windows customization
-    if (page >= PAppTheme && page <= PAppIcons) return PAppearance;
+    if ((page >= PAppTheme && page <= PAppIcons) || page == PAppBrowsers) return PAppearance;
     if ((page >= PAppsInstalled && page <= PAppsUninstall) || page == PAppsUpdates) return PApps;   // 2.7: App Updates is an Apps Manager page (appended id)
     if ((page >= PBackup && page <= PRecHistory) || page == PSoftBackup || page == PSoftRestore) return PRecovery;   // 3.0.2: Software Backup is its own sub-page of Recovery (appended id)
     if ((page >= PDrivers && page <= PStorage) || page == PSystemCare || page == PProcMgr) return POptimize;   // 2.8: System Care is an Optimize & Repair page (appended id)
@@ -66,38 +68,31 @@ inline int NavSectionOf(int page) {
 }
 inline std::vector<int> NavOrder() { std::vector<int> v; for (const auto& s : kNav) for (int p : s.pages) v.push_back(p); return v; }
 
-// ---------------------------------------------------------------- Settings (2.7 J2)
-// AnkhCore's own preferences, kept apart from Windows personalization. Each link opens an existing page; nothing is duplicated and no
-// setting is invented: where AnkhCore has no setting (language, its own update checks) the page says so instead.
-struct SettingsCategory { const wchar_t* id; const wchar_t* about; };
-inline const std::vector<SettingsCategory>& SettingsCategories() {
-    static const std::vector<SettingsCategory> v = {
-        {L"General", L"Startup and general preferences."},
-        {L"Appearance", L"How AnkhCore itself looks. Windows themes, wallpapers, cursors and icons are in Windows Studio."},
-        {L"Performance", L"Animation and how often monitoring samples."},
-        {L"Notifications", L"Alerts and their thresholds."},
-        {L"Updates", L"Updating AnkhCore and other applications."},
-        {L"Privacy", L"What AnkhCore stores and what leaves this PC."},
-        {L"Advanced", L"Logging, diagnostics and where AnkhCore keeps its files."},
-    };
-    return v;
-}
-struct SettingsLink { const wchar_t* category; const wchar_t* title; const wchar_t* desc; int page; };
-inline const std::vector<SettingsLink>& SettingsLinks() {
-    static const std::vector<SettingsLink> v = {
-        {L"General", L"Startup & Background", L"Start with Windows, start in the tray, and the background monitoring engine.", PStartup},
-        {L"General", L"Quick Orbit (Radial Launcher)", L"Custom mouse/keyboard trigger, radial wheel layout, profiles, and capture tools.", PQuickOrbit},
-        {L"Appearance", L"AnkhCore Appearance", L"Window material, tint, battery behavior, blur, glow, motion and widget glass.", PAppMaterial},
-        {L"Performance", L"Animation and motion", L"The motion level (full, reduced, off) is part of AnkhCore Appearance.", PAppMaterial},
-        {L"Performance", L"Monitoring interval and history", L"How often the monitoring engine samples and how much history is kept.", PMonPrefs},
-        {L"Notifications", L"Alerts and thresholds", L"Which alerts are on and at what values they fire (they show as toasts and tray notifications).", PMonPrefs},
-        {L"Updates", L"Software updates for other applications", L"Check and update applications through AnkhCore's own UniGetUI session, with a recovery point first.", PBackup},
-        {L"Privacy", L"Support bundle and log", L"Export a support bundle or the log. They stay on this PC and can contain folder paths with your user name.", PActivity},
-        {L"Advanced", L"Error log", L"Warnings and errors AnkhCore recorded.", PErrLog},
-        {L"Advanced", L"Backup and recovery", L"Backups, recovery points and the automatic backup before major changes.", PBackup},
-    };
-    return v;
-}
+// AnkhCore preferences and related tools, grouped by what the user wants to change.
+enum class SettingsTopic { Essentials, Monitoring, Anubis, Updates, Privacy, Support, Favorites };
+struct SettingsCategory { SettingsTopic id; const wchar_t* title; const wchar_t* about; };
+inline constexpr SettingsCategory kSettingsCategories[] = {
+    {SettingsTopic::Essentials, L"Essentials", L"Change how AnkhCore looks, starts and opens your shortcuts."},
+    {SettingsTopic::Monitoring, L"Monitoring", L"Configure desktop monitors, sampling and system alerts."},
+    {SettingsTopic::Anubis, L"Anubis AI", L"Manage answers, voice, alerts and what Anubis remembers."},
+    {SettingsTopic::Updates, L"Updates", L"Check for updates to AnkhCore and your installed apps."},
+    {SettingsTopic::Privacy, L"Privacy", L"See how AnkhCore handles local data and online features."},
+    {SettingsTopic::Support, L"Support", L"Find logs, configuration files and recovery tools."},
+    {SettingsTopic::Favorites, L"Favorites", L"Your pinned tools and settings in one place."},
+};
+struct SettingsLink { SettingsTopic category; const wchar_t* title; const wchar_t* desc; int page; };
+inline constexpr SettingsLink kSettingsLinks[] = {
+    {SettingsTopic::Essentials, L"AnkhCore appearance", L"Window material, tint, blur, glow, motion and widget glass.", PAppMaterial},
+    {SettingsTopic::Essentials, L"Startup and background", L"Start with Windows, start in the tray and manage background monitoring.", PStartup},
+    {SettingsTopic::Essentials, L"Quick Orbit", L"Set the launcher trigger, wheel layout, profiles and capture tools.", PQuickOrbit},
+    {SettingsTopic::Monitoring, L"Sampling and alerts", L"Set the sampling interval, history size and notification thresholds.", PMonPrefs},
+    {SettingsTopic::Monitoring, L"Desktop monitors", L"Configure the desktop sidebar and the mini monitor.", PDesktop},
+    {SettingsTopic::Updates, L"AnkhCore updates", L"See the installed version and check for a new release.", PAbout},
+    {SettingsTopic::Updates, L"Installed app updates", L"Check for updates to applications installed on this PC.", PAppsUpdates},
+    {SettingsTopic::Support, L"Activity and support bundle", L"Export the activity log or a support bundle for troubleshooting.", PActivity},
+    {SettingsTopic::Support, L"Error log", L"Review warnings and errors AnkhCore recorded.", PErrLog},
+    {SettingsTopic::Support, L"Backup and recovery", L"Manage backups, recovery points and pre-change backups.", PBackup},
+};
 
 // A saved page id is valid when it names a page; anything else falls back to the Dashboard (never a crash, never a stale index).
 inline int NavPageOrDashboard(int saved) { return saved >= 0 && saved < PageCount ? saved : static_cast<int>(PDashboard); }

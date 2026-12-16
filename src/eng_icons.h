@@ -7,6 +7,7 @@
 // Legacy 2.2 7tsp/backup restore helpers remain available for users who patched
 // system files on 2.2.
 #pragma once
+#include "res_download.h"
 #include "base.h"
 #include "inflate.h"
 #include "pe_rsrc.h"
@@ -766,7 +767,7 @@ inline bool RunWindhawkCliJson(const std::wstring& subArgs,
     outErr.clear();
     const std::wstring exe = WindhawkCliExePath();
     if (!FileExists(exe)) {
-        outErr = L"Windhawk CLI not found at " + exe;
+        outErr = L"Ptah CLI not found at " + exe;
         return false;
     }
     const std::wstring low = Lower(subArgs);
@@ -777,7 +778,7 @@ inline bool RunWindhawkCliJson(const std::wstring& subArgs,
                              low.find(L"status") != std::wstring::npos);
     if (kTestBuild && appRootOverride.empty() && !isReadOnly) {
         TestRefused(L"windhawk-cli " + subArgs);
-        outErr = L"Blocked in TEST build (host Windhawk protection).";
+        outErr = L"Blocked in TEST build (host Ptah protection).";
         return false;
     }
 
@@ -1075,6 +1076,16 @@ inline IconAutoRestart IconRestartAfterApply(bool applyOk, const std::function<b
     return ok ? IconAutoRestart::Done : IconAutoRestart::RestartFailed;
 }
 
+inline bool FetchIconThemeFiles(const std::wstring& id, const IconProgress& progress) {
+    if (kTestBuild || !FindPack(id)) return false;
+    const std::wstring folder = IconThemeFolderName(id);
+    std::wstring error;
+    if (ResFetchFolder(L"icons-" + folder + L".ankhcore", IconThemesRoot() + L"\\" + folder, progress, error))
+        return true;
+    LogE(L"Couldn't download the " + folder + L" icon pack: " + error);
+    return false;
+}
+
 // Applies a prebuilt icon theme (`id`) at runtime using Windhawk Resource Redirect 1.3.
 // FT-2 / A01: no Windows restart is needed or asked for. After the setting was written and read back, Windows is told that
 // icons changed and the result is recorded (LastIconRefresh) with what could be verified about Explorer.
@@ -1084,18 +1095,22 @@ inline bool ApplyIconThemeRedirect(const std::wstring& id,
                                    bool allowDisabledForTest = false) {
     const IconPack* pk = FindPack(id);
     const std::wstring nm = pk ? std::wstring(pk->name) + (*pk->variant ? L" " + std::wstring(pk->variant) : L"") : id;
-    const std::wstring themeDir = IconThemeDir(id);
+    std::wstring themeDir = IconThemeDir(id);
     // Progress (LOG-2): how many steps this run has is known only after the mod has been queried, so the
     // two checks before that are shown as work of unknown length; the steps after them are counted.
     if (prog) prog(L"Validating prebuilt icon theme " + nm + L"...", kProgressUnknown);
     std::vector<std::pair<std::wstring, std::wstring>> pairs;
     std::wstring valErr;
+    if (!kTestBuild && !ValidateIconThemeDir(themeDir)) {
+        FetchIconThemeFiles(id, prog);
+        themeDir = IconThemeDir(id);
+    }
     if (!ValidateIconThemeDir(themeDir, &pairs, &valErr)) {
         LogE(L"Icon theme '" + nm + L"' is not installed or failed validation: " + valErr);
         return false;
     }
 
-    if (prog) prog(L"Checking Windhawk Resource Redirect...", kProgressUnknown);
+    if (prog) prog(L"Checking Ptah Resource Redirect...", kProgressUnknown);
     ResourceRedirectModInfo mod = QueryResourceRedirectMod(appRootOverride);
     const bool willEnable = !allowDisabledForTest && (!mod.installed || !mod.enabled);   // a fresh install may come up enabled: then that step closes at once
     OpSteps steps((mod.installed ? 0 : 1) + (willEnable ? 1 : 0) + 1 + (appRootOverride.empty() ? 2 : 0));
@@ -1103,35 +1118,46 @@ inline bool ApplyIconThemeRedirect(const std::wstring& id,
     if (!mod.installed) {
         const std::wstring srcFile = ResourceRedirectModSourcePath();
         if (!FileExists(srcFile)) {
-            LogE(L"Windhawk Resource Redirect mod is not installed and source file was not found: " + srcFile);
+            LogE(L"Ptah Resource Redirect mod is not installed and source file was not found: " + srcFile);
             return false;
         }
-        step(L"Installing Windhawk Resource Redirect 1.3...");
+        step(L"Installing Ptah Resource Redirect 1.3...");
         JVal instDoc; std::wstring instErr;
         std::wstring instArgs = L"mod install --file " + QuoteCliArg(srcFile);
         if (allowDisabledForTest) instArgs += L" --disabled";
         if (!RunWindhawkCliJson(instArgs, instDoc, instErr, appRootOverride, 120000)) {
-            LogE(L"Could not install Windhawk Resource Redirect: " + instErr);
+            LogE(L"Could not install Ptah Resource Redirect: " + instErr);
             return false;
         }
         mod = QueryResourceRedirectMod(appRootOverride);
     }
     if (!mod.installed) {
-        LogE(L"Windhawk Resource Redirect mod could not be located after installation.");
+        LogE(L"Ptah Resource Redirect mod could not be located after installation.");
         return false;
     }
     if (willEnable) {
-        step(mod.enabled ? L"Windhawk Resource Redirect is enabled." : L"Enabling Windhawk Resource Redirect...");
+        step(mod.enabled ? L"Ptah Resource Redirect is enabled." : L"Enabling Ptah Resource Redirect...");
         if (!mod.enabled) {
             JVal enDoc; std::wstring enErr;
             if (!RunWindhawkCliJson(L"mod enable " + QuoteCliArg(mod.modId), enDoc, enErr, appRootOverride)) {
-                LogE(L"Could not enable Windhawk Resource Redirect: " + enErr);
+                LogE(L"Could not enable Ptah Resource Redirect: " + enErr);
                 return false;
             }
         }
     }
 
     step(L"Updating Resource Redirect themePaths...");
+    // 4.0.3.10: Self-heal if Windhawk has local@icon-resource-redirect registered in config but its ModsSource
+    // .wh.cpp file was removed (Windhawk CLI refuses `mod settings write` with "its source file is missing").
+    if (appRootOverride.empty() && Lower(mod.modId) == L"local@icon-resource-redirect") {
+        const std::wstring whModsSrc = L"C:\\ProgramData\\Windhawk\\ModsSource\\local@icon-resource-redirect.wh.cpp";
+        const std::wstring bundledSrc = ResourceRedirectModSourcePath();
+        if (!FileExists(whModsSrc) && FileExists(bundledSrc)) {
+            EnsureDir(DirOf(whModsSrc));
+            if (CopyFileW(bundledSrc.c_str(), whModsSrc.c_str(), FALSE))
+                LogI(L"Restored missing Ptah Resource Redirect source file: " + whModsSrc);
+        }
+    }
     const std::wstring prevThemeDir = Cfg().Str(L"icons.activeThemePath", L"");
     std::wstring setErr;
     if (!UpdateResourceRedirectThemePaths(mod.modId, IconThemesRoot(), prevThemeDir, themeDir, setErr, appRootOverride)) {
@@ -1151,7 +1177,7 @@ inline bool ApplyIconThemeRedirect(const std::wstring& id,
         SetLastIconRefresh(rep);
     }
     if (prog) prog(L"Applied " + nm + L" via Resource Redirect.", 100);
-    LogOk(L"Icon theme '" + nm + L"' applied via Windhawk Resource Redirect (" + std::to_wstring(pairs.size()) + L" redirected targets; 0 system files modified).");
+    LogOk(L"Icon theme '" + nm + L"' applied via Ptah Resource Redirect (" + std::to_wstring(pairs.size()) + L" redirected targets; 0 system files modified).");
     if (appRootOverride.empty()) {
         const IconRefreshAdvice adv = IconAdvice(rep);
         (adv.warn ? LogW : LogI)(adv.text);
@@ -1162,7 +1188,7 @@ inline bool ApplyIconThemeRedirect(const std::wstring& id,
 // Restores default Windows icons by removing AnkhCore's managed theme path from Resource Redirect.
 inline bool RestoreDefaultIconsRedirect(const IconProgress& prog,
                                         const std::wstring& appRootOverride = L"") {
-    if (prog) prog(L"Checking Windhawk Resource Redirect...", kProgressUnknown);
+    if (prog) prog(L"Checking Ptah Resource Redirect...", kProgressUnknown);
     const ResourceRedirectModInfo mod = QueryResourceRedirectMod(appRootOverride);
     OpSteps steps((mod.installed ? 1 : 0) + (appRootOverride.empty() ? 2 : 0));
     auto step = [&](const std::wstring& what) { steps.Next(); if (prog) prog(steps.Label(what), steps.Pct()); };

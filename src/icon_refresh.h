@@ -47,14 +47,14 @@ inline IconRefreshAdvice IconAdvice(const IconRefreshReport& r) {
         if (r.oldMethodPending) { a.warn = true; a.needsWindowsRestart = true; a.text += L" Icons changed by the older file-swap method still need a restart of Windows."; }
         return a;
     }
-    const wchar_t* what = r.removed ? L"The default icons were restored in Windhawk" : L"The theme was applied in Windhawk";
+    const wchar_t* what = r.removed ? L"The default icons were restored in Ptah" : L"The theme was applied in Ptah";
     a.text = what;
     a.text += L" (the setting was written and read back). ";
     if (!r.removed) {   // restoring the default icons needs no mod in Explorer
         if (r.inExplorer == IconShellState::Loaded) a.text += L"Resource Redirect is loaded in Explorer. ";
         else if (r.inExplorer == IconShellState::NotLoaded) {
             a.warn = true;
-            a.text += L"Resource Redirect is NOT loaded in Explorer yet, so Explorer cannot show the change: check in Windhawk that the mod is on and covers explorer.exe. ";
+            a.text += L"Resource Redirect is NOT loaded in Explorer yet, so Explorer cannot show the change: check in Ptah that the mod is on and covers explorer.exe. ";
         } else { a.warn = true; a.text += L"AnkhCore could not check whether Resource Redirect is loaded in Explorer. "; }
     }
     a.text += r.shellNotified ? L"Windows was told that icons changed. " : L"Windows could not be told that icons changed. ";

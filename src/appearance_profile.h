@@ -15,9 +15,9 @@ struct ProfileEntry { const wchar_t* key; char type; const wchar_t* value; };   
 inline const std::vector<ProfileEntry>& AppearanceProfile() {
     static const std::vector<ProfileEntry> p = {
         // window look: theme and glass
-        {L"appearance.theme", 's', L"aether-glass"}, {L"appearance.material", 'i', L"4"}, {L"appearance.tint", 'i', L"5"}, {L"appearance.blur", 'i', L"2"},
-        {L"appearance.glow", 'i', L"2"}, {L"appearance.motion", 'i', L"0"}, {L"appearance.bgOpacity", 'i', L"11"}, {L"appearance.bgBlur", 'i', L"3"},
-        {L"appearance.clearBg", 'i', L"0"}, {L"appearance.clearBlur", 'i', L"0"}, {L"appearance.clearFrost", 'i', L"0"}, {L"appearance.cardTint", 'i', L"2"},
+        {L"appearance.theme", 's', L"aether-glass"}, {L"appearance.material", 'i', L"4"}, {L"appearance.tint", 'i', L"25"}, {L"appearance.blur", 'i', L"2"},
+        {L"appearance.glow", 'i', L"2"}, {L"appearance.motion", 'i', L"0"}, {L"appearance.bgOpacity", 'i', L"19"}, {L"appearance.bgBlur", 'i', L"6"},
+        {L"appearance.clearBg", 'i', L"0"}, {L"appearance.clearBlur", 'i', L"0"}, {L"appearance.clearFrost", 'i', L"0"}, {L"appearance.cardTint", 'i', L"20"},
         {L"appearance.cardColor", 'i', L"329743"}, {L"appearance.frostedOnBattery", 'b', L"false"}, {L"appearance.widgetGlass", 'b', L"false"},
         {L"appearance.glassDefaults28", 'b', L"true"}, {L"candy.bgBlur", 'i', L"0"}, {L"candy.bgOpacity", 'i', L"100"},
         // navigation layout
@@ -27,15 +27,15 @@ inline const std::vector<ProfileEntry>& AppearanceProfile() {
         {L"appearance.inactive", 'i', L"0"}, {L"appearance.inactivePct", 'i', L"50"},
         // dashboard monitors (3.0.5)
         {L"dashboard.monitors", 'i', L"0"}, {L"dashboard.careAdded", 'b', L"true"}, {L"dashboard.layout", 's', L"0,0,3,2,2,-1,0;6,0,2,3,9,-1,0;10,3,2,3,-1,-1,1;3,0,3,4,9,-1,0;8,0,2,2,0,-1,1;0,2,3,2,1,-1,3;0,4,2,2,-1,-1,0;2,4,2,2,-1,-1,2;4,4,2,2,9,-1,0;6,3,2,3,9,-1,0;8,2,2,4,15,-1,0;10,0,2,3,12,-1,0;0,0,6,4,-1,-1,0;"},
-        {L"dashboard.board", 's', L"7:2,5:1,0:1,9:1,4:1,1:1,2:1,3:1,6:3,8:2"}, {L"dashboard.boardOn", 'b', L"true"}, {L"dashboard.caps", 's', L"1,3,5,7,0,2"}, {L"dashboard.anubisCard", 'b', L"true"}, {L"dashboard.monStyle", 'i', L"6"}, {L"dashboard.monCols", 'i', L"6"}, {L"dashboard.monPos", 'i', L"0"},
+        {L"dashboard.board", 's', L"7:2,5:1,0:1,1:1,4:1,2:1"}, {L"dashboard.boardOn", 'b', L"true"}, {L"dashboard.circular", 'b', L"true"}, {L"dashboard.caps", 's', L"1,3,5,7,0,2"}, {L"dashboard.anubisCard", 'b', L"true"}, {L"dashboard.monStyle", 'i', L"6"}, {L"dashboard.monCols", 'i', L"6"}, {L"dashboard.monPos", 'i', L"0"},
         {L"dashboard.cardShape", 'i', L"0"}, {L"dashboard.cardSize", 'i', L"1"}, {L"dashboard.colorMode", 'i', L"0"}, {L"dashboard.monOrder", 's', L""},
         // Sidebar: look and behaviour (not the display, the import marker or the previous layer)
         {L"sidebar.layout", 'i', L"2"}, {L"sidebar.levels", 's', L"cpu:2,gpu:1,mem:1,storage:1,net:2,fans:0"},
-        {L"sidebar.styles", 's', L"cpu:3,gpu:3,mem:3,storage:0,net:3,fans:1"}, {L"sidebar.sections", 's', L"cpu,gpu,mem,storage,net,fans"},
-        {L"sidebar.spacing", 'i', L"1"}, {L"sidebar.fontScale", 'i', L"100"}, {L"sidebar.width", 'i', L"170"}, {L"sidebar.heightPct", 'i', L"100"},
-        {L"sidebar.valign", 'i', L"0"}, {L"sidebar.opacity", 'i', L"70"}, {L"sidebar.background", 'i', L"2"}, {L"sidebar.tint", 'i', L"30"}, {L"sidebar.cardOpacity", 'i', L"45"}, {L"sidebar.cardTint", 'i', L"0"},
-        {L"sidebar.accent", 'i', L"-1"}, {L"sidebar.accent2", 'i', L"-1"}, {L"sidebar.textColor", 'i', L"-1"}, {L"sidebar.tintColor", 'i', L"-1"},
-        {L"sidebar.glow", 'i', L"2"}, {L"sidebar.animate", 'i', L"1"}, {L"sidebar.preset", 'i', L"0"}, {L"sidebar.enabled", 'b', L"true"},
+        {L"sidebar.styles", 's', L"cpu:3,gpu:3,mem:3,storage:3,net:3,fans:1"}, {L"sidebar.sections", 's', L"cpu,gpu,mem,storage,net,fans"},
+        {L"sidebar.spacing", 'i', L"0"}, {L"sidebar.fontScale", 'i', L"100"}, {L"sidebar.width", 'i', L"200"}, {L"sidebar.heightPct", 'i', L"100"},
+        {L"sidebar.valign", 'i', L"0"}, {L"sidebar.opacity", 'i', L"50"}, {L"sidebar.background", 'i', L"2"}, {L"sidebar.tint", 'i', L"90"}, {L"sidebar.cardOpacity", 'i', L"80"}, {L"sidebar.cardTint", 'i', L"80"},
+        {L"sidebar.accent", 'i', L"44799"}, {L"sidebar.accent2", 'i', L"16747069"}, {L"sidebar.textColor", 'i', L"-1"}, {L"sidebar.tintColor", 'i', L"-1"},
+        {L"sidebar.glow", 'i', L"1"}, {L"sidebar.animate", 'i', L"1"}, {L"sidebar.preset", 'i', L"0"}, {L"sidebar.enabled", 'b', L"true"},
         {L"sidebar.autoHide", 'i', L"1"}, {L"sidebar.clickThrough", 'b', L"true"}, {L"sidebar.locked", 'i', L"1"}, {L"sidebar.edge", 'i', L"1"},
         {L"sidebar.reserve", 'b', L"false"}, {L"sidebar.layer", 'i', L"3"},
         // Sidebar saved layouts
@@ -77,6 +77,10 @@ template <class Cfg> int ApplyAppearanceProfileOnce(Cfg& cfg) {
             else cfg.SetInt(e.key, _wtoi(e.value));
             ++n;
         }
+        // 4.2.5 (owner): a new install also has Anubis as the owner has him - witty, always speaking, Gemini's voice (with the person's own key)
+        if (!cfg.Has(L"anubis.humor")) cfg.SetInt(L"anubis.humor", 2);
+        if (!cfg.Has(L"anubis.voice")) cfg.SetInt(L"anubis.voice", 2);
+        if (!cfg.Has(L"anubis.voiceProvider")) cfg.SetStr(L"anubis.voiceProvider", L"gemini");
     }
     cfg.SetStr(L"appearance.profile", fresh ? L"4.0-new-install" : L"4.0-existing-kept");
     return n;

@@ -106,6 +106,7 @@ private:
             Hub().Reconcile(r);
             Tick(u, r, net.Tick(), sys.Sample(), std::move(gpus));
             Hub().RenewLease();
+            Hub().RenewGuard();
             ++ticks_;
             if (notify_ && !posted_.exchange(true)) PostMessageW(notify_, msg_, 0, 0);   // a busy UI gets one message, not a queue
         }

@@ -252,13 +252,6 @@ inline bool CurEnsureFirstRunDefault(const std::vector<std::wstring>& roots) {
     const bool alreadyInit = Cfg().Bool(L"cursors.firstRunInitDone", false);
     if (alreadyInit && !brokenAs3aD) return false;
 
-    if (!CurStateNeedsFirstRunDefault(now, validRoles)) {
-        // User already has a valid custom cursor scheme; mark initialized and preserve it untouched.
-        Cfg().SetBool(L"cursors.firstRunInitDone", true);
-        Cfg().Save();
-        return false;
-    }
-
     {   // 2.10: the exact scheme first; the discovery below stays as the fallback
         std::wstring oerr;
         if (CurApply(CurOwnerDefaultScheme(WinDir() + L"\\Cursors"), oerr)) {

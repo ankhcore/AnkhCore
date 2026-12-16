@@ -650,7 +650,7 @@ Everything that changed from 4.0.2.0 to 4.5.0.8, in one place. The version-by-ve
 
 ## About this repository
 
-This repository contains the **application source** only:
+This repository contains the **application source** only. **Anubis** (his character, his commands and everything that makes him who he is), the **mods** and the server side are deliberately **not** here: the base and the idea are, but part of it is missing on purpose.
 
 - `src/` - application and installer source (UI and engines)
 - `tests/` - unit tests and benchmarks

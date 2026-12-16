@@ -4,6 +4,7 @@
 #pragma once
 #include "base.h"
 #include "install.h"   // RemoveReport
+#include "mod_guard.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -83,13 +84,26 @@ inline bool ServiceControlWait(const wchar_t* name, bool start) {
 }
 inline bool WindhawkInstalled() { return FileExists(WindhawkExePath()); }
 inline bool WindhawkRunning() { return ServiceState(L"Windhawk") == SERVICE_RUNNING; }
-inline void StopWindhawk() { ServiceControlWait(L"Windhawk", false); for (int i = 0; i < 3; ++i) KillProcess(L"windhawk.exe", 400); }
+// 4.1.5.5 (owner, "Running the wintips-osd mod failed"): the service reports STOPPED in under a second while its tool-mod hosts
+// (windhawk-mod.exe: wintips-osd, mouse-trail, Dynamic Island, Alt-Tab) and its tray helper keep running for a few more seconds.
+// Starting Ptah again in that gap launches a second wintips-osd, which refuses to run next to the old one and shows that error;
+// Setup copying mod DLLs in that gap can also hit files that are still in use. So "stopped" now means every Ptah process is gone:
+// give them up to 5 s to close on their own, then end what is left.
+inline void WaitPtahProcessesGone() {
+    if (kTestBuild) return;
+    for (int i = 0; i < 40 && (ProcessRunning(L"windhawk-mod.exe") || ProcessRunning(L"windhawk.exe")); ++i) Sleep(125);
+    for (int i = 0; i < 3 && (ProcessRunning(L"windhawk-mod.exe") || ProcessRunning(L"windhawk.exe")); ++i) {
+        KillProcess(L"windhawk-mod.exe", 0);
+        KillProcess(L"windhawk.exe", 400);
+    }
+}
+inline void StopWindhawk() { ServiceControlWait(L"Windhawk", false); WaitPtahProcessesGone(); }
 inline void StartWindhawk() { ServiceControlWait(L"Windhawk", true); }
 inline bool RestartWindhawk() {
     LogI(L"Restarting Windhawk...");
-    ServiceControlWait(L"Windhawk", false);
+    StopWindhawk();
     const bool ok = ServiceControlWait(L"Windhawk", true);
-    if (ok) LogOk(L"Windhawk restarted."); else LogE(L"Windhawk could not be restarted.");
+    if (ok) LogOk(L"Ptah restarted."); else LogE(L"Ptah could not be restarted.");
     return ok;
 }
 struct WhMod { std::wstring id, name, version, author; bool enabled = true; };
@@ -118,13 +132,33 @@ inline std::vector<WhMod> WindhawkMods() {
                                                                        b.id.find(L"anubis") != std::wstring::npos ? false : a.name < b.name; });
     return v;
 }
+inline std::vector<guard::Mod> GuardMods() {
+    std::vector<guard::Mod> v;
+    for (const auto& id : RegSubkeys(HKEY_LOCAL_MACHINE, WhModsKey())) {
+        const std::wstring k = std::wstring(WhModsKey()) + L"\\" + id;
+        v.push_back({id, RegStr(HKEY_LOCAL_MACHINE, k, L"LibraryFileName"), RegDword(HKEY_LOCAL_MACHINE, k, L"Disabled", 0) == 0});
+    }
+    return v;
+}
+inline std::wstring ModsSnapshotPath() { return DataDir() + L"\\mods-lastgood.txt"; }
+// The set of mods as it was before a change. Changes within a minute of each other (one Apply) keep the first picture.
+inline void SaveModsSnapshot() {
+    WIN32_FILE_ATTRIBUTE_DATA a{}; FILETIME now; GetSystemTimeAsFileTime(&now);
+    auto ticks = [](const FILETIME& f) { return (static_cast<ULONGLONG>(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    if (GetFileAttributesExW(ModsSnapshotPath().c_str(), GetFileExInfoStandard, &a) && ticks(now) - ticks(a.ftLastWriteTime) < 600000000ull) return;
+    const auto mods = GuardMods();
+    if (mods.empty()) return;
+    const std::string u = WToUtf8(guard::Serialize(mods));
+    WriteAtomic(ModsSnapshotPath(), reinterpret_cast<const uint8_t*>(u.data()), u.size());
+}
 inline bool SetModEnabled(const std::wstring& id, bool on, const std::wstring& name) {
     const std::wstring k = std::wstring(WhModsKey()) + L"\\" + id;
     if (!RegKeyExists(HKEY_LOCAL_MACHINE, k)) { LogE(L"Mod not found: " + id); return false; }
+    SaveModsSnapshot();
     // SEC-3: the setting is read back, and a Windhawk that could not be restarted is a failure (the mod keeps its old state until it restarts).
-    const bool wrote = JRegDword(L"windhawk", L"Windhawk mod " + std::wstring(on ? L"enabled: " : L"disabled: ") + name, HKEY_LOCAL_MACHINE, k, L"Disabled", on ? 0 : 1);
+    const bool wrote = JRegDword(L"windhawk", L"Ptah mod " + std::wstring(on ? L"enabled: " : L"disabled: ") + name, HKEY_LOCAL_MACHINE, k, L"Disabled", on ? 0 : 1);
     if (!wrote || RegDword(HKEY_LOCAL_MACHINE, k, L"Disabled", on ? 1 : 0) != static_cast<DWORD>(on ? 0 : 1)) { LogE(name + L": the mod setting could not be changed."); return false; }
-    if (WindhawkRunning() && !RestartWindhawk()) { LogE(name + (on ? L" is set to enabled" : L" is set to disabled") + L", but Windhawk did not restart: the change takes effect when Windhawk next starts."); return false; }
+    if (WindhawkRunning() && !RestartWindhawk()) { LogE(name + (on ? L" is set to enabled" : L" is set to disabled") + L", but Ptah did not restart: the change takes effect when Ptah next starts."); return false; }
     LogOk(name + (on ? L" enabled." : L" disabled."));
     return true;
 }
@@ -160,41 +194,121 @@ inline const std::vector<SvcDef>& Services() {
     };
     return v;
 }
-struct SvcInfo { bool exists = false; DWORD start = 0; bool delayed = false; };
+struct SvcInfo { bool exists = false; DWORD start = 0; bool delayed = false; DWORD state = 0; };
 inline SvcInfo GetSvc(const wchar_t* name) {
     SvcInfo i;
     if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
         if (SC_HANDLE s = OpenServiceW(scm, name, SERVICE_QUERY_CONFIG)) {
-            i.exists = true;
             DWORD need = 0; QueryServiceConfigW(s, nullptr, 0, &need);
             std::vector<uint8_t> b(need + 16);
-            if (QueryServiceConfigW(s, reinterpret_cast<QUERY_SERVICE_CONFIGW*>(b.data()), static_cast<DWORD>(b.size()), &need))
+            if (QueryServiceConfigW(s, reinterpret_cast<QUERY_SERVICE_CONFIGW*>(b.data()), static_cast<DWORD>(b.size()), &need)) {
+                i.exists = true;
                 i.start = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(b.data())->dwStartType;
+            }
             SERVICE_DELAYED_AUTO_START_INFO d{}; DWORD n = 0;
             if (QueryServiceConfig2W(s, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, reinterpret_cast<BYTE*>(&d), sizeof(d), &n)) i.delayed = d.fDelayedAutostart;
+            CloseServiceHandle(s);
+        }
+        if (SC_HANDLE s = OpenServiceW(scm, name, SERVICE_QUERY_STATUS)) {
+            SERVICE_STATUS ss{};
+            if (QueryServiceStatus(s, &ss)) i.state = ss.dwCurrentState;
             CloseServiceHandle(s);
         }
         CloseServiceHandle(scm);
     }
     return i;
 }
+inline bool SvcMatches(const SvcInfo& info, DWORD start, bool delayed) {
+    if (!info.exists || info.start != start) return false;
+    if (start == SERVICE_DISABLED) return info.state == SERVICE_STOPPED;
+    if (start == SERVICE_AUTO_START) return info.delayed == delayed && info.state == SERVICE_RUNNING;
+    return true;
+}
+template<class Configure, class Transition, class Verify, class Rollback>
+inline bool ServiceSettingTransaction(Configure configure, Transition transition, Verify verify, Rollback rollback) {
+    if (configure() && transition() && verify()) return true;
+    rollback();
+    return false;
+}
 inline bool SetSvcStart(const wchar_t* name, DWORD start, bool delayed) {
-    bool ok = false;
-    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
-        if (SC_HANDLE s = OpenServiceW(scm, name, SERVICE_CHANGE_CONFIG | SERVICE_STOP | SERVICE_START)) {
-            ok = ChangeServiceConfigW(s, SERVICE_NO_CHANGE, start, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
-            if (ok && start == SERVICE_AUTO_START) { SERVICE_DELAYED_AUTO_START_INFO d{delayed}; ChangeServiceConfig2W(s, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &d); }
-            SERVICE_STATUS ss{};
-            if (ok && start == SERVICE_DISABLED) ControlService(s, SERVICE_CONTROL_STOP, &ss);
-            if (ok && start == SERVICE_AUTO_START) StartServiceW(s, 0, nullptr);
-            CloseServiceHandle(s);
+    const SvcInfo before = GetSvc(name);
+    if (!before.exists) return false;
+    auto withService = [&](DWORD access, auto action) {
+        bool result = false;
+        if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+            if (SC_HANDLE service = OpenServiceW(scm, name, access)) {
+                result = action(service);
+                CloseServiceHandle(service);
+            }
+            CloseServiceHandle(scm);
         }
-        CloseServiceHandle(scm);
-    }
-    return ok;
+        return result;
+    };
+    auto setConfig = [&](DWORD type, bool isDelayed) {
+        return withService(SERVICE_CHANGE_CONFIG, [&](SC_HANDLE service) {
+            if (!ChangeServiceConfigW(service, SERVICE_NO_CHANGE, type, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)) return false;
+            if (type == SERVICE_AUTO_START) {
+                SERVICE_DELAYED_AUTO_START_INFO info{isDelayed};
+                if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &info)) return false;
+            }
+            return true;
+        });
+    };
+    auto transition = [&](DWORD target) {
+        return withService(SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS, [&](SC_HANDLE service) {
+            SERVICE_STATUS status{};
+            if (!QueryServiceStatus(service, &status)) return false;
+            if (status.dwCurrentState != target) {
+                if (target == SERVICE_STOPPED) ControlService(service, SERVICE_CONTROL_STOP, &status);
+                else if (target == SERVICE_RUNNING) StartServiceW(service, 0, nullptr);
+            }
+            for (int attempt = 0; attempt <= 80; ++attempt) {
+                if (!QueryServiceStatus(service, &status)) return false;
+                if (status.dwCurrentState == target) return true;
+                if (status.dwCurrentState != SERVICE_STOP_PENDING && status.dwCurrentState != SERVICE_START_PENDING) return false;
+                if (attempt < 80) Sleep(125);
+            }
+            return false;
+        });
+    };
+    auto restore = [&] {
+        bool restored = setConfig(before.start, before.delayed);
+        if (before.state == SERVICE_RUNNING || before.state == SERVICE_STOPPED)
+            restored = transition(before.state) && restored;
+        if (!restored) LogE(std::wstring(L"Could not fully roll back service settings for ") + name);
+    };
+    const bool needsTransition = start == SERVICE_DISABLED || start == SERVICE_AUTO_START;
+    return ServiceSettingTransaction(
+        [&] { return setConfig(start, delayed); },
+        [&] { return !needsTransition || transition(start == SERVICE_DISABLED ? SERVICE_STOPPED : SERVICE_RUNNING); },
+        [&] { return SvcMatches(GetSvc(name), start, delayed); },
+        restore);
 }
 // "On" = the service runs as Windows set it; "Off" = AnkhCore's lighter setting.
-inline bool SvcIsOn(const SvcDef& d) { const SvcInfo i = GetSvc(d.name); return i.exists && i.start != d.offStart && i.start != SERVICE_DISABLED; }
+inline bool SvcIsOn(const SvcDef& d, const SvcInfo& i) { return i.exists && i.start != d.offStart && i.start != SERVICE_DISABLED; }
+inline bool SvcIsOn(const SvcDef& d) { return SvcIsOn(d, GetSvc(d.name)); }
+inline const wchar_t* SvcStartLabel(const SvcInfo& i) {
+    switch (i.start) {
+    case SERVICE_DISABLED: return L"Disabled";
+    case SERVICE_DEMAND_START: return L"Manual";
+    case SERVICE_AUTO_START: return i.delayed ? L"Automatic (delayed)" : L"Automatic";
+    case SERVICE_BOOT_START: return L"Boot";
+    case SERVICE_SYSTEM_START: return L"System";
+    default: return L"Unknown";
+    }
+}
+inline const wchar_t* SvcStateLabel(DWORD state) {
+    switch (state) {
+    case SERVICE_STOPPED: return L"Stopped";
+    case SERVICE_RUNNING: return L"Running";
+    case SERVICE_START_PENDING: return L"Starting";
+    case SERVICE_STOP_PENDING: return L"Stopping";
+    case SERVICE_PAUSED: return L"Paused";
+    case SERVICE_PAUSE_PENDING: return L"Pausing";
+    case SERVICE_CONTINUE_PENDING: return L"Resuming";
+    default: return L"Unknown";
+    }
+}
 inline bool SetSvcOn(const SvcDef& d, bool on) {
     const SvcInfo i = GetSvc(d.name);
     if (!i.exists) { LogW(std::wstring(d.title) + L": not on this PC."); return false; }
@@ -957,7 +1071,7 @@ inline bool FindingActIsFix(FindingAct a) { return a == FindingAct::CreateRestor
 inline const wchar_t* FindingActLabel(FindingAct a) {
     switch (a) {
     case FindingAct::CreateRestorePoint: return L"Create restore point";
-    case FindingAct::StartWindhawk: return L"Start Windhawk";
+    case FindingAct::StartWindhawk: return L"Start Ptah";
     case FindingAct::OpenSystemCare: return L"Open System Care";
     case FindingAct::OpenSecurity: return L"Open Windows Security";
     case FindingAct::OpenUac: return L"Open UAC settings";
@@ -1006,7 +1120,7 @@ inline Health RunHealthScan(const Usage& u, const SecurityInfo& sec, const DiskI
     if (PendingReboot()) add(1, L"Windows is waiting for a restart.");
     if (u.ram > 90) add(1, L"Memory is almost full right now.", FindingAct::OpenProcesses);
     if (u.uptimeMs > kUptimeWarnMs) add(1, L"Not restarted for " + UptimeText(u.uptimeMs) + L".");
-    if (WindhawkInstalled() && !WindhawkRunning()) add(1, L"Windhawk is not running; mods are off.", FindingAct::StartWindhawk);
+    if (WindhawkInstalled() && !WindhawkRunning()) add(1, L"Ptah is not running; mods are off.", FindingAct::StartWindhawk);
     int worst = 0, sum = 0; for (const auto& f : h.findings) { worst = std::max(worst, f.severity); sum += f.severity; }
     h.score = worst >= 3 ? 3 : (worst == 2 || sum >= 3) ? 2 : sum ? 1 : 0;
     static const wchar_t* labels[] = {L"Excellent", L"Good", L"Needs attention", L"Critical"};

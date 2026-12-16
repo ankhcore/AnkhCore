@@ -8,6 +8,9 @@
 #include "op_progress.h"
 #include "brand_logo.h"
 #include "theme.h"
+#include "aging_cache.h"
+#include "font_metrics.h"
+#include "ui_ar.h"
 
 namespace ak {
 
@@ -37,12 +40,17 @@ inline bool FontInstalled(const wchar_t* face) {
     return found;
 }
 inline bool& LegacyFontsForced() { static bool v = false; return v; }   // test build: exercises the Windows 10 font path
-inline const wchar_t* GlyphMemory() { static const bool fluent = FontInstalled(L"Segoe Fluent Icons"); return fluent && !LegacyFontsForced() ? L"\xEEA0" : L"\xE950"; }   // not in Segoe MDL2
+inline bool HasVariableTextFont() { static const bool installed = FontInstalled(L"Segoe UI Variable Text"); return installed; }
+inline bool HasFluentIconFont() { static const bool installed = FontInstalled(L"Segoe Fluent Icons"); return installed; }
+inline const wchar_t* GlyphMemory() { return HasFluentIconFont() && !LegacyFontsForced() ? L"\xEEA0" : L"\xE950"; }   // not in Segoe MDL2
+inline int g_uiFontScalePct = 100;   // V4-6: user-adjustable font scale (90..125%)
 inline Fonts MakeFonts(int dpi) {
-    const bool variable = !LegacyFontsForced() && FontInstalled(L"Segoe UI Variable Text"), fluent = !LegacyFontsForced() && FontInstalled(L"Segoe Fluent Icons");
+    const bool variable = !LegacyFontsForced() && HasVariableTextFont(), fluent = !LegacyFontsForced() && HasFluentIconFont();
     const wchar_t* display = variable ? L"Segoe UI Variable Display" : L"Segoe UI", *body = variable ? L"Segoe UI Variable Text" : L"Segoe UI", *icons = fluent ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
+    const int sc = std::clamp(g_uiFontScalePct, 90, 125);
     auto f = [&](int px, int w, const wchar_t* face) {
-        return CreateFontW(-MulDiv(px, dpi, 96), 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        const int spx = std::max(9, px * sc / 100);
+        return CreateFontW(ScaledFontHeight(spx, dpi), 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                            CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
     };
     return {f(28, FW_SEMIBOLD, display), f(26, FW_SEMIBOLD, display), f(16, FW_SEMIBOLD, display), f(13, FW_NORMAL, body),
@@ -152,6 +160,85 @@ inline void DrawChamfered(Dc dc, const RECT& r, int cutPx, COLORREF fill, float 
 }
 
 inline float g_roundFillAlpha = -1.f;   // 4.0: >= 0 overrides the fill opacity of the next Round() calls (the Sidebar's own card glass)
+inline float g_cardFillOpacity = -1.f;  // A1: >= 0 overrides card & panel fill opacity independently from whole-window opacity
+// 4.0.3.8 (owner): smooth fade-in and fade-out for card hover glow so lighting glides away gracefully instead of snapping off.
+inline bool g_glowPending = false;   // a light is still fading: draw another frame
+inline bool g_motionOff = false;     // A8: MotionOff snaps hover glow immediately with 0 extra frames
+struct CardHoverState { float v = 0.f; float mx = 0.f, my = 0.f; uint64_t at = 0; };
+constexpr float kGlowReach = 320.f;
+inline ULONGLONG g_pageOpenedAt = 0;   // 4.1.0.5: when the page on screen was opened (menu icons pop in from then)
+inline int g_glowKeyDy = 0;   // 4.1.0.5: the page scroll while a page draws: a card keeps its light while the page scrolls
+// 4.1.0.7 (owner): the lamp button on Home: how strong the mouse light on the cards is (0 = off, which also skips its work)
+// and its colour style (0 the theme's own, 1 AnkhCore ice, 2 Pharaoh gold, 3 Cyber neon, 4 Crystal), the same as the glow mod.
+inline float g_cardGlowK = 1.f;
+inline int g_cardGlowStyle = 0;
+inline COLORREF CardGlowColor(COLORREF accent) {
+    switch (g_cardGlowStyle) {
+        case 1: return RGB(168, 234, 251);
+        case 2: return RGB(255, 224, 130);
+        case 3: return RGB(0, 245, 212);
+        case 4: return RGB(248, 250, 252);
+        default: return Mix(accent, RGB(255, 255, 255), 0.55);
+    }
+}
+inline float CardHoverGlow(const RECT& r, POINT cur, bool hovered, float& outMx, float& outMy) {
+    static std::unordered_map<uint64_t, CardHoverState> s_map;
+    static uint64_t s_lastMapPruneAt = 0;
+    PruneAgedEntries(s_map, GetTickCount64(), 2000, 256, 1000, s_lastMapPruneAt);
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(r.left)) << 32) ^
+                         (static_cast<uint64_t>(static_cast<uint32_t>(r.top + g_glowKeyDy)) * 2654435761ull) ^
+                         (static_cast<uint64_t>(static_cast<uint32_t>(r.right - r.left)) << 16);
+    const uint64_t now = GetTickCount64();
+    auto& st = s_map[key];
+    const float ky = static_cast<float>(g_glowKeyDy);   // the spot is kept in page coordinates
+    if (st.at == 0) { st.at = now; st.mx = (r.left + r.right) * 0.5f; st.my = (r.top + r.bottom) * 0.5f + ky; }
+    const float dt = std::min(0.08f, static_cast<float>(now - st.at) / 1000.f);
+    st.at = now;
+    float target = 0.f;
+    // 4.1.0.7 (owner: "the light jumps from place to place"): one light for the whole window. It glides after the mouse once
+    // per frame, and every card shows that same light, so moving from card to card it travels across instead of starting
+    // again at the mouse in the next card.
+    // one light per window (main window, Sidebar, Mini...): their mouse positions are in different coordinates
+    struct WinLight { float mx = -1.f, my = -1.f; uint64_t at = 0; };
+    static std::unordered_map<HWND, WinLight> s_lights;
+    WinLight& wl = s_lights[g_glowPaintWnd];
+    float& s_mx = wl.mx; float& s_my = wl.my; uint64_t& s_at = wl.at;
+    // 4.1.5.6 (owner: "the light around the circle drifts off to the left as if another mouse outside the page caught it"):
+    // a picture drawn with no mouse (g_ignoreCursor: cached frost, off-screen passes) hands in (-10000, -10000), and the
+    // shared light glided towards it for that frame. Only a real mouse position moves the light.
+    RECT client{};
+    const bool realCur = cur.x > -5000 && cur.y > -5000 && g_glowPaintWnd &&
+                         GetClientRect(g_glowPaintWnd, &client) && PtInRect(&client, cur) != 0;
+    if (s_at != now && realCur) {
+        const float sdt = s_at ? std::min(0.05f, static_cast<float>(now - s_at) / 1000.f) : 0.f;
+        // in window coordinates: the page (scrolled) and the header (not scrolled) read the same light
+        if (s_mx < 0.f) { s_mx = static_cast<float>(cur.x); s_my = static_cast<float>(cur.y); }
+        const float sk = 1.f - std::exp(-sdt * 9.f);
+        s_mx += (static_cast<float>(cur.x) - s_mx) * sk;
+        s_my += (static_cast<float>(cur.y) - s_my) * sk;
+        s_at = now;
+    }
+    if (realCur && (std::fabs(cur.x - s_mx) > .5f || std::fabs(cur.y - s_my) > .5f)) g_glowPending = true;
+    if (hovered) {
+        st.mx = s_mx; st.my = s_my + ky;
+        const float dx = std::max({static_cast<float>(r.left - cur.x), 0.f, static_cast<float>(cur.x - r.right)});
+        const float dy = std::max({static_cast<float>(r.top - cur.y), 0.f, static_cast<float>(cur.y - r.bottom)});
+        target = std::max(0.f, 1.f - std::sqrt(dx * dx + dy * dy) / kGlowReach);   // dimmer the farther the mouse is
+    }
+    if (g_motionOff) {
+        st.v = target;
+        if (hovered) { st.mx = s_mx; st.my = s_my + ky; }
+        outMx = st.mx; outMy = st.my - ky;
+        return st.v;
+    }
+    if (st.v < target) st.v = std::min(target, st.v + dt / 0.45f);
+    else st.v = std::max(target, st.v - dt / 1.3f);   // slow fade-out
+    if (st.v != target) g_glowPending = true;
+    outMx = st.mx; outMy = st.my - ky;
+    // Ease-out curve for natural glass lighting decay
+    return st.v * st.v * (3.f - 2.f * st.v);
+}
+
 inline void Round(Dc dc, const RECT& r, int rad, COLORREF fill, COLORREF border) {
     if (dc.d2d()) {
         const bool isCard = (fill == col::panel || fill == col::panel2 || fill == col::overlay || fill == col::side) || g_roundFillAlpha >= 0.f;   // 4.0: the Sidebar's tinted cards get the same gradient edge and sheen
@@ -164,7 +251,8 @@ inline void Round(Dc dc, const RECT& r, int rad, COLORREF fill, COLORREF border)
         if (dc.d->logCards && fill == col::panel) dc.d->cardLog.push_back(q);
         if (g_cardBackdropHook && (fill == col::panel || fill == col::panel2 || fill == col::side)) g_cardBackdropHook(dc, r, effRad);
         if (chamfer) {
-            DrawChamfered(dc, r, std::max(8, static_cast<int>(rr * 0.95f)), fill, 0.52f, border == col::border ? col::accent : border, 0.78f);
+            const float cf = (g_roundFillAlpha >= 0.f) ? g_roundFillAlpha : (g_cardFillOpacity >= 0.f ? std::clamp(g_cardFillOpacity, 0.05f, 1.0f) : 0.52f);
+            DrawChamfered(dc, r, std::max(8, static_cast<int>(rr * 0.95f)), fill, cf, border == col::border ? col::accent : border, 0.78f);
             return;
         }
         if (isCard && border == col::border) {
@@ -178,29 +266,35 @@ inline void Round(Dc dc, const RECT& r, int rad, COLORREF fill, COLORREF border)
                 dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left - 1.5f, q.top + 1.5f, q.right + 1.5f, q.bottom + 4.f), rr + 1.f, rr + 1.f), dc.d->Brush(sh, sa * .18f), 8.f);
             }
         }
-        const float fillAlpha = ultraGlass ? (fill == col::overlay ? 0.62f : fill == col::panel2 ? 0.40f : fill == col::side ? 0.34f : 0.30f)
+        const float baseFillAlpha = ultraGlass ? (fill == col::overlay ? 0.62f : fill == col::panel2 ? 0.40f : fill == col::side ? 0.34f : 0.30f)
                               : (hud && isCard) ? (fill == col::overlay ? 0.68f : fill == col::panel2 ? 0.58f : fill == col::side ? 0.48f : 0.48f)
                               : GlassAlpha(fill);
-        dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), dc.d->Brush(fill, g_roundFillAlpha >= 0.f ? g_roundFillAlpha : fillAlpha));
+        const float customCardAlpha = (isCard && g_cardFillOpacity >= 0.f)
+                              ? (fill == col::overlay ? std::clamp(g_cardFillOpacity + 0.20f, 0.15f, 1.0f) : std::clamp(g_cardFillOpacity, 0.05f, 1.0f))
+                              : baseFillAlpha;
+        dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), dc.d->Brush(fill, g_roundFillAlpha >= 0.f ? g_roundFillAlpha : customCardAlpha));
         const float cw = q.right - q.left, ch = q.bottom - q.top;
         const POINT cur = dc.d->cursorLocal;
-        const bool cardHovered = isCard && cw > 56.f && ch > 32.f &&
-            cur.x >= q.left - 18.f && cur.x <= q.right + 18.f && cur.y >= q.top - 18.f && cur.y <= q.bottom + 18.f;
-        if (isCard && cw > 56.f && ch > 32.f) {
+        const bool cardHovered = isCard && cw > 22.f && ch > 20.f &&
+            cur.x >= q.left - kGlowReach && cur.x <= q.right + kGlowReach && cur.y >= q.top - kGlowReach && cur.y <= q.bottom + kGlowReach;
+        float glowMx = (q.left + q.right) * 0.5f, glowMy = (q.top + q.bottom) * 0.5f;
+        const float hovT = (isCard && cw > 22.f && ch > 20.f && g_cardGlowK > 0.f) ? CardHoverGlow(r, cur, cardHovered, glowMx, glowMy) * g_cardGlowK : 0.f;
+        if (isCard && cw > 22.f && ch > 20.f) {
             // Subtle top-left glass sheen on every card
             if (auto* sg = dc.d->Gradient(RGB(255, 255, 255), hud ? 0.03f : 0.035f, RGB(255, 255, 255), 0.0f,
                                           D2D1::Point2F(q.left, q.top), D2D1::Point2F(q.left + cw * 0.45f, q.top + ch * 0.55f))) {
                 dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), sg);
             }
-            // Interactive glass sheen that follows the mouse cursor inside the card
-            if (cardHovered) {
+            // Interactive glass sheen that follows the mouse cursor and smoothly fades out on leave
+            if (hovT > 0.01f) {
                 ComPtr<ID2D1Layer> clipL;
                 ComPtr<ID2D1RoundedRectangleGeometry> clipG;
                 if (SUCCEEDED(dc.d->f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(q, rr, rr), &clipG)) &&
                     SUCCEEDED(dc.d->dc->CreateLayer(&clipL))) {
                     dc.d->dc->PushLayer(D2D1::LayerParameters(q, clipG.Get()), clipL.Get());
-                    dc.d->Halo(static_cast<float>(cur.x), static_cast<float>(cur.y), std::max(cw, ch) * 0.60f,
-                               Mix(col::accent, RGB(255, 255, 255), 0.55), 0.14f);
+                    dc.d->Halo(glowMx, glowMy, std::max(cw, ch) * 0.60f, CardGlowColor(col::accent), 0.14f * hovT);
+                    if (g_cardGlowStyle == 3)   // Cyber: a second, violet light beside the first
+                        dc.d->Halo(glowMx + cw * 0.12f, glowMy + ch * 0.10f, std::max(cw, ch) * 0.40f, RGB(155, 93, 229), 0.09f * hovT);
                     dc.d->dc->PopLayer();
                 }
             }
@@ -209,14 +303,21 @@ inline void Round(Dc dc, const RECT& r, int rad, COLORREF fill, COLORREF border)
             const GlassLayerSpec gl = GlassLayer(fill == col::overlay ? GlassLevel::Overlay : fill == col::panel2 ? GlassLevel::Elevated : GlassLevel::Surface);
             ID2D1Brush* edge = nullptr;
             if (isCard && (border == col::border || border == col::borderHi)) {
-                const COLORREF hiCol = Mix(col::accent, RGB(255, 255, 255), 0.42);
-                if (cardHovered) {
-                    const float mx = static_cast<float>(cur.x), my = static_cast<float>(cur.y);
-                    const float ox = (mx < (q.left + q.right) * 0.5f) ? q.right : q.left;
-                    const float oy = (my < (q.top + q.bottom) * 0.5f) ? q.bottom : q.top;
-                    edge = static_cast<ID2D1Brush*>(dc.d->Gradient(hiCol, 0.80f, col::border, 0.16f, D2D1::Point2F(mx, my), D2D1::Point2F(ox, oy)));
+                const COLORREF hiCol = hovT > 0.01f && g_cardGlowStyle ? CardGlowColor(col::accent) : Mix(col::accent, RGB(255, 255, 255), 0.42);
+                const float baseHi = border == col::borderHi ? 0.58f : 0.42f;
+                if (hovT > 0.01f) {
+                    // owner: the light on the edge is round and centred on the mouse. A straight gradient towards the far corner lit the
+                    // two ends of a wide button and left the middle dark when the mouse stood in the middle.
+                    const float reach = std::max(cw * 0.55f, ch * 1.4f) + 24.f;
+                    edge = static_cast<ID2D1Brush*>(dc.d->Radial(hiCol, baseHi + (0.80f - baseHi) * hovT, col::border, 0.14f + 0.04f * hovT, glowMx, glowMy, reach));
+                    if (!edge) {
+                        const float ox = (glowMx < (q.left + q.right) * 0.5f) ? q.right : q.left;
+                        const float oy = (glowMy < (q.top + q.bottom) * 0.5f) ? q.bottom : q.top;
+                        edge = static_cast<ID2D1Brush*>(dc.d->Gradient(hiCol, baseHi + (0.80f - baseHi) * hovT, col::border, 0.14f + 0.04f * hovT,
+                                                                       D2D1::Point2F(glowMx, glowMy), D2D1::Point2F(ox, oy)));
+                    }
                 } else {
-                    edge = static_cast<ID2D1Brush*>(dc.d->Gradient(hiCol, border == col::borderHi ? 0.58f : 0.42f, col::border, 0.14f,
+                    edge = static_cast<ID2D1Brush*>(dc.d->Gradient(hiCol, baseHi, col::border, 0.14f,
                                                                    D2D1::Point2F(q.left, q.top), D2D1::Point2F(q.left + cw * 0.35f, q.bottom)));
                 }
             } else if (border == col::border || (hud && border == col::borderHi)) {
@@ -231,7 +332,7 @@ inline void Round(Dc dc, const RECT& r, int rad, COLORREF fill, COLORREF border)
                 }
             }
             if (!edge) edge = dc.d->Brush(border);
-            dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), std::max(0.f, rr - .5f), std::max(0.f, rr - .5f)), edge, cardHovered ? 1.25f : 1.0f);
+            dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), std::max(0.f, rr - .5f), std::max(0.f, rr - .5f)), edge, 1.0f + 0.25f * hovT);
             if (hud && isCard && (q.right - q.left > 72.f) && (q.bottom - q.top > 38.f)) {
                 const COLORREF cGlow = (border == col::border || border == col::borderHi) ? col::accent : border;
                 DrawHudCorners(dc, q, rr, cGlow, fill == col::panel2 ? 1.10f : 0.85f);
@@ -285,6 +386,10 @@ inline void Outline(Dc dc, const RECT& r, int rad, COLORREF c) {
     Round(dc, r, rad, col::side, c);
 }
 inline void Text(Dc dc, const std::wstring& s, RECT r, HFONT f, COLORREF c, UINT fmt = DT_LEFT | DT_TOP | DT_SINGLELINE) {
+    if (UiArabicText(s)) {
+        fmt |= DT_RTLREADING;
+        if (!(fmt & DT_CENTER)) fmt |= DT_RIGHT;
+    }
     if (dc.d2d()) {
         if (s.empty()) return;
         if (auto l = dc.d->Layout(s, f, static_cast<float>(r.right - r.left), static_cast<float>(r.bottom - r.top), fmt))
@@ -546,9 +651,14 @@ struct Logo {
 
 // ---------------------------------------------------------------- immediate-mode widgets
 struct Hit { RECT r; std::function<void()> click; };
+// 4.1.0.7 (owner): AnkhCore locked after Anubis was insulted twice: only these places take a click (the Anubis chat, the window buttons)
+inline bool g_banned = false;
+inline std::vector<RECT> g_banAllow;
+inline void (*g_banTap)() = nullptr;
 struct Ui {
     HWND wnd = nullptr; int dpi = 96; Fonts f{}; POINT mouse{-1, -1}; bool down = false;
-    std::vector<Hit> hits; Animator* anim = nullptr;   // motion: null in the setup (values jump)
+    std::vector<Hit> hits; Animator* anim = nullptr;
+    std::vector<Hit> alts;   // 4.1.0.5 (owner): the second action of an icon (long press or right click), usually its page   // motion: null in the setup (values jump)
     int keyDy = 0;   // page scroll while a page draws: tween ids follow the content, not the screen position (else scrolling re-targets another control's animation)
     float Tween(int a, int b, int kind, bool on, int ms = 120, Ease e = Ease::OutCubic) { return anim ? anim->To(AnimId(a, b + keyDy, kind), on ? 1.f : 0.f, ms, e) : (on ? 1.f : 0.f); }
     int S(int v) const { return MulDiv(v, dpi, 96); }
@@ -556,11 +666,22 @@ struct Ui {
     bool Over(const RECT& r) const { return PtInRect(&r, mouse) != 0; }
     void Add(const RECT& r, std::function<void()> fn) { hits.push_back({r, std::move(fn)}); }
     bool Click(POINT p) {
+        if (g_banned) {
+            bool ok = false;
+            for (const RECT& r : g_banAllow) if (PtInRect(&r, p)) ok = true;
+            if (!ok) { if (g_banTap) g_banTap(); return true; }
+        }
         for (auto it = hits.rbegin(); it != hits.rend(); ++it)
             if (PtInRect(&it->r, p)) { auto fn = it->click; if (fn) fn(); return true; }
         return false;
     }
     bool OverAny() const { for (const auto& h : hits) if (PtInRect(&h.r, mouse)) return true; return false; }
+    void AddAlt(const RECT& r, std::function<void()> fn) { alts.push_back({r, std::move(fn)}); }
+    std::function<void()> AltAt(POINT p) const {
+        if (g_banned) return {};
+        for (auto it = alts.rbegin(); it != alts.rend(); ++it) if (PtInRect(&it->r, p)) return it->click;
+        return {};
+    }
 };
 // Pill toggle (Windows 11 style) in neon blue.
 inline void DrawToggle(Ui& u, Dc dc, int x, int y, bool on, bool enabled, bool hover) {
@@ -583,6 +704,7 @@ inline void DrawCheck(Ui& u, Dc dc, int x, int y, bool on, bool enabled, bool ho
     if (on) Text(dc, L"\xE73E", r, u.f.icon, enabled ? col::bg : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 enum class Btn { Primary, Secondary, Danger, Ghost };
+inline float g_btnGlowK = 1.f;   // 4.1.0.5: the glow setting (Appearance), set each frame by the paint
 inline void DrawButton(Ui& u, Dc dc, const RECT& r, const std::wstring& label, Btn kind, bool enabled, bool hover) {
     const bool classic = ActiveTheme().isClassic;
     const bool hud = ActiveTheme().isHud;
@@ -597,25 +719,57 @@ inline void DrawButton(Ui& u, Dc dc, const RECT& r, const std::wstring& label, B
     if (kind == Btn::Primary && enabled && dc.d2d()) {
         const float t = static_cast<float>(r.top), b = static_cast<float>(r.bottom), rr = u.S(20) / 2.f;
         const D2D1_RECT_F q = D2DRect(r);
-        if (hud) {
-            // Anubis HUD electric-blue glowing Primary button (like "Approve" in the Jarvis HUD reference)
-            Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, (r.right - r.left) * 2 / 3, col::accent, .18f + .12f * ht);
-            const COLORREF topC = Mix(RGB(12, 134, 235), RGB(48, 198, 255), ht);
-            const COLORREF botC = Mix(RGB(6, 78, 168), RGB(14, 110, 210), ht);
+        if (classic) {
+            if (ht > .01f) Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, (r.right - r.left) * 3 / 5, col::accent, .16f * ht);
+            const COLORREF topC = Mix(col::accent, RGB(40, 196, 255), ht);
+            const COLORREF botC = RGB(0, 134, 214);
             if (auto* g = dc.d->Gradient(topC, 1.f, botC, 1.f, D2D1::Point2F(0, t), D2D1::Point2F(0, b)))
                 dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), g);
-            dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), rr - .5f, rr - .5f),
-                                           dc.d->Brush(RGB(110, 235, 255), .85f + .15f * ht), 1.25f);
+            dc.d->dc->DrawLine(D2D1::Point2F(r.left + rr, t + .5f), D2D1::Point2F(r.right - rr, t + .5f), dc.d->Brush(RGB(200, 240, 255), .45f));
         } else {
-            if (ht > .01f) Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, (r.right - r.left) * 3 / 5, classic ? col::accent : RGB(255, 255, 255), (classic ? .16f : .08f) * ht);
-            const COLORREF topC = Mix(col::accent, classic ? RGB(40, 196, 255) : RGB(244, 246, 250), ht);
-            const COLORREF botC = classic ? RGB(0, 134, 214) : RGB(178, 184, 196);
-            if (auto* g = dc.d->Gradient(topC, 1.f, botC, 1.f, D2D1::Point2F(0, t), D2D1::Point2F(0, b)))
+            // 4.0.3.8 (owner): cohesive translucent glowing glass primary button (no opaque blue brick on glass UI!)
+            const COLORREF glowCol = col::accent;
+            Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, std::max<int>(r.right - r.left, r.bottom - r.top) * 2 / 3, glowCol, .16f + .14f * ht);
+            const float fillA = 0.18f + 0.14f * ht;
+            if (auto* g = dc.d->Gradient(Mix(col::panel2, glowCol, 0.35), fillA + 0.08f, Mix(col::panel, glowCol, 0.18), fillA, D2D1::Point2F(0, t), D2D1::Point2F(0, b)))
                 dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), g);
-            dc.d->dc->DrawLine(D2D1::Point2F(r.left + rr, t + .5f), D2D1::Point2F(r.right - rr, t + .5f), dc.d->Brush(classic ? RGB(200, 240, 255) : RGB(255, 255, 255), classic ? .45f : .35f));
+            dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), std::max(0.f, rr - .5f), std::max(0.f, rr - .5f)),
+                                           dc.d->Brush(Mix(glowCol, RGB(255, 255, 255), 0.25), .68f + .28f * ht), 1.35f);
+            text = Mix(col::text, RGB(255, 255, 255), 0.25);
         }
-    } else Round(dc, r, u.S(20), fill, border);
+    } else {
+        // 4.1.0.5 (owner): every button answers the mouse like the circles on the Dashboard: a soft light grows around it
+        if (enabled && ht > .01f && dc.d2d() && !classic) Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, std::max<int>(r.right - r.left, r.bottom - r.top) * 3 / 5, kind == Btn::Danger ? col::err : col::accent, .13f * ht * g_btnGlowK);
+        Round(dc, r, u.S(20), fill, (enabled && ht > .01f && !classic) ? Mix(border, kind == Btn::Danger ? col::err : col::accent, .55 * ht) : border);
+    }
     Text(dc, label, r, u.f.btn, text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+// 4.0.3.8: Translucent glowing glass pill button for active dashboard controls (Sidebar: on, Mini: on, Scan)
+inline void DrawGlassGlowButton(Ui& u, Dc dc, const RECT& r, const std::wstring& label, bool active, COLORREF tone, bool hover) {
+    const float ht = u.Tween(r.left, r.top, 2, hover);
+    if (dc.d2d()) {
+        const float t = static_cast<float>(r.top), b = static_cast<float>(r.bottom), rr = u.S(20) / 2.f;
+        const D2D1_RECT_F q = D2DRect(r);
+        if (active || ht > .01f) {
+            const float haloA = active ? (.20f + .12f * ht) : (.16f * ht);
+            Halo(dc, (r.left + r.right) / 2, (r.top + r.bottom) / 2, std::max<int>(r.right - r.left, r.bottom - r.top) * 2 / 3, tone, haloA);
+        }
+        const float topA = active ? (0.24f + 0.10f * ht) : (0.14f + 0.10f * ht);
+        const float botA = active ? (0.14f + 0.08f * ht) : (0.08f + 0.08f * ht);
+        const COLORREF topC = active ? Mix(col::panel2, tone, 0.36) : Mix(col::panel2, tone, 0.12 * ht);
+        const COLORREF botC = active ? Mix(col::panel, tone, 0.18) : col::panel;
+        if (auto* g = dc.d->Gradient(topC, topA, botC, botA, D2D1::Point2F(0, t), D2D1::Point2F(0, b)))
+            dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(q, rr, rr), g);
+        const COLORREF rimCol = active ? Mix(tone, RGB(255, 255, 255), 0.20) : (hover ? tone : col::border);
+        const float rimA = active ? (0.78f + 0.20f * ht) : (0.40f + 0.35f * ht);
+        dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(q.left + .5f, q.top + .5f, q.right - .5f, q.bottom - .5f), std::max(0.f, rr - .5f), std::max(0.f, rr - .5f)),
+                                       dc.d->Brush(rimCol, rimA), active ? 1.45f : 1.05f);
+        Text(dc, label, r, u.f.btn, active ? Mix(col::text, tone, 0.32) : (hover ? col::text : col::sub), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        Round(dc, r, u.S(20), active ? Mix(col::panel2, tone, .20) : col::panel, active ? tone : col::border);
+        Text(dc, label, r, u.f.btn, active ? tone : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }
 // 2.8.3: a button whose colour is a status (for example the Scan button turning green when the last scan was good). Same shape and text as the others.
 inline void DrawStatusButton(Ui& u, Dc dc, const RECT& r, const std::wstring& label, COLORREF tone, bool enabled, bool hover) {
@@ -773,9 +927,44 @@ struct Ctx {
     inline void Hit(const RECT& r, std::function<void()> fn) {
         RECT i; if (IntersectRect(&i, &r, &clip)) u.Add(i, std::move(fn));
     }
+    // Long press or right click on the same place: the second action (call it after Hit for that place).
+    inline void HitAlt(const RECT& r, std::function<void()> fn) {
+        RECT i; if (IntersectRect(&i, &r, &clip)) u.AddAlt(i, std::move(fn));
+    }
     bool Hover(const RECT& r) const { RECT i; return IntersectRect(&i, &r, &clip) && u.Over(i); }
 };
-inline void Section(Ctx& c, const std::wstring& title, const std::wstring& sub = L"") {
+inline void Section(Ctx& c, const std::wstring& rawTitle, const std::wstring& rawSub = L"") {
+    const auto& title = UiLabel(rawTitle);
+    const auto& sub = UiLabel(rawSub);
+    if (UiArabicText(title)) {
+        c.gridOpen = false;
+        c.y += c.S(10);
+        const bool hud = ActiveTheme().isHud || ActiveTheme().isChamfered;
+        const bool modern = !ActiveTheme().isClassic;
+        if (modern) {
+            RECT bar{c.x + c.w - c.S(4), c.y + c.S(4), c.x + c.w, c.y + c.S(22)};
+            if (hud) Halo(c.dc, bar.left + c.S(2), (bar.top + bar.bottom) / 2, c.S(12), col::accent, .28f);
+            Round(c.dc, bar, c.S(4), col::accent, col::accent);
+            Text(c.dc, title, RECT{c.x, c.y, c.x + c.w - c.S(12), c.y + c.S(28)}, c.u.f.h2, col::text, DT_RTLREADING | DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            const int tw = TextWidth(c.dc, title, c.u.f.h2);
+            const int rx1 = c.x + c.w - c.S(22) - tw;
+            if (rx1 > c.x + c.S(24)) {
+                const int ly = c.y + c.S(14);
+                Line(c.dc, c.x + c.S(8), ly, rx1, ly, Mix(col::panel, hud ? col::accent : col::border, hud ? .38 : .55));
+                if (hud) DrawDot(c.dc, c.x + c.S(3), ly - c.S(2), c.S(5), col::accent);
+            }
+        } else {
+            Text(c.dc, title, RECT{c.x, c.y, c.x + c.w, c.y + c.S(28)}, c.u.f.h2, col::text, DT_RTLREADING | DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+        c.y += c.S(28);
+        if (!sub.empty()) {
+            int h = TextHeight(c.dc, sub, c.w, c.u.f.small);
+            Text(c.dc, sub, RECT{c.x, c.y, c.x + c.w, c.y + h}, c.u.f.small, col::sub, DT_WORDBREAK | DT_RIGHT | (UiArabicText(sub) ? DT_RTLREADING : 0));
+            c.y += h + c.S(4);
+        }
+        c.y += c.S(8);
+        return;
+    }
     c.gridOpen = false;
     c.y += c.S(10);
     const bool hud = ActiveTheme().isHud || ActiveTheme().isChamfered;
@@ -842,7 +1031,16 @@ inline int ChipFlow(Ctx& c, const std::vector<std::pair<std::wstring, COLORREF>>
     }
     return chips.empty() ? 0 : line + 1;
 }
-inline void Row(Ctx& c, const RowSpec& r) {
+inline void Row(Ctx& c, const RowSpec& source) {
+    RowSpec localized;
+    if (arabicUi) {
+        localized = source;
+        localized.title = UiLabel(source.title);
+        localized.desc = UiLabel(source.desc);
+        for (auto& ch : localized.chips) ch.first = UiLabel(ch.first);
+        for (auto& b : localized.buttons) b.label = UiLabel(b.label);
+    }
+    const RowSpec& r = arabicUi ? localized : source;
     int rightW = 0;
     if (r.toggle >= 0) rightW = c.S(60);
     for (const auto& b : r.buttons) rightW += std::max(c.S(96), TextWidth(c.dc, b.label, c.u.f.btn) + c.S(28)) + c.S(8);
@@ -856,7 +1054,7 @@ inline void Row(Ctx& c, const RowSpec& r) {
                          r.desc.size() <= 165 && r.desc.find(L'\n') == std::wstring::npos &&
                          ChipFlow(c, r.chips, colW - lead - rightW - c.S(18)) <= 1;
     const bool isCol1 = useGrid && c.gridOpen && (c.y == c.gridExpectedY);
-    const int rowX = useGrid ? (isCol1 ? (c.x + colW + gap) : c.x) : c.x;
+    const int rowX = useGrid ? ((isCol1 != arabicUi) ? (c.x + colW + gap) : c.x) : c.x;
     const int rowW = useGrid ? colW : c.w;
     const int rowY = (useGrid && isCol1) ? c.gridRowTop : c.y;
 
@@ -867,6 +1065,14 @@ inline void Row(Ctx& c, const RowSpec& r) {
     int h = std::max(c.S(useGrid ? 84 : 60), c.S(14) + c.S(22) + descH + c.S(14) + chipLines * c.S(23));
     if (useGrid && isCol1) h = std::max(h, c.gridCol0H);
 
+    // Reflect rectangles before drawing and hit testing. Keep the glyphs themselves upright.
+    const auto leftAt = [=](int x, int width) { return arabicUi ? rowX + rowW - (x - rowX) - width : x; };
+    const auto place = [&](RECT rect) {
+        const int width = rect.right - rect.left;
+        rect.left = leftAt(rect.left, width);
+        rect.right = rect.left + width;
+        return rect;
+    };
     RECT box{rowX, rowY, rowX + rowW, rowY + h};
     if (c.Visible(box)) {
         const bool hov = c.Hover(box);
@@ -889,11 +1095,11 @@ inline void Row(Ctx& c, const RowSpec& r) {
         }
         if (r.check >= 0) {
             const int cy = rowY + (h - c.S(20)) / 2;
-            DrawCheck(c.u, c.dc, rowX + c.S(18), cy, r.check == 1, r.enabled, hov);
-            c.Hit(RECT{rowX, rowY, lx, rowY + h}, r.onCheck);
+            DrawCheck(c.u, c.dc, leftAt(rowX + c.S(18), c.S(20)), cy, r.check == 1, r.enabled, hov);
+            c.Hit(place(RECT{rowX, rowY, lx, rowY + h}), r.onCheck);
         }
         if (r.icon) {
-            const int ibSz = c.S(34), ibX = lx - c.S(44), ibY = rowY + (h - ibSz) / 2;
+            const int ibSz = c.S(34), ibX = leftAt(lx - c.S(44), ibSz), ibY = rowY + (h - ibSz) / 2;
             RECT ib{ibX, ibY, ibX + ibSz, ibY + ibSz};
             if (hud && c.dc.d2d()) {
                 Halo(c.dc, ibX + ibSz / 2, ibY + ibSz / 2, ibSz * 3 / 4, r.iconColor, 0.20f);
@@ -904,31 +1110,34 @@ inline void Row(Ctx& c, const RowSpec& r) {
             Text(c.dc, r.icon, ib, c.u.f.icon, r.iconColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         int ty = rowY + c.S(13);
-        Text(c.dc, r.title, RECT{lx, ty, lx + tw, ty + c.S(22)}, c.u.f.btn, r.enabled ? col::text : col::faint, DT_SINGLELINE | DT_END_ELLIPSIS);
+        Text(c.dc, r.title, place(RECT{lx, ty, lx + tw, ty + c.S(22)}), c.u.f.btn, r.enabled ? col::text : col::faint, DT_SINGLELINE | DT_END_ELLIPSIS);
         ty += c.S(22);
-        if (descH) { Text(c.dc, r.desc, RECT{lx, ty, lx + tw, ty + descH}, c.u.f.small, col::sub, DT_WORDBREAK); ty += descH + c.S(4); }
+        if (descH) { Text(c.dc, r.desc, place(RECT{lx, ty, lx + tw, ty + descH}), c.u.f.small, col::sub, DT_WORDBREAK); ty += descH + c.S(4); }
         ChipFlow(c, r.chips, tw, [&](size_t i, int dx, int line, bool isLive) {
-            Chip(c, lx + dx, ty + line * c.S(23), r.chips[i].first, r.chips[i].second, isLive);
+            const int chipX = arabicUi ? leftAt(lx + dx, TextWidth(c.dc, r.chips[i].first, c.u.f.tiny) + c.S(isLive ? 26 : 16)) : lx + dx;
+            Chip(c, chipX, ty + line * c.S(23), r.chips[i].first, r.chips[i].second, isLive);
         });
         int rx = rowX + rowW - c.S(18);
         if (r.toggle >= 0) {
             rx -= c.S(42);
             RECT tr{rx, rowY + (h - c.S(22)) / 2, rx + c.S(42), rowY + (h + c.S(22)) / 2};
+            tr = place(tr);
             DrawToggle(c.u, c.dc, tr.left, tr.top, r.toggle == 1, r.enabled && !c.busy, c.Hover(tr));
-            if (r.enabled && r.onToggle) c.Hit(RECT{rx - c.S(10), rowY, rx + c.S(52), rowY + h}, r.onToggle);
+            if (r.enabled && r.onToggle) c.Hit(place(RECT{rx - c.S(10), rowY, rx + c.S(52), rowY + h}), r.onToggle);
             rx -= c.S(18);
         }
         for (auto it = r.buttons.rbegin(); it != r.buttons.rend(); ++it) {
             const int bw = std::max(c.S(96), TextWidth(c.dc, it->label, c.u.f.btn) + c.S(28));
             RECT br{rx - bw, rowY + (h - c.S(34)) / 2, rx, rowY + (h + c.S(34)) / 2};
             const bool en = it->enabled && !c.busy;
+            br = place(br);
             DrawButton(c.u, c.dc, br, it->label, it->kind, en, c.Hover(br));
             if (en && it->fn) c.Hit(br, it->fn);
             rx -= bw + c.S(8);
         }
         if (!r.right.empty()) {
             const int w = TextWidth(c.dc, r.right, c.u.f.small);
-            Text(c.dc, r.right, RECT{rx - w, rowY, rx, rowY + h}, c.u.f.small, r.rightColor, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            Text(c.dc, r.right, place(RECT{rx - w, rowY, rx, rowY + h}), c.u.f.small, r.rightColor, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         }
     }
     if (!useGrid) {
@@ -949,15 +1158,17 @@ inline void Buttons(Ctx& c, const std::vector<BtnSpec>& bs) {
     c.gridOpen = false;
     int x = c.x;
     for (const auto& b : bs) {
-        const int bw = std::max(c.S(120), TextWidth(c.dc, b.label, c.u.f.btn) + c.S(32));
+        const int bw = std::min(c.w, std::max(c.S(120), TextWidth(c.dc, UiLabel(b.label), c.u.f.btn) + c.S(32)));
         if (x > c.x && x + bw > c.x + c.w) { x = c.x; c.y += c.S(46); }   // wrap instead of running off the page
         RECT br{x, c.y, x + bw, c.y + c.S(38)};
-        if (c.Visible(br)) { const bool en = b.enabled && !c.busy; DrawButton(c.u, c.dc, br, b.label, b.kind, en, c.Hover(br)); if (en && b.fn) c.Hit(br, b.fn); }
+        if (arabicUi) { br.right = c.x+c.w-(x-c.x); br.left = br.right-bw; }
+        if (c.Visible(br)) { const bool en = b.enabled && !c.busy; DrawButton(c.u, c.dc, br, UiLabel(b.label), b.kind, en, c.Hover(br)); if (en && b.fn) c.Hit(br, b.fn); }
         x += bw + c.S(10);
     }
     c.y += c.S(38) + c.S(12);
 }
-inline void Para(Ctx& c, const std::wstring& s, HFONT f, COLORREF color) {
+inline void Para(Ctx& c, const std::wstring& source, HFONT f, COLORREF color) {
+    const auto& s = UiLabel(source);
     c.gridOpen = false;
     const int h = TextHeight(c.dc, s, c.w, f);
     Text(c.dc, s, RECT{c.x, c.y, c.x + c.w, c.y + h}, f, color, DT_WORDBREAK);

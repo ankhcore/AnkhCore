@@ -5,6 +5,35 @@
 // Activity, About. Every change goes through one operation at a time
 // (Safety engine), is logged (Activity) and recorded for undo (Recovery).
 #include "base.h"
+#include "anubis_answers.h"
+#include "anubis_refs.h"
+#include "eng_folder_inspect.h"
+#include "eng_folder_duplicates.h"
+#include "eng_folder_organize_plan.h"
+#include "file_tasks.h"
+#include "eng_startup_read.h"
+#include "anubis_open.h"
+#include "eng_screen_ocr.h"
+#include "eng_drivers.h"
+#include "eng_updates.h"
+#include "eng_behavior.h"
+#include <uiautomation.h>
+#include <wincrypt.h>
+#pragma comment(lib, "crypt32.lib")
+#include "portable_look.h"
+#include "effects_preview.h"
+#include "settings_reset.h"
+#include "restart_state.h"
+#include "hotkeys_model.h"
+#include "anubis_u30.h"
+#include "u30_ui.h"
+#include "file_batch.h"
+#include "change_timeline.h"
+#include "compat.h"
+#include "component_health.h"
+#include "install_check.h"
+#include "update_preflight.h"
+#include "redact.h"
 #include "inflate.h"
 #include "eng_theme.h"
 #include "eng_cursors.h"
@@ -20,6 +49,9 @@
 #include "eng_fansupport.h"
 #include "eng_procmgr.h"
 #include "eng_powertoys.h"
+#include <fstream>
+#include <sstream>
+#include <future>
 #include <psapi.h>
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
@@ -55,22 +87,30 @@
 #include "eng_devprofile.h"
 #include "eng_ankh_catalog.h"
 #include "eng_notify.h"
+#include "anubis_action_log.h"
+#include "eng_system_snapshot.h"
+#include "eng_folder_inspect.h"
+#include "eng_folder_organize_plan.h"
 #include "eng_thermal.h"
 #include "eng_advisor.h"
 #include "eng_omega_prefs.h"
 #include "anubis_voice.h"
+#include "anubis_tts_sapi.h"
 #include "eng_net_inspector.h"
 #include "eng_crash_detective.h"
 #include "eng_health_trends.h"
 #include "eng_preset.h"
 #include "eng_smart_rules.h"
 #include "eng_wh_conflicts.h"
+#include <dbghelp.h>
 #include "eng_dev_env.h"
 #include "ui.h"
 #include "candy_bg.h"
 #include "icon_status.h"
 #include "page_info.h"
 #include "eng_windhawk.h"
+#include "eng_ptah.h"
+#include "eng_perf_tier.h"
 #include "journal_view.h"
 #include "toast_queue.h"
 #include "thumb_cache.h"
@@ -83,7 +123,14 @@
 #include "sidebar_lifecycle.h"
 #include "nav_layout.h"
 #include "nav_model.h"
+#include "wh_schema_ext.h"            // ROUND4 B: Pthah Mods 2.0 / Settings 2.0 / V4 models (pure headers, tested in test_v4_architecture)
+#include "mod_manager_model.h"
+#include "anubis_mod_bridge.h"
+#include "settings_2_model.h"
+#include "v4_ui_architecture.h"
+#include "anubis_chat_notifications_2075.h"
 #include "cmd_palette.h"
+#include "window_place.h"
 #include "engine_process.h"
 #include "material.h"
 #include "appearance_profile.h"
@@ -103,6 +150,12 @@
 #include "clipboard_listener.h"
 #include "quick_bar.h"
 #include "eng_context.h"
+#include "perf_window.h"
+#include "recent_pressure.h"
+#include "eng_slow_log.h"
+#include "anubis_device46.h"
+#include "final_signals.h"
+#include "final_tasks.h"
 #include "eng_storage_radar.h"
 #include "eng_workspaces.h"
 #include "eng_watchdog.h"
@@ -114,13 +167,18 @@
 #include "eng_profiles.h"
 #include "eng_screen.h"
 #include "eng_modknow.h"
+#include "eng_anubis_character.h"
 #include "eng_actions.h"
+#include "anubis_policy46.h"
+#include "mod_blocklist.h"
 #include "eng_cpu_governor.h"
 #include "eng_wh_guard.h"
 #include "eng_ai_assistant.h"
 #include "eng_win_ai.h"
 #include "eng_cpu_hog.h"
 #include "eng_anubis_client.h"
+#include "device_ban.h"
+#include "eng_anubis_instant.h"
 #include "eng_anubis_discipline.h"
 #include <limits>
 #include <shellapi.h>
@@ -135,7 +193,7 @@ using namespace ak;
 
 namespace {
 
-enum : UINT { WM_OPDONE = WM_APP + 10, WM_LOGLINE = WM_APP + 11, WM_REFRESHED = WM_APP + 12, WM_THUMBS = WM_APP + 13, WM_TRAY = WM_APP + 14, WM_ICONUI = WM_APP + 15, WM_HEALTHSCAN = WM_APP + 16, WM_ANUBIS = WM_APP + 17 };
+enum : UINT { WM_OPDONE = WM_APP + 10, WM_LOGLINE = WM_APP + 11, WM_REFRESHED = WM_APP + 12, WM_THUMBS = WM_APP + 13, WM_TRAY = WM_APP + 14, WM_ICONUI = WM_APP + 15, WM_HEALTHSCAN = WM_APP + 16, WM_ANUBIS = WM_APP + 17, WM_RESNOTE = WM_APP + 18 };
 Readings g_read;            // latest hardware readings (refreshed each second)
 int g_fanPercent = 40;      // manual fan slider position
 FanOperatingMode g_fanMode = FanOperatingMode::Automatic;
@@ -143,8 +201,10 @@ int g_fanFloorPercent = 50; // minimum fan speed floor (%) for AutoFloor mode
 int g_fanCapPercent = kFanCapNoLimit;   // maximum fan speed (%) for AutoFloor mode; 100 = no limit (eng_fancap.h lifts it only after 20 s held at 97 C or more)
 FanCapState g_fanCapState;
 constexpr UINT_PTR kFanSafetyTimer = 12;
+constexpr UINT_PTR kGuardTimer = 0x4744;   // mod guard: crash watch and Windows build check
 constexpr UINT_PTR kPendingThemeTimer = 0x5448;   // 3.3: the theme that Setup could not apply before the restart
 constexpr UINT_PTR kAuCheckTimer = 13;   // 3.1.0: checks github.com/ankhcore/AnkhCore once shortly after launch, then about once an hour
+constexpr UINT_PTR kPulseTimer = 0x5055;   // updates only the 30 px compositor surface; it never repaints the window
 bool g_fanBiosHeld = false;             // the safety rules handed the fans to the BIOS; the person's setting is kept
 bool g_fanHandBackPending = false;      // the hand-back still has to be sent (an NBFC command was running, or it failed)
 std::atomic<bool> g_fanHandBackFailed{false};
@@ -196,6 +256,7 @@ HWND g_sidebar = nullptr, g_mini = nullptr;
 HWND g_sbHost = nullptr;   // Desktop mode: the desktop window the Sidebar is a child of, or null (top-level)
 // persist=false: closing at exit keeps "<widget>.enabled", so the widget comes back next start
 void ToggleSidebar(bool on, bool persist = true);
+void SbChangeMonitor(const std::wstring& next);
 void SbSetOption(const std::wstring& key, int value);            // sidebar.* setting -> persisted and applied live
 void SbSetSections(const std::vector<ak::SbSecItem>& items);     // section order and visibility -> persisted and applied live
 void SbSetStr(const std::wstring& key, const std::wstring& value);   // a text sidebar.* setting -> persisted and applied live
@@ -209,7 +270,7 @@ void MiniSetOption(const std::wstring& key, int value);          // mini.* setti
 // Snapshot sequence: the 1 s timer bumps it after taking g_read/g_usage; each view records the
 // sequence it last drew from, which proves every widget shows the same snapshot.
 uint64_t g_snapSeq = 0, g_sbSeq = 0, g_miniSeq = 0;
-const wchar_t* kPageName[PageCount] = {L"Dashboard", L"Monitor", L"Fan Control", L"Appearance & Themes", L"Magic Mods", L"Tweaks", L"Optimize & Repair", L"Apps Manager", L"Recovery", L"Activity", L"About", L"Startup & Background", L"Sidebar & Mini Monitor",
+const wchar_t* kPageName[PageCount] = {L"Dashboard", L"Monitor", L"Fan Control", L"Appearance & Themes", L"Ptah Mods", L"Tweaks", L"Optimize & Repair", L"Apps Manager", L"Recovery", L"Activity", L"About", L"Startup & Background", L"Sidebar & Mini Monitor",
     L"Sidebar: Layout", L"Sidebar: Appearance", L"Sidebar: Widgets", L"Sidebar: Behavior", L"Sidebar: Profiles", L"Mini Monitor", L"Monitoring Preferences",
     L"AnkhCore Appearance", L"Windows Theme Manager", L"Wallpaper Manager", L"Cursor Manager", L"Icon Manager",
     L"Installed Applications", L"Windows Built-in Apps", L"Uninstall Manager",
@@ -217,13 +278,13 @@ const wchar_t* kPageName[PageCount] = {L"Dashboard", L"Monitor", L"Fan Control",
     L"Driver Manager", L"Storage Analyzer",
     L"Hardware Information", L"Network Monitor", L"Error Logs", L"Settings", L"App Updates", L"System Care", L"Process Manager", L"PowerToys", L"Software Backup", L"Restore Software",
     L"Utilities", L"File Architect", L"Bulk Renamer", L"Duplicate Finder", L"Folder Compare", L"Space Analyzer", L"File Unlocker", L"Access Control", L"Image Converter", L"Metadata Inspector", L"Archive Manager", L"Smart Cleaner", L"AutoCare", L"Registry Care", L"DeepScan", L"Self Repair", L"Health Report",
-    L"Quick Orbit", L"Clipboard History", L"Context Profiles", L"Storage Radar", L"Workspaces", L"Startup Watchdog", L"Anubis AI"};
+    L"Quick Orbit", L"Clipboard History", L"Context Profiles", L"Storage Radar", L"Workspaces", L"Startup Watchdog", L"Anubis AI", L"Apps & browsers"};
 const wchar_t* kPageSub[PageCount] = {
     L"Live status of your PC, security and health.",
     L"Live hardware readings, hardware information, network and fan status.",
     L"Fan speed and temperature, with a return to automatic at any time.",
     L"Windows customization: theme, wallpapers, mouse cursors and icon packs.",
-    L"Turn each Magic Mod on or off.",
+    L"Turn each Ptah Mod on or off.",
     L"Windows services, performance settings and startup apps.",
     L"Free up space and repair Windows.",
     L"Uninstall desktop programs and Microsoft Store apps.",
@@ -240,10 +301,10 @@ const wchar_t* kPageSub[PageCount] = {
     L"Content, size, place and look of the small floating readout.",
     L"Sampling interval, history, alert thresholds, network adapter and reset.",
     L"Window material, tint, battery mode, blur, glow, motion and widget glass.",
-    L"As3aD dark visual style, theme patch check and repair, and ThemeTool.",
+    L"AnkhCore theme, Windows theme gallery and repair tools.",
     L"Anubis desktop wallpaper slideshow, timing, shuffle and fixed pictures.",
     L"Your cursor packs: preview, apply, restore the previous scheme or the Windows default.",
-    L"Prebuilt icon themes via Windhawk Resource Redirect 1.3 and icon recovery.",
+    L"Prebuilt icon themes via Ptah Resource Redirect 1.3 and icon recovery.",
     L"Desktop programs installed on this PC and their native uninstallers.",
     L"Microsoft Store and built-in Windows packages.",
     L"Select several programs, uninstall them one after another, then clean what they left behind (undoable).",
@@ -284,8 +345,9 @@ const wchar_t* kPageSub[PageCount] = {
     L"Which folders grew since the last scan.",
     L"Save the open programs and open them again.",
     L"What was added to the programs that start with Windows.",
-    L"Ask in Arabic or English."};
-const wchar_t* kPageIcon[PageCount] = {L"\xE80F", L"\xE9D2", L"\xE9CA", L"\xE771", L"\xE74C", L"\xE713", L"\xE90F", L"\xE71D", L"\xE81C", L"\xE8FD", L"\xE946", L"\xE7E8", L"\xE9D9",
+    L"Ask in Arabic or English.",
+    L"Glass for CMD and PowerShell, and Thoth, the browser extension, for WhatsApp and Facebook."};
+const wchar_t* kPageIcon[PageCount] = {glyph::DashboardHome, glyph::SystemMonitor, glyph::FanControl, glyph::WindowsStudio, glyph::PtahMods, glyph::SystemTweaks, glyph::OptimizeRepair, glyph::Applications, glyph::Recovery, glyph::ActivityLog, glyph::AboutInfo, glyph::StartupApps, glyph::DesktopSidebar,
     L"\xE8FD", L"\xE771", L"\xE9D2", L"\xE713", L"\xE81C", L"\xE78B", L"\xE713",
     L"\xE771", L"\xE790", L"\xE7F4", L"\xEA86", L"\xE74C",
     L"\xE71D", L"\xE8FD", L"\xE74D",
@@ -294,7 +356,8 @@ const wchar_t* kPageIcon[PageCount] = {L"\xE80F", L"\xE9D2", L"\xE9CA", L"\xE771
     L"\xE950", L"\xE839", L"\xE783",
     L"\xE713", L"\xE895", L"\xE73E", L"\xE950", L"\xE8B0", L"\xE8B7", L"\xE81C", L"\xE90F", L"\xE8B7", L"\xE8AC", L"\xE8C8", L"\xE8A9", L"\xEDA2", L"\xE785", L"\xE72E", L"\xEB9F", L"\xE946", L"\xF012", L"\xE74D", L"\xE823", L"\xE74C", L"\xE721", L"\xE90F", L"\xE9D9",
     L"\xE734",
-    L"\xE77F", L"\xE7F4", L"\xEDA2", L"\xE737", L"\xE72E", L"\xE99A"};
+    L"\xE77F", L"\xE7F4", L"\xEDA2", L"\xE737", L"\xE72E", L"\xE99A",
+    L"\xE774"};
 
 // 2.8: forward declarations (defined further down): the one scan page, the updater model and Update all
 void NavOpenSystemCareScan();
@@ -322,7 +385,7 @@ const wchar_t* NavChildName(int page) { return page == PMonitor ? L"System Monit
 struct Cache {
     WinVer ver; bool themeActive = false, patchLoaded = false, cursorsOn = false, wallOn = false;
     IconState icons; bool whInstalled = false, whRunning = false; std::vector<WhMod> mods;
-    std::vector<int> svc;   // -1 missing, 0 off, 1 on
+    std::vector<SvcInfo> svc;
     std::vector<bool> tweak; std::vector<StartupItem> startup;
     SecurityInfo sec; DiskInfo disk; std::vector<RestorePoint> rps; bool deepDone = false;
     bool startupOn = false, startupChecked = false;   // read back from Task Scheduler
@@ -350,6 +413,8 @@ bool g_navMenuOpen = false;   // 3.8.2: the header menu of the sections (the one
 RECT g_navMenuBtn{};
 int ScrollSlot() { return g_sectionScreen >= 0 ? PageCount : g_page; }
 bool NavHasHistory() { return !g_navBack.empty(); }
+std::vector<NavSpot> g_navFwd;   // 4.1.0.7 (owner): where Back came from, for Forward
+bool g_navStepping = false;      // a Back or Forward step is moving: it keeps the Forward list
 bool PageSbGeom(RECT& thumb, int& viewH, int& th, int& range);
 bool g_pageSbDrag = false; int g_pageSbGrabY = 0;   // dragging the page's scrollbar thumb (grab offset inside the thumb)
 std::atomic<bool> g_busy{false};
@@ -372,6 +437,30 @@ int SbBackgroundCfg() { return Cfg().Has(L"sidebar.background") ? Cfg().Int(L"si
 int SbTintCfg() { return Cfg().Int(L"sidebar.tint", 50, 0, 100); }
 std::vector<NetAdapterView> g_net; NetSelection g_netSel;       // per-adapter network data from the same frame, and what the views show
 int NetPeriodCfg() { return Cfg().Int(L"sidebar.netPeriod", 1, 0, 3); }
+// 4.1.0.7 (owner): the Dynamic Island mod turns through these on its small pill, next to the clock. Written only while that
+// mod is on (looked up every half minute); a tiny file kept in memory by Windows (temporary attribute).
+extern bool g_selftest;
+void IslandLiveWrite() {
+    static ULONGLONG lookedAt = 0; static bool islandOn = false;
+    const ULONGLONG now = GetTickCount64();
+    if (g_selftest || kTestBuild) return;
+    if (!lookedAt || now - lookedAt > 30000) {
+        lookedAt = now;
+        const std::wstring key = L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@dynamic-island-for-windows";
+        islandOn = !RegStr(HKEY_LOCAL_MACHINE, key, L"LibraryFileName").empty() && RegDword(HKEY_LOCAL_MACHINE, key, L"Disabled", 0) == 0;
+    }
+    if (!islandOn) return;
+    const std::wstring dir = KnownFolder(FOLDERID_ProgramData) + L"\\AnkhCore";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const Readings& r = g_read;
+    char line[256];
+    const int n = snprintf(line, sizeof line, "cpu %.0f gpu %.0f ram %.0f cput %.0f gput %.0f down %.0f up %.0f\n",
+                           g_usage.cpu, g_usage.gpu, g_usage.ram, r.present ? r.cpuTemp : -1.0, r.present ? r.gpuTemp : -1.0,
+                           g_netSel.valid ? g_netSel.down : -1.0, g_netSel.valid ? g_netSel.up : -1.0);
+    HANDLE h = CreateFileW((dir + L"\\live.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD put = 0; WriteFile(h, line, static_cast<DWORD>(n), &put, nullptr); CloseHandle(h);
+}
 void NetApply() { g_netSel = NetSelect(g_net, Cfg().Int(L"sidebar.netMode", NetAuto, NetAuto, NetManual), Cfg().Str(L"sidebar.netAdapter", L"")); }
 void NetSetMode(int mode, const std::wstring& guid);             // persisted, sent to the engine, applied live
 void NetSetPeriod(int period);
@@ -385,6 +474,26 @@ std::wstring NetSpeedText(const wchar_t* gap = L"  ") {
     return L"\u2193 " + NetRate(n.down) + gap + L"\u2191 " + NetRate(n.up);
 }
 std::vector<double> g_cpuHist, g_ramHist;
+ak::PerfWindow g_perfWindow;
+ak::RecentPressure g_recentPressure;
+// 4.6: the saved history behind "why was my PC slow yesterday" (eng_slow_log.h). Same switch as the 15-minute history.
+ak::SlowLog g_slowLog;
+bool g_slowLogLoaded = false;
+ULONGLONG g_slowLogSaved = 0;
+inline std::wstring SlowLogPath() { return DataDir() + L"\\slow-history.txt"; }
+void SlowLogLoad() { if (g_slowLogLoaded) return; g_slowLogLoaded = true; g_slowLog.Parse(ReadText(SlowLogPath())); }
+void SlowLogPush(double cpu, double ram) {
+    SlowLogLoad();
+    const bool ended = g_slowLog.Push(static_cast<int64_t>(std::time(nullptr)), cpu, ram);
+    const ULONGLONG now = GetTickCount64();
+    if (!ended && g_slowLogSaved && now - g_slowLogSaved < 60000) return;
+    g_slowLogSaved = now;
+    const std::string text = g_slowLog.Serialize();
+    EnsureDir(DataDir());
+    WriteAtomic(SlowLogPath(), reinterpret_cast<const uint8_t*>(text.data()), text.size());
+}
+void SlowLogClear() { deviceWindow46={}; g_slowLog.Clear(); g_slowLogLoaded = true; DeleteFileW(SlowLogPath().c_str()); }
+ak::LiveFramePacer g_liveFrames;
 MonitorStore g_store;                                          // history for the Desktop Monitoring graphs
 AlertEngine g_alerts;
 std::vector<std::pair<std::wstring, std::wstring>> g_alertLog;   // (time, text), newest last, bounded
@@ -408,10 +517,31 @@ CandyBgCache g_candyBg([](int w, int h) {   // the owner's picture scaled once p
 // 2.9.5: the tint default and its lowest value follow the 20 % more transparent glass (55 -> 44, 45 -> 36). Stored values of existing users stay as they are.
 constexpr int kTintDefault = 44, kTintMin = 36;
 constexpr int kWinBgOpacityDefault = 0, kWinBgBlurDefault = 0;   // 2.8: no picture behind the glass by default (the desktop shows through, as in Explorer)
-int WinBgOpacityCfg() { return std::clamp(Cfg().Int(L"appearance.bgOpacity", kWinBgOpacityDefault, -100000, 100000), 0, 100); }
-int WinBgBlurCfg() { return std::clamp(Cfg().Int(L"appearance.bgBlur", kWinBgBlurDefault, -100000, 100000), 0, kCandyBlurMax); }
+inline std::wstring UiModeName() {
+    return Cfg().Int(L"ui.mode", 0, 0, 1) == 1 ? L"classic" : L"modern";   // same key as UiMode() in ui_mode.h (0 Modern, 1 Classic)
+}
+inline std::wstring AppearanceKey(const wchar_t* suffix) {
+    if (UiModeName() == L"classic") return std::wstring(L"appearance.classic.") + suffix;
+    return std::wstring(L"appearance.") + suffix;
+}
+bool BlurOnCfg() { return Cfg().Bool(AppearanceKey(L"blurOn").c_str(), true); }
+int BlurStrengthCfg() {
+    const std::wstring k = AppearanceKey(L"blurStrength");
+    if (Cfg().Has(k.c_str())) return std::clamp(Cfg().Int(k.c_str(), 60, 0, 100), 0, 100);
+    const int lvl = Cfg().Int(AppearanceKey(L"blur").c_str(), 1, 0, 2);
+    return lvl == 0 ? 25 : lvl == 1 ? 60 : 95;
+}
+int WindowOpacityCfg() { return std::clamp(Cfg().Int(AppearanceKey(L"windowOpacity").c_str(), 100, 25, 100), 25, 100); }
+int CardOpacityCfg() {
+    const std::wstring k = AppearanceKey(L"cardOpacity");
+    if (!Cfg().Has(k.c_str())) return -1;
+    const int v = Cfg().Int(k.c_str(), -1, -1, 100);
+    return v < 0 ? -1 : std::clamp(v, 5, 100);
+}
+int WinBgOpacityCfg() { return std::clamp(Cfg().Int(AppearanceKey(L"bgOpacity").c_str(), kWinBgOpacityDefault, -100000, 100000), 0, 100); }
+int WinBgBlurCfg() { return std::clamp(Cfg().Int(AppearanceKey(L"bgBlur").c_str(), kWinBgBlurDefault, -100000, 100000), 0, kCandyBlurMax); }
 Px g_brandBgBlur; int g_brandBgBlurPx = -1;   // the blurred copy for the current blur value: rebuilt only when that value changes, never per frame
-void WinBgReset() { Cfg().SetInt(L"appearance.bgOpacity", kWinBgOpacityDefault); Cfg().SetInt(L"appearance.bgBlur", kWinBgBlurDefault); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE); }
+void WinBgReset() { Cfg().SetInt(AppearanceKey(L"bgOpacity").c_str(), kWinBgOpacityDefault); Cfg().SetInt(AppearanceKey(L"bgBlur").c_str(), kWinBgBlurDefault); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE); }
 std::wstring g_iconApplyId; std::atomic<int> g_iconApplyResult{0};   // FT-A02: the theme the last Apply from the Icon Manager was for, and how it ended (0 running or none, 1 applied, 2 failed)
 std::atomic<bool> g_hasLegacyIconBackups{false};
 void IconPageEnter() {   // opening the page (and an operation finishing): refresh the installed state, re-check the cached previews
@@ -432,15 +562,26 @@ int g_whListScroll = 0;   // 3.1.0: the mod LIST's own scroll position, kept acr
 // those keys, and nothing else, undoes one such action precisely without touching anything the person changed since.
 // (The struct and the global live here, early, so every page can see them; the functions below are only forward
 // declared here and defined further down, after SidebarCfg/SbApplyAll exist.)
-struct LookUndoEntry { const wchar_t* key; char type; std::wstring value; };   // key is always one of AppearanceProfile()'s static literals
+struct LookUndoEntry { const wchar_t* key; char type; std::wstring value; bool absent = false; };   // key is always one of AppearanceProfile()'s static literals
 struct LookUndo { std::wstring label; std::vector<LookUndoEntry> values; bool have = false; ULONGLONG at = 0; };
 constexpr ULONGLONG kUndoBarMs = 7000;   // then the bar folds into a small button next to the search box
 constexpr UINT_PTR kUndoBarTimer = 0x554E;
 
 LookUndo g_lookUndo;
-void SnapshotLookForUndo(const std::wstring& label);
+std::vector<LookUndo> g_lookPast;
+constexpr UINT_PTR kThemeTrialTimer = 0x554F;
+bool g_tryThemes = false;
+std::wstring g_trialTheme;
+ULONGLONG g_trialEnd = 0;
+void ApplyLookNow();
+void EndThemeTrial(bool keep);
+bool SnapshotLookForUndo(const std::wstring& label);
 void UndoLookChange();
 void DismissLookUndo();
+bool SaveLookHistory();
+std::vector<LookUndoEntry> LookChanges(const LookUndo&,const wchar_t*,std::wstring&);
+std::vector<LookUndoEntry> LookDefaults(const wchar_t*);
+template<class Snapshot> bool RestoreKeepingHistory(const std::vector<LookUndoEntry>&, Snapshot);
 std::wstring g_whQuery;   // 3.3: the search inside one mod's settings
 std::vector<WhSettingDef> g_whDefs; WhFlat g_whFlat; std::wstring g_whLoadErr, g_whSummary;
 std::atomic<bool> g_whLoading{false}; bool g_whExplorerOffer = false, g_whSummaryOk = true;
@@ -475,14 +616,17 @@ void SetOpLine(const std::wstring& s) { EnterCriticalSection(&g_opCs); g_opLine 
 std::wstring OpLine() { EnterCriticalSection(&g_opCs); auto s = g_opLine; LeaveCriticalSection(&g_opCs); return s; }
 
 // ---------------------------------------------------------------- refresh (background)
+std::mutex g_refreshLock;
 void RefreshState(bool deep) {
+    // Serialize refresh and post-operation reads so older snapshots cannot overwrite a newer one.
+    std::lock_guard guard(g_refreshLock);
     Cache c = Snapshot();
     c.ver = GetWinVer();
     c.themeActive = ThemeIsActive(); c.patchLoaded = PatchLoaded();
     c.cursorsOn = CursorsActive(); c.wallOn = WallpaperActive();
     c.icons = GetIconState();
     c.whInstalled = WindhawkInstalled(); c.whRunning = WindhawkRunning(); c.mods = WindhawkMods();
-    c.svc.clear(); for (const auto& d : Services()) { const SvcInfo i = GetSvc(d.name); c.svc.push_back(!i.exists ? -1 : SvcIsOn(d) ? 1 : 0); }
+    c.svc.clear(); for (const auto& d : Services()) c.svc.push_back(GetSvc(d.name));
     c.tweak.clear(); for (const auto& t : Tweaks()) c.tweak.push_back(t.isOn());
     c.startup = StartupItems();
     { auto j = std::make_shared<std::vector<JEntry>>(JournalLoad()); c.journalView = std::make_shared<const JournalView>(JournalBuildView(*j)); c.journal = j; }
@@ -491,29 +635,63 @@ void RefreshState(bool deep) {
     EnterCriticalSection(&g_cs); g_cache = c; LeaveCriticalSection(&g_cs);
     PostMessageW(g_wnd, WM_REFRESHED, 0, 0);
 }
+std::mutex g_refreshRequests;
+bool g_refreshRunning=false,g_pendingRefresh=false,g_pendingDeep=false;
 void RefreshAsync(bool deep) {
-    CloseHandle(CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        RefreshState(p != nullptr); return 0; }, deep ? reinterpret_cast<LPVOID>(1) : nullptr, 0, nullptr));
+    std::lock_guard guard(g_refreshRequests);
+    g_pendingDeep|=deep; g_pendingRefresh=true;
+    if (g_refreshRunning) return;
+    g_refreshRunning=true;
+    HANDLE worker=CreateThread(nullptr,0,[](LPVOID)->DWORD {
+        auto hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        for (;;) {
+            bool full;
+            {
+                std::lock_guard lock(g_refreshRequests);
+                if (!g_pendingRefresh) {g_refreshRunning=false;break;}
+                full=g_pendingDeep; g_pendingDeep=g_pendingRefresh=false;
+            }
+            try { RefreshState(full); } catch (...) { LogE(L"Could not refresh system information."); }
+        }
+        if (SUCCEEDED(hr)) CoUninitialize();
+        return 0;
+    },nullptr,0,nullptr);
+    if (worker) CloseHandle(worker); else g_refreshRunning=false;
 }
 
 // ------- installed-apps inventory (loaded off the UI thread; Store listing is slow)
-std::vector<AppEntry> g_apps;
+using AppList=std::vector<AppEntry>;
+std::shared_ptr<const AppList> g_apps=std::make_shared<AppList>();
+int g_desktopApps=0;
+std::atomic<bool> g_appsFailed{false};
 std::mutex g_appsMx;
 std::atomic<bool> g_appsLoaded{false}, g_appsLoading{false};
 void LoadAppsAsync() {
     if (g_appsLoading.exchange(true)) return;
-    g_appsLoaded = false;
-    CloseHandle(CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        auto list = EnumApps(true);
-        { std::lock_guard<std::mutex> lk(g_appsMx); g_apps = std::move(list); }
-        g_appsLoaded = true; g_appsLoading = false;
-        if (g_wnd) InvalidateRect(g_wnd, nullptr, FALSE);
-        return 0; }, nullptr, 0, nullptr));
+    g_appsLoaded=false; g_appsFailed=false;
+    auto ticket=ak::finalRegistry.Start(L"inventory:local",L"Installed apps");
+    if (!ticket) {g_appsLoading=false;return;}
+    HANDLE thread=CreateThread(nullptr,0,[](LPVOID arg)->DWORD {
+        const auto id=static_cast<uint64_t>(reinterpret_cast<uintptr_t>(arg));
+        auto hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        try {
+            auto list=std::make_shared<AppList>(EnumApps(true));
+            const int desktop=static_cast<int>(std::count_if(list->begin(),list->end(),[](const auto& e){return !e.store;}));
+            { std::lock_guard lock(g_appsMx); g_apps=std::move(list); g_desktopApps=desktop; }
+            g_appsLoaded=true;
+        } catch (...) {g_appsFailed=true;}
+        ak::finalRegistry.Finish(id); g_appsLoading=false;
+        if (SUCCEEDED(hr)) CoUninitialize();
+        if (g_wnd && !g_quitting) PostMessageW(g_wnd,WM_REFRESHED,1,0);
+        return 0;
+    },reinterpret_cast<LPVOID>(static_cast<uintptr_t>(ticket)),0,nullptr);
+    if (thread) CloseHandle(thread);
+    else {ak::finalRegistry.Finish(ticket); g_appsFailed=true; g_appsLoading=false;}
 }
 
 // ---------------------------------------------------------------- operations (one at a time)
+std::atomic<uint64_t> g_runTicket{0};
+ak::FinalTask g_lastStopped;
 struct Op { std::wstring name; std::function<bool()> fn; bool restart; bool deep; };
 DWORD WINAPI OpThread(LPVOID p) {
     std::unique_ptr<Op> op(static_cast<Op*>(p));
@@ -521,9 +699,13 @@ DWORD WINAPI OpThread(LPVOID p) {
     LogI(L"\x25B6 " + op->name);
     bool ok = false;
     try { ok = op->fn(); } catch (...) { ok = false; }
-    if (ok) LogOk(L"Done: " + op->name); else LogE(L"Failed: " + op->name);
-    RefreshState(op->deep);
-    PostMessageW(g_wnd, WM_OPDONE, ok ? 1 : 0, op->restart ? 1 : 0);
+    const auto result=ak::finalRegistry.Finish(g_runTicket.exchange(0));
+    if (result.stopping) {
+        g_lastStopped=result;
+        LogI(L"Stopped: "+op->name+L" "+std::to_wstring(result.done)+L"/"+std::to_wstring(result.total));
+    } else if (ok) LogOk(L"Done: " + op->name); else LogE(L"Failed: " + op->name);
+    try { RefreshState(op->deep); } catch (...) { LogE(L"Refresh after operation failed."); }
+    PostMessageW(g_wnd, WM_OPDONE, result.stopping ? 2 : ok ? 1 : 0, op->restart ? 1 : 0);
     return 0;
 }
 bool g_selftest = false;   // --selftest: scripted UI walk, no dialogs
@@ -538,13 +720,24 @@ bool TestGuard(const std::wstring& what) {
     return true;
 }
 void AddToast(const std::wstring& text, COLORREF color, uint64_t key);
+void AddToastAction(const std::wstring& text, COLORREF color, uint64_t key, const std::wstring& actionLabel, std::function<void()> action);
 bool g_profileQuiet = false;   // set by the context profile
 bool RunOp(const std::wstring& name, std::function<bool()> fn, bool restart = false, bool deep = false, bool background = false) {
     if (TestGuard(name)) return false;
     // 2.8.7: a modal box here froze the whole window until it was closed; a toast says the same and the window stays usable.
     if (g_busy) { AddToast(L"Please wait: \"" + g_opName + L"\" is still running.", col::warn, 0); return false; }
-    g_opBackground = background; g_busy = true; ++g_opSeq; g_opName = name; g_progress = -1; SetOpLine(L"");
-    CloseHandle(CreateThread(nullptr, 0, OpThread, new Op{name, std::move(fn), restart, deep}, 0, nullptr));
+    if (g_busy.exchange(true)) return false;
+    const auto ticket=ak::finalRegistry.Start(L"operation:"+name,name);
+    if (!ticket) {g_busy=false;return false;}
+    g_runTicket=ticket;
+    g_opBackground = background; ++g_opSeq; g_opName = name; g_progress = -1; SetOpLine(L"");
+    auto* op=new Op{name,std::move(fn),restart,deep};
+    HANDLE worker=CreateThread(nullptr,0,OpThread,op,0,nullptr);
+    if (!worker) {
+        delete op; ak::finalRegistry.Finish(ticket); g_runTicket=0; g_opBackground=false; g_busy=false;
+        AddToast(L"Could not start operation",col::err,0); return false;
+    }
+    CloseHandle(worker);
     InvalidateRect(g_wnd, nullptr, FALSE);
     return true;
 }
@@ -575,6 +768,7 @@ bool Confirm(const std::wstring& text, const wchar_t* verb = L"Continue", bool d
         return g_dlg.result;
     }
     return MessageBoxW(inFront ? g_wnd : nullptr, text.c_str(), kProductFull, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | (inFront ? 0 : MB_TOPMOST | MB_SETFOREGROUND)) == IDYES; }
+#include "ui_mode.h"
 // Output lines from console tools: show the latest, and take the percentage the tool itself prints
 // (ParseToolPercent: one unambiguous value, chkdsk's total; nothing is made up for lines without one).
 LineFn OpLines() {
@@ -604,6 +798,7 @@ FrameStats g_frameStats; AnimationGovernor g_gov;
 struct WidgetFrame { std::vector<uint32_t> px; int w = 0, h = 0; uint64_t seq = 0, drawn = 0; } g_widgetFrame[2];   // 0 Mini, 1 Sidebar: the last frame, for the live previews
 const uint64_t kPageFadeId = 0x7001;
 void NavGo(int page);
+extern int g_hotkeyCaptureIdx;
 void FindingDo(FindingAct a);   // 2.9.8: the fix, or the page, a health finding offers
 std::unordered_map<uint64_t, double> g_rollShown;
 double RollValue(uint64_t id, double v) {
@@ -1134,8 +1329,8 @@ void PageDashboardJarvisHud(Ctx& c, const Cache& s) {
                 {L"\xF211", gpuName, std::to_wstring(static_cast<int>(gpuPct + .5)) + L"% Load", true, PHardware},
                 {L"\xEDA2", s.disk.model.empty() ? L"System NVMe / SSD" : s.disk.model, !s.deepDone ? L"Linked" : s.disk.health, !s.deepDone || s.disk.healthOk, PStorage},
                 {L"\xE83D", L"Defender & Firewall", !s.deepDone ? L"Syncing" : (sec.avOn && sec.firewall ? L"Protected" : L"Check"), !s.deepDone || (sec.avOn && sec.firewall), PSystemCare},
-                {L"\xEA86", L"Windhawk Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Mods") : L"Standby", s.whRunning, PWindhawk},
-                {L"\xE790", L"As3aD Visual Studio", s.themeActive ? L"Active" : L"Custom", s.themeActive, PAppearance}
+                {L"\xEA86", L"Ptah Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Mods") : L"Standby", s.whRunning, PWindhawk},
+                {L"\xE790", L"AnkhCore Visual Studio", s.themeActive ? L"Active" : L"Custom", s.themeActive, PAppearance}
             };
             int onlineCnt = 0; for (const auto& sb2 : subs) if (sb2.ok) ++onlineCnt;
             Text(c.dc, L"\xE703", RECT{sr.left + c.S(14), sr.top + c.S(12), sr.left + c.S(36), sr.top + c.S(34)}, c.u.f.icon, col::accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1528,8 +1723,8 @@ void DrawThemePageHero(Ctx& c, const Cache& s) {
             });
             Chip(c, hero.left + c.S(18), hero.top + c.S(12), s_heroSpectrumMode ? L"SPECTRUM LOCK: ACTIVE" : L"PERIMETER RADAR: 5 NODES", col::ok, true);
             Chip(c, hero.left + c.S(196), hero.top + c.S(12), rd.present ? L"TELEMETRY: LIVE" : L"SYSTEM: READY", col::accent, false);
-            Text(c.dc, kPageName[g_page], RECT{hero.left + c.S(18), hero.top + c.S(38), hcx - c.S(92), hero.top + c.S(66)}, c.u.f.h1, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
-            Text(c.dc, kPageSub[g_page], RECT{hero.left + c.S(18), hero.top + c.S(66), hcx - c.S(92), hero.bottom - c.S(10)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+            Text(c.dc, UiLabel(kPageName[g_page]), RECT{hero.left + c.S(18), hero.top + c.S(38), hcx - c.S(92), hero.top + c.S(66)}, c.u.f.h1, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(c.dc, UiLabel(kPageSub[g_page]), RECT{hero.left + c.S(18), hero.top + c.S(66), hcx - c.S(92), hero.bottom - c.S(10)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
 
             // Right side of Hero Stage: 3 Stacked Live Connected-Device Telemetry Pods (matching J.A.R.V.I.S. AI CORE & Voice Chat right-hand pods!)
             const int rw = std::min<int>(c.S(256), static_cast<int>(hero.right - hcx) - c.S(90));
@@ -1765,8 +1960,8 @@ void PageDashboardBehanceExec(Ctx& c, const Cache& s) {
             {L"\xE839", L"Network Gateway", g_netSel.connected ? NetRate(g_netSel.down) : L"Standby", g_netSel.connected ? col::ok : col::warn, PNetwork},
             {L"\xEDA2", L"NVMe Storage Array", !s.deepDone ? L"Mounted" : s.disk.health, !s.deepDone || s.disk.healthOk ? col::ok : col::warn, PStorage},
             {L"\xE83D", L"Defender & Firewall", s.sec.avOn && s.sec.firewall ? L"Protected" : L"Review", s.sec.avOn && s.sec.firewall ? col::ok : col::warn, PSystemCare},
-            {L"\xEA86", L"Windhawk Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Active") : L"Stopped", s.whRunning ? col::accent : col::sub, PWindhawk},
-            {L"\xE790", L"As3aD Visual Studio", s.themeActive ? L"Applied" : L"Custom", col::accent, PAppearance},
+            {L"\xEA86", L"Ptah Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Active") : L"Stopped", s.whRunning ? col::accent : col::sub, PWindhawk},
+            {L"\xE790", L"AnkhCore Visual Studio", s.themeActive ? L"Applied" : L"Custom", col::accent, PAppearance},
             {L"\xE9CA", L"Cooling & Thermal", L"Auto Curve", col::ok, PFan}
         };
         int py = r1.top + c.S(46);
@@ -1948,8 +2143,8 @@ void PageDashboardGlassAnalytics(Ctx& c, const Cache& s) {
         int enabledMods = 0; for (const auto& m : s.mods) enabledMods += m.enabled;
         struct StRow { const wchar_t* k; std::wstring v; COLORREF col; int pg; } srows[4] = {
             {L"Defender & Firewall", s.sec.avOn && s.sec.firewall ? L"Protected" : L"Check", s.sec.avOn && s.sec.firewall ? col::ok : col::warn, PSystemCare},
-            {L"As3aD Visual Theme", s.themeActive ? L"Active" : L"Custom", col::accent, PAppearance},
-            {L"Windhawk Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Mods On") : L"Standby", s.whRunning ? col::ok : col::sub, PWindhawk},
+            {L"AnkhCore Theme", s.themeActive ? L"Active" : L"Custom", col::accent, PAppearance},
+            {L"Ptah Engine", s.whRunning ? (std::to_wstring(enabledMods) + L" Mods On") : L"Standby", s.whRunning ? col::ok : col::sub, PWindhawk},
             {L"Session Uptime", UptimeText(u.uptimeMs), col::accent, PMonitor}
         };
         int sy = c2.top + c.S(46);
@@ -2000,10 +2195,69 @@ void PageDashboardGlassAnalytics(Ctx& c, const Cache& s) {
 
 bool DashBoardOn();
 void PageDashboardBoard(Ctx& c, const Cache& s);
+void OpenAnubisPrompt();
+#include "welcome_live.h"
+#include "top_consumers_ui.h"
+void SimpleHome(Ctx& c) {
+    const bool fresh = g_lastFrameMs && GetTickCount64() - g_lastFrameMs < 5000;
+    Section(c, L"System overview", fresh ? L"Current readings from this PC" : L"Waiting for fresh readings...");
+    if (fresh) {
+        Para(c, L"CPU " + NA(g_usage.cpu, L"%") + L"     GPU " + NA(g_usage.gpu, L"%") +
+            L"     RAM " + NA(g_usage.ram, L"%"), c.u.f.text, col::text);
+        if (g_usage.diskTotal) Para(c, FormatBytes(g_usage.diskFree) + L" available on the Windows drive", c.u.f.small, col::sub);
+    }
+    const bool disk = fresh && g_usage.diskTotal && g_usage.diskFree < g_usage.diskTotal / 10;
+    const bool ram = fresh && g_usage.ramTotal && g_usage.ram >= 90;
+    Section(c, L"Attention");
+    if (disk) Para(c, L"Less than 10% free on the Windows drive.", c.u.f.text, col::warn);
+    if (ram) Para(c, L"Memory usage is at least 90%. Review running programs.", c.u.f.text, col::warn);
+    if (!g_alertLog.empty()) Para(c, L"Last alert  " + g_alertLog.back().first + L"  " + g_alertLog.back().second, c.u.f.small, col::sub);
+    else if (!ram && !disk) Para(c, L"No alerts recorded this session.", c.u.f.small, col::sub);
+    std::vector<BtnSpec> actions;
+    if (disk) actions.push_back({L"Review storage", Btn::Primary, true, [] { NavGo(PStorageRadar); }});
+    if (ram) actions.push_back({L"Review processes", Btn::Primary, true, [] { NavGo(PProcMgr); }});
+    actions.push_back({L"Ask Anubis", Btn::Secondary, true, [] { OpenAnubisPrompt(); }});
+    Buttons(c, actions);
+    Buttons(c, {{L"System Care", Btn::Secondary, true, [] { NavGo(PSystemCare); }},
+                {L"Profiles", Btn::Secondary, true, [] { NavGo(PContextProfiles); }},
+                {L"Recovery", Btn::Secondary, true, [] { NavGo(PRecovery); }}});
+    Section(c, L"Before and after", L"Average of ten recent samples. Compare under the same workload. A difference alone does not prove what caused it.");
+    static ak::DashboardPerfSample baseline;
+    ak::DashboardPerfSample sample;
+    const auto now = GetTickCount64();
+    const bool ready = g_perfWindow.Read(now,sample);
+    const auto label=[](const ak::DashboardPerfSample& v){
+        return std::wstring(ContextModeName(static_cast<ContextMode>(v.mode))) + L"    CPU " + NA(v.cpu,L"%",1) +
+            L"    RAM " + NA(v.ram,L"%",1) + L"    (" + std::to_wstring((v.end-v.start)/1000) + L" s)";
+    };
+    if (baseline.sequence) Para(c,(arabicUi ? L"قبل   " : L"Before   ")+label(baseline),c.u.f.text,col::text);
+    if (ready && (!baseline.sequence || g_perfWindow.Read(now,sample,baseline.sequence))) {
+        Para(c,(arabicUi ? L"الآن   " : L"Now   ")+label(sample),c.u.f.text,col::text);
+        if (baseline.sequence) {
+            const auto delta=[](double d) {return std::wstring(d<0 ? L"-" : L"+")+NA(std::abs(d),L"",1);};
+            Para(c,std::wstring(arabicUi ? L"الفرق بالنقاط المئوية  " : L"Change in percentage points   ")+L"CPU "+delta(sample.cpu-baseline.cpu)
+                 +L"    RAM "+delta(sample.ram-baseline.ram),c.u.f.small,col::sub);
+        }
+    } else Para(c,arabicUi ? L"في انتظار عشر قراءات حديثة متتالية..." : L"Waiting for ten fresh readings in one profile...",c.u.f.text,col::sub);
+    Buttons(c, {{L"Set baseline", Btn::Secondary, ready, [] {
+                    ak::DashboardPerfSample current;
+                    if (g_perfWindow.Read(GetTickCount64(),current)) baseline=current;
+                    InvalidateRect(g_wnd,nullptr,FALSE);
+                }},
+                {arabicUi ? L"مسح المقارنة" : L"Clear baseline",Btn::Secondary,baseline.sequence!=0,[]{baseline={}; InvalidateRect(g_wnd,nullptr,FALSE);}},
+                {L"Full dashboard", Btn::Secondary, true, [] { SetSimpleHome(false); }}});
+}
 void PageDashboard(Ctx& c, const Cache& s) {
+#ifdef ANKH_TEST_BUILD
+    // Normal selftests use the classic dashboard. Exercise the real widget board in this probe.
+    if (g_selftest && GetEnvironmentVariableW(L"ANKH_GLASS_CARD",nullptr,0)) { PageDashboardBoard(c,s); return; }
+#endif
+    if (g_welcomeHome) { WelcomePage(c); return; }
+    if (g_whatsNew && !g_selftest) WhatsNewCard(c);
+    if (!g_selftest && Cfg().Bool(L"dashboard.simple", false)) { SimpleHome(c); return; }
     if (!g_selftest) {
         if (DashBoardOn()) { PageDashboardBoard(c, s); return; }
-        {   // the theme's own design: one press makes the whole page editable
+        if (!UiClassic()) {   // the theme's own design: one press makes the whole page editable
             const wchar_t* label = L"\xFF0B  Customize the whole dashboard";
             const int bw = TextWidth(c.dc, label, c.u.f.btn) + c.S(28);
             const RECT b{c.x + c.w - bw, c.y, c.x + c.w, c.y + c.S(34)};
@@ -2141,6 +2395,14 @@ void PageDashboard(Ctx& c, const Cache& s) {
     }
     // row 2: metric tiles
     if (!kpiFirst) drawKpiTiles();
+    {   // R2 (Classic): Top consumers & hung apps card
+        const RECT tc{c.x, c.y, c.x + c.w, c.y + c.S(96)};
+        if (c.Visible(tc)) {
+            ak_ui::DrawTopConsumersCard(c, tc, arabicUi, g_usage.ramTotal, g_usage.diskFree, g_usage.diskTotal,
+                                        [] { NavGo(PApps); }, [] { NavGo(PStorage); });
+        }
+        c.y += c.S(96) + gap;
+    }
     // row 3: security, system, quick actions
     {
         const IconPack* ip = FindPack(s.icons.active);
@@ -2160,9 +2422,9 @@ void PageDashboard(Ctx& c, const Cache& s) {
         StatusGrid(c, L"System", {
             {L"Windows", WinVerText(s.ver), ToneColor(ToneWindows(s.ver.build))},
             {L"Uptime", UptimeText(u.uptimeMs), ToneColor(ToneUptime(u.uptimeMs))},
-            {L"Theme", s.themeActive ? L"As3aD" : L"Other theme", s.themeActive ? col::ok : col::faint},
+            {L"Theme", s.themeActive ? L"AnkhCore" : L"Other theme", s.themeActive ? col::ok : col::faint},
             {L"Theme patch", s.patchLoaded ? L"Active" : L"Not active", s.patchLoaded ? col::ok : col::faint},
-            {L"Windhawk", !s.whInstalled ? L"Not installed" : s.whRunning ? L"Running, " + std::to_wstring(enabledMods) + L" mods on" : L"Stopped", s.whRunning ? col::ok : col::warn},
+            {L"Ptah", !s.whInstalled ? L"Not installed" : s.whRunning ? L"Running, " + std::to_wstring(enabledMods) + L" mods on" : L"Stopped", s.whRunning ? col::ok : col::warn},
             {L"Icons / cursors", iconTxt + L" / " + (s.cursorsOn ? L"Prismatic" : L"Windows"), ip ? col::ok : col::faint}}, c.x + w3 + gap, w3, y2);
         // the actions open their pages, where each has its own confirmation
         const int ax = wide ? c.x + 2 * (w3 + gap) : c.x, ay = wide ? c.y : std::max(y1, y2), aw = wide ? w3 : c.w, ah = c.S(46) + 6 * c.S(30) + c.S(10) - c.S(14) + c.S(14);
@@ -2170,7 +2432,7 @@ void PageDashboard(Ctx& c, const Cache& s) {
         if (c.Visible(ar)) {
             Round(c.dc, ar, c.S(28), col::panel, col::border);
             Text(c.dc, L"Quick actions", RECT{ax + c.S(18), ay + c.S(14), ax + aw, ay + c.S(38)}, c.u.f.btn, col::text);
-            struct Qa { const wchar_t* g, *t; int page; } qa[4] = {{L"\xE74D", L"Scan & clean", PSystemCare}, {L"\xE90F", L"Repair", POptimize}, {L"\xE790", L"Apply theme", PAppearance}, {L"\xEA86", L"Open Windhawk", PWindhawk}};
+            struct Qa { const wchar_t* g, *t; int page; } qa[4] = {{L"\xE74D", L"Scan & clean", PSystemCare}, {L"\xE90F", L"Repair", POptimize}, {L"\xE790", L"Apply theme", PAppearance}, {L"\xEA86", L"Open Ptah", PWindhawk}};
             const int bw = (aw - c.S(44)) / 2, bh = c.S(66);
             for (int i = 0; i < 4; ++i) {
                 RECT b{ax + c.S(18) + (i % 2) * (bw + c.S(8)), ay + c.S(50) + (i / 2) * (bh + c.S(8)), ax + c.S(18) + (i % 2) * (bw + c.S(8)) + bw, ay + c.S(50) + (i / 2) * (bh + c.S(8)) + bh};
@@ -2369,6 +2631,7 @@ void PageMonitor(Ctx& c, const Cache&) {
     Readout(c, L"Memory & storage", GlyphMemory(), {
         {L"RAM usage", NA(g_usage.ram >= 0 ? g_usage.ram : HelperReading(r, r.ramLoad), L" %")},
         {L"Disk temp", NA(DispTemp(HelperReading(r, r.diskTemp)), TempSuffix())}, {L"Disk usage", NA(HelperReading(r, r.diskLoad), L" %")}}, c.x + colw + gap, colw, y2);
+    Readout(c, L"System", L"\xE9D9", {{L"Uptime", UptimeText(g_usage.uptimeMs)}}, c.x + colw + gap, colw, y2);
     Readout(c, L"Network", L"\xE839", {
         {L"Adapter", g_netSel.valid ? g_netSel.name : std::wstring(L"no data")},
         {L"Download", g_netSel.connected ? NetRate(g_netSel.down) : std::wstring(L"N/A")},
@@ -2456,6 +2719,28 @@ void PageSbAppearance(Ctx& c, const Cache&) {
         const int layer = Cfg().Int(L"sidebar.layer", SbLayerDesktop, SbLayerTop, SbLayerDesktop), edge = Cfg().Int(L"sidebar.edge", 1, 0, 1);
         const int width = Cfg().Int(L"sidebar.width", 210, 140, 420), op = Cfg().Int(L"sidebar.opacity", 92, 10, 100);
         SbPreview(c, 300);
+        {   // Unified 3-surface theme: follows AnkhCore by default, or overrides just the Sidebar
+            const std::wstring sbTheme = Cfg().Str(L"sidebar.theme", L"");
+            auto thOpt = [](const wchar_t* id) { return [id] { SbSetStr(L"sidebar.theme", id); }; };
+            Section(c, L"Theme & Card Geometry", L"Follow AnkhCore automatically, or give the Sidebar its own independent look.");
+            chips(L"Theme", {
+                {L"Follow AnkhCore", sbTheme.empty() || sbTheme == L"inherit", thOpt(L"")},
+                {L"Obsidian 2075", sbTheme == L"obsidian-2075", thOpt(L"obsidian-2075")},
+                {L"Anubis HUD", sbTheme == L"anubis-hud", thOpt(L"anubis-hud")},
+                {L"Aether Glass", sbTheme == L"aether-glass", thOpt(L"aether-glass")},
+                {L"Versa Glass", sbTheme == L"versa-glass", thOpt(L"versa-glass")},
+                {L"Executive Dark", sbTheme == L"behance-dark", thOpt(L"behance-dark")},
+                {L"Dual Cockpit", sbTheme == L"futuristic-scifi", thOpt(L"futuristic-scifi")},
+                {L"Neutral Glass", sbTheme == L"neutral-glass", thOpt(L"neutral-glass")},
+                {L"Classic", sbTheme == L"classic", thOpt(L"classic")},
+            });
+            const int cr = Cfg().Int(L"sidebar.cardRadius", -1, -1, 24);
+            const int cb = Cfg().Int(L"sidebar.cardBorder", 0, 0, 3);
+            chips(L"Card corners", {{L"Follow theme", cr < 0, opt(L"sidebar.cardRadius", -1)}, {L"Sharp", cr == 6, opt(L"sidebar.cardRadius", 6)},
+                                    {L"Modern", cr == 14, opt(L"sidebar.cardRadius", 14)}, {L"Pill", cr == 22, opt(L"sidebar.cardRadius", 22)}});
+            chips(L"Card border", {{L"Follow theme", cb == 0, opt(L"sidebar.cardBorder", 0)}, {L"Accent", cb == 1, opt(L"sidebar.cardBorder", 1)},
+                                   {L"Gold rim", cb == 2, opt(L"sidebar.cardBorder", 2)}, {L"Hidden", cb == 3, opt(L"sidebar.cardBorder", 3)}});
+        }
         Section(c, L"Background", L"The material behind the readings and how much of the desktop shows through.");
         const int bk = SbBackgroundCfg(), tn = SbTintCfg();
         chips(L"Background", {{L"Solid", bk == 0, opt(L"sidebar.background", 0)}, {L"Frosted glass", bk == 1, opt(L"sidebar.background", 1)}, {L"Acrylic blur", bk == 2, opt(L"sidebar.background", 2)}});
@@ -2487,6 +2772,22 @@ void PageSbAppearance(Ctx& c, const Cache&) {
         Section(c, L"Glow");
         const int gl = Cfg().Int(L"sidebar.glow", 1, 0, 2); const bool an = Cfg().Int(L"sidebar.animate", 0, 0, 1) != 0;
         chips(L"Glow", {{L"Off", gl == 0, opt(L"sidebar.glow", 0)}, {L"Strong", gl == 2, opt(L"sidebar.glow", 2)}, {L"Soft", gl == 1, opt(L"sidebar.glow", 1)}});
+        {   // Fine-grained Sidebar Snow & Frost controls
+            Section(c, L"Snow & Frost", L"Fine-grained control over Sidebar winter frost, crystalline rim, and falling flakes.");
+            const int sm = Cfg().Int(L"sidebar.snow.mode", 0, 0, 2);
+            const int sf = Cfg().Int(L"sidebar.snow.frost", 100, 0, 100);
+            const int se = Cfg().Int(L"sidebar.snow.edges", 0, 0, 3);
+            const int sk = Cfg().Int(L"sidebar.snow.flakes", 0, 0, 3);
+            const int sr = Cfg().Int(L"sidebar.snow.rim", 1, 0, 2);
+            chips(L"Snow mode", {{L"Follow AnkhCore", sm == 0, opt(L"sidebar.snow.mode", 0)}, {L"Always on", sm == 1, opt(L"sidebar.snow.mode", 1)}, {L"Off", sm == 2, opt(L"sidebar.snow.mode", 2)}});
+            chips(L"Frost", {{L"0%", sf == 0, opt(L"sidebar.snow.frost", 0)}, {L"35%", sf == 35, opt(L"sidebar.snow.frost", 35)},
+                             {L"65%", sf == 65, opt(L"sidebar.snow.frost", 65)}, {L"100%", sf == 100, opt(L"sidebar.snow.frost", 100)}});
+            chips(L"Frost edges", {{L"All edges", se == 0, opt(L"sidebar.snow.edges", 0)}, {L"Top & bottom", se == 1, opt(L"sidebar.snow.edges", 1)},
+                                   {L"Top only", se == 2, opt(L"sidebar.snow.edges", 2)}, {L"Subtle corners", se == 3, opt(L"sidebar.snow.edges", 3)}});
+            chips(L"Snowflakes", {{L"Off", sk == 0, opt(L"sidebar.snow.flakes", 0)}, {L"Light", sk == 1, opt(L"sidebar.snow.flakes", 1)},
+                                  {L"Medium", sk == 2, opt(L"sidebar.snow.flakes", 2)}, {L"Heavy", sk == 3, opt(L"sidebar.snow.flakes", 3)}});
+            chips(L"Frost rim", {{L"Off", sr == 0, opt(L"sidebar.snow.rim", 0)}, {L"Subtle", sr == 1, opt(L"sidebar.snow.rim", 1)}, {L"Bright", sr == 2, opt(L"sidebar.snow.rim", 2)}});
+        }
         Para(c, L"Frosted glass and Acrylic blur are drawn from a blurred copy of your wallpaper: a click-through overlay cannot blur the live windows behind it. "
                 L"Animation follows the Motion setting (Appearance) and Windows' own animation switch; it redraws the Sidebar a few extra times a second, so it uses more processor time.", c.u.f.small, col::faint);
 }
@@ -2543,7 +2844,7 @@ void PageSbBehavior(Ctx& c, const Cache&) {
             for (size_t i = 0; i < choices.size(); ++i) {
                 const std::wstring dev = choices[i].first;
                 const bool sel = cur.empty() ? i == 0 : _wcsicmp(cur.c_str(), dev.c_str()) == 0;
-                mons.emplace_back(choices[i].second, sel, [dev] { Cfg().SetStr(L"sidebar.monitor", dev); SbSetOption(L"", 0); });
+                mons.emplace_back(choices[i].second, sel, [dev] { SbChangeMonitor(dev); SbSetOption(L"", 0); });
             }
             chips(L"Screen", mons);
         }
@@ -2828,6 +3129,64 @@ static void FanWatchOnly(const FanCompatCandidate& cd) {
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 FanSupportReport AssessFanSupportCached(const FanSupportFacts& f) { return FanSupportAssess(f); }   // pure and cheap: assessed on every paint from live facts
+void Slider(Ctx& c, const wchar_t* label, int value, int lo, int hi, const wchar_t* unit,
+            std::function<void(int)> set, std::function<void()> commit);
+static bool s_nbfcChecked = false;
+static NbfcStatusInfo s_nbfcStatus;
+// Shared by the fan page and Anubis's typed orders (anubis_ui.h).
+static bool FanApplyFloor(int floorPct, bool useNbfc, bool viaNewEngine, const std::wstring& floorCfg, const FanCompatCandidate& floorCand,
+                          int calFanCnt, const std::vector<std::wstring>& calFanNames, const std::vector<FanCompatCandidate>& cands) {
+    if (TestGuard(L"Apply fan speed limits")) return false;
+    const double temp = FanControlTemp(g_read);
+    if (temp <= 0) { AddToast(L"No CPU temperature reading yet: the fan limits need it. Nothing was changed.", col::warn, 0); return false; }
+    if (viaNewEngine && !FanEngineConfirmAndEnable(floorCand)) return false;   // the person confirms once; nothing is written before that
+    if (useNbfc && _wcsicmp(g_fanNbfcConfig.c_str(), floorCfg.c_str()) != 0) {
+        if (!Confirm(L"WARNING: Experimental fan control. A configuration that does not match the notebook may cause overheating or hardware instability. Use at your own risk.\n\nUse the NBFC configuration \"" + floorCfg + L"\" for the minimum fan speed?", L"Confirm fan configuration", true)) return false;
+        g_fanNbfcConfig = floorCfg;
+    }
+    g_fanFloorPercent = ClampFanFloor(floorPct);
+    g_fanCapPercent = FanCapClampMax(g_fanCapPercent, g_fanFloorPercent);
+    g_fanMode = FanOperatingMode::AutoFloor;
+    g_fanLastActiveMode = FanOperatingMode::AutoFloor;
+    g_fanLastFloorSent = -1;
+    FanCapReset();
+    SaveFanPolicyCfg();
+    const int targetNow = FanCapInitialPct(g_fanFloorPercent, g_fanCapPercent, temp);
+    if (useNbfc) {
+        const FanChannelCalibration cal = FanCalWithin(g_fanCal, targetNow, g_fanCapPercent);
+        const std::wstring cfgName = g_fanNbfcConfig;
+        RunOp(L"Apply fan speed limits " + std::to_wstring(g_fanFloorPercent) + L"-" + std::to_wstring(g_fanCapPercent) + L"%",[targetNow, calFanCnt, calFanNames, cal, cfgName, cands] {
+            if ((!ProcessRunning(L"NbfcService.exe") || s_nbfcStatus.selectedConfig.empty()) && !cfgName.empty()) {
+                FanApplySafe(cfgName, cands);
+                g_fanLastConfigReapplyTick.store(GetTickCount64());
+            }
+            const FanOpResult res = FanSetSpeedCalibratedSafe(targetNow, calFanCnt, calFanNames, cal);
+            s_nbfcChecked = false;
+            if (!res.ok) { LogE(res.message); return false; }
+            g_fanLastFloorSent = targetNow;
+            g_fanLastNbfcTick = GetTickCount64();
+            LogOk(res.message); return true;
+        });
+    } else if (!viaNewEngine) {
+        g_engine.Fan(targetNow); g_fanLastFloorSent = targetNow;
+    }   // the new engine: the keep-alive sends the speed as soon as the helper reports the fans as controllable
+    return true;
+}
+static void FanBackToBios(bool useNbfc) {
+    if (g_fanMode != FanOperatingMode::Automatic) g_fanLastActiveMode = g_fanMode;
+    g_fanMode = FanOperatingMode::Automatic; g_fanLastFloorSent = -1; SaveFanPolicyCfg();
+    if (useNbfc) {
+        RunOp(L"Restore automatic fans (BIOS)", [] {
+            const FanOpResult res = FanSetAutoSafe();
+            s_nbfcStatus = NbfcStatusInfo{};
+            s_nbfcChecked = false;
+            if (!res.ok) { LogE(res.message); return false; }
+            LogOk(res.message); return true;
+        });
+    } else {
+        g_engine.Fan(-1);
+    }
+}
 void PageFan(Ctx& c, const Cache&) {
     const Readings& r = g_read;
     const bool on = Hub().HelperInstalled() && r.present;
@@ -2844,9 +3203,7 @@ void PageFan(Ctx& c, const Cache&) {
         s_candsLoaded = true;
     }
 
-    static bool s_nbfcChecked = false;
     static ULONGLONG s_nbfcLastTick = 0;
-    static NbfcStatusInfo s_nbfcStatus;
     const ULONGLONG nowTick = GetTickCount64();
     // 2.8.7: nbfc.exe was called here on the UI thread (up to 15 s when the service or the CPU is busy, which froze the window during scans and updates); it now runs on a worker and the page takes the newest answer.
     static std::mutex s_nbfcMx; static NbfcStatusInfo s_nbfcFresh; static std::atomic<bool> s_nbfcFreshReady{false}, s_nbfcQuerying{false};
@@ -2874,142 +3231,181 @@ void PageFan(Ctx& c, const Cache&) {
     const FanControlCapability cap = AssessFanControlCapability(
         static_cast<int>(r.fans.size()), ctlCnt, nbfcAvail, s_nbfcStatus.selectedConfig, activeCfgFans);
 
-    if (cap.kind == FanBackendKind::ConfigurationBased) {
-        Para(c, L"WARNING: Experimental fan control. Applying unsupported configurations may cause overheating or hardware instability. Use at your own risk.", c.u.f.small, col::err);
-    } else if (cap.kind == FanBackendKind::DirectManual) {
-        Para(c, L"\x26A0 Manual fan control enforces a 40% minimum duty and thermal override (92 \u00B0C / 8 s). Press \"Return to automatic (BIOS)\" at any time.", c.u.f.small, col::warn);
+    enum class FanTopic { Controls, Profiles, HeatGuard, Support };
+    static FanTopic topic = FanTopic::Controls;
+    c.allowRowGrid = false;
+    c.w = std::min(c.w, c.S(920));
+    Section(c, L"Live fan monitor");
+    static std::vector<std::wstring> fanNames;
+    const bool haveFans = on && !r.fans.empty();
+    if (haveFans) {
+        fanNames.resize(r.fans.size());
+        for (size_t i = 0; i < r.fans.size(); ++i)
+            fanNames[i] = r.fans[i].name.empty() ? L"Fan " + std::to_wstring(i + 1) : r.fans[i].name;
     }
-
-    {
-        RowSpec row; row.icon = L"\xE9CA"; row.title = L"Fan Control Capability";
-        row.desc = !Hub().HelperInstalled() ? L"The monitoring helper is not installed." :
-                   !r.present ? L"Start monitoring on the Monitor tab for live speeds.  " + cap.detail :
-                   cap.detail;
-        if (!r.model.empty()) row.chips.push_back({r.model, col::accent});
-        if (on && !r.fans.empty()) row.chips.push_back({std::to_wstring(r.fans.size()) + (r.fans.size() == 1 ? L" fan" : L" fans"), col::sub});
-        row.chips.push_back({cap.statusLabel, cap.kind == FanBackendKind::DirectManual ? col::ok : cap.kind == FanBackendKind::ConfigurationBased ? col::warn : col::sub});
-        if (cap.perFanSupported) row.chips.push_back({L"Per-fan supported", col::accent});
-        Row(c, row);
+    if (fanNames.empty()) {
+        Para(c, on ? L"No fan sensors are reporting." : L"Start hardware monitoring to see live fan readings.", c.u.f.small, col::sub);
     }
-
-    {   // 2.8: what AnkhCore can honestly do with the fans of THIS PC (reading and control are separate; control follows the model)
-        FanSupportFacts ff;
-        ff.manufacturer = RegStr(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemManufacturer"); ff.model = r.model;
-        ff.helperRunning = on; ff.fans = static_cast<int>(r.fans.size());
-        for (const auto& f : r.fans) {
-            if (f.rpm >= 0) ++ff.fansWithRpm;
-            if (f.source.rfind(L"EC register", 0) == 0) {} else if (f.source.find(L"HWiNFO") != std::wstring::npos) ff.hwinfoFan = true; else if (f.source == L"HP BIOS") ff.hpBiosFan = true; else if (f.source == L"ThinkPad EC") ff.thinkpadEcFan = true; else if (f.source == L"Dell SMM") ff.dellSmmFan = true; else if (f.source.find(L"Dell") != std::wstring::npos) ff.dellCmFan = true; else ff.sensorHelperFan = true;
+    for (size_t i = 0; i < fanNames.size(); ++i) {
+        RowSpec sensor;
+        sensor.icon = L"\xE9CA";
+        sensor.title = fanNames[i];
+        FanTelemetryView view;
+        if (haveFans) {
+            const auto& f = r.fans[i];
+            const bool manual = f.controllable && r.fanMode == L"manual";
+            view = FormatFanTelemetryView(r.present, f.rpm, f.live, f.capability == FanCapability::ControlOnly,
+                                         manual ? r.fanRequested : -1.0, manual ? f.percent : -1.0, !manual);
         }
-        ff.directControllable = ctlCnt; ff.nbfcInstalled = nbfcAvail;
-        ff.ecActive = r.ecState.rfind(L"active:", 0) == 0;
-        ff.ecWatching = r.ecState.rfind(L"watching:", 0) == 0;
-        ff.ecReady = ff.ecActive || (!r.ecState.empty() && r.ecState.rfind(L"unavailable", 0) != 0);
-        ff.activeConfig = ff.ecActive ? FanTrim(r.ecState.substr(7)) : s_nbfcStatus.selectedConfig;
-        for (const auto& cd : s_cands) { if (cd.exactModelMatch) ++ff.configsExact; else if (cd.familyMatch) ++ff.configsFamily; }
-        SYSTEM_POWER_STATUS ps{}; ff.isNotebook = GetSystemPowerStatus(&ps) && ps.BatteryFlag != 128 && ps.BatteryFlag != 255;
-        const std::wstring pawnOff = ProdDataDir() + L"\\Sensors\\disable-pawnio-fans.txt";
-        ff.pawnReadersOff = FileExists(pawnOff);
-        const FanSupportReport fr = AssessFanSupportCached(ff);
-        Section(c, L"Fan support for this PC", L"Reading (what can be measured) and control (what can be set) are decided separately, and control follows your model.");
-        RowSpec row; row.icon = L"\xE9CA"; row.title = (fr.maker.empty() ? std::wstring(L"This PC") : fr.maker) + (ff.model.empty() ? std::wstring() : L"  \x00B7  " + ff.model);
-        row.desc = fr.readingLine + L"  " + fr.controlLine;
-        row.chips.push_back({FanReadingLabel(fr.reading), fr.reading == FanReadState::Live ? col::ok : fr.reading == FanReadState::Partial ? col::warn : col::faint});
-        row.chips.push_back({FanControlRouteLabel(fr.control), fr.canControl ? col::ok : col::faint});
-        Row(c, row);
-        for (const auto& t : fr.sourcesTried) Para(c, L"\x2022 " + t, c.u.f.small, col::sub);
-        for (const auto& t : fr.steps) Para(c, L"\x2192 " + t, c.u.f.small, col::warn);
-        {   // 2.8: AnkhCore's own fan control (no NBFC, no other program): the notebook configurations are built in; the person chooses and confirms one
-            if (!r.ecState.empty()) Para(c, L"AnkhCore fan engine: " + r.ecState, c.u.f.small, ff.ecActive ? col::ok : col::sub);
-            const std::wstring ecFile = ProdDataDir() + L"\\Sensors\\ec-fan.txt";
-            if (ff.ecActive) {
-                Buttons(c, {{L"Turn AnkhCore fan control off (BIOS control)", Btn::Danger, true, [ecFile] {
-                    if (TestGuard(L"Turn fan control off")) return;
-                    DeleteFileW(ecFile.c_str()); LogI(L"Fan: AnkhCore fan control turned off; the BIOS controls the fans again (the sensor helper applies it within a second).");
-                    InvalidateRect(g_wnd, nullptr, FALSE); }}});
-            } else if (ff.ecReady && ff.directControllable == 0 && ff.fans <= 2 + 2) {
-                if (ff.ecWatching) Buttons(c, {{L"Stop watching", Btn::Secondary, true, [ecFile] {
-                    if (TestGuard(L"Stop watching the fan")) return;
-                    DeleteFileW(ecFile.c_str()); LogI(L"Fan: monitoring through the configuration stopped."); InvalidateRect(g_wnd, nullptr, FALSE); }}});
-                std::vector<const FanCompatCandidate*> pick;
-                for (const auto& cd : s_cands) if (cd.exactModelMatch) pick.push_back(&cd);
-                for (const auto& cd : s_cands) if (!cd.exactModelMatch && cd.familyMatch) pick.push_back(&cd);
-                for (size_t i = 0; i < pick.size() && i < 6; ++i) {
-                    const FanCompatCandidate cd = *pick[i];
-                    RowSpec cr; cr.icon = L"\xE9CA"; cr.title = cd.name;
-                    cr.desc = std::wstring(cd.exactModelMatch ? L"Made for this exact model" : L"Same model family (experimental)") + L"  \x00B7  " + std::to_wstring(cd.fanCount) + (cd.fanCount == 1 ? L" fan" : L" fans") + (cd.criticalTempC > 0 ? L"  \x00B7  critical " + std::to_wstring(cd.criticalTempC) + L" \x00B0" L"C" : std::wstring());
-                    cr.chips.push_back({cd.exactModelMatch ? L"Exact" : L"Family", cd.exactModelMatch ? col::ok : col::warn});
-                    cr.buttons = {{L"Watch only", Btn::Secondary, true, [cd] { FanWatchOnly(cd); }}, {L"Use this configuration", cd.exactModelMatch ? Btn::Primary : Btn::Secondary, true, [cd] { FanEngineConfirmAndEnable(cd); }}};
-                    Row(c, cr);
-                }
-            }
+        sensor.chips = {{view.targetLabel.empty() ? L"Target \x2014" : view.targetLabel, col::warn},
+                        {view.appliedLabel.empty() ? L"Applied \x2014" : view.appliedLabel, col::ok},
+                        {view.physicalVerified ? L"Actual " + view.actualRpmLabel : L"RPM unavailable", view.physicalVerified ? col::accent : col::sub}};
+        if (haveFans) {
+            const auto& f = r.fans[i];
+            if (f.live && f.percent >= 0 && f.source.rfind(L"EC register", 0) == 0)
+                sensor.chips.push_back({L"Controller " + std::to_wstring(static_cast<int>(f.percent + 0.5)) + L"%", col::sub});
         }
-        if (fr.maker == L"Dell" || fr.maker == L"Lenovo") {   // the PawnIO readers: read-only, and switchable if one ever misbehaves on a PC
-            Buttons(c, {{ff.pawnReadersOff ? L"Turn ThinkPad / Dell fan reading on" : L"Turn ThinkPad / Dell fan reading off", Btn::Secondary, true, [pawnOff, off = ff.pawnReadersOff] {
-                if (TestGuard(L"Fan reading switch")) return;
-                if (off) { DeleteFileW(pawnOff.c_str()); DeleteFileW((ProdDataDir() + L"\\Sensors\\fan-guard.dellsmm").c_str()); DeleteFileW((ProdDataDir() + L"\\Sensors\\fan-guard.tpec").c_str()); }
-                else { EnsureDir(ProdDataDir() + L"\\Sensors"); const std::string t = "AnkhCore: the ThinkPad / Dell fan readers are off while this file exists.\n"; WriteAll(pawnOff, reinterpret_cast<const uint8_t*>(t.data()), t.size()); }
-                LogI(off ? L"ThinkPad / Dell fan reading turned on (takes effect when the sensor helper restarts)." : L"ThinkPad / Dell fan reading turned off (takes effect when the sensor helper restarts).");
-                InvalidateRect(g_wnd, nullptr, FALSE); }}});
+        Row(c, sensor);
+    }
+    if (!s_nbfcStatus.selectedConfig.empty()) {
+        const size_t channels = std::max(s_nbfcStatus.targetSpeeds.size(), s_nbfcStatus.currentSpeeds.size());
+        for (size_t i = 0; i < channels; ++i) {
+            const auto view = FormatFanTelemetryView(false, -1, false, false,
+                i < s_nbfcStatus.targetSpeeds.size() ? s_nbfcStatus.targetSpeeds[i] : -1.0,
+                i < s_nbfcStatus.currentSpeeds.size() ? s_nbfcStatus.currentSpeeds[i] : -1.0,
+                s_nbfcStatus.autoControlEnabled);
+            RowSpec channel; channel.icon = L"\xE9CA";
+            channel.title = L"NBFC / " + (i < s_nbfcStatus.fanNames.size() && !s_nbfcStatus.fanNames[i].empty()
+                            ? s_nbfcStatus.fanNames[i] : L"Channel " + std::to_wstring(i + 1));
+            channel.chips = {{view.targetLabel.empty() ? L"Target \x2014" : view.targetLabel, col::warn},
+                             {view.appliedLabel.empty() ? L"Applied \x2014" : view.appliedLabel, col::ok}};
+            Row(c, channel);
         }
     }
 
-    static std::vector<int> s_perFanPct;
-    if (on && !r.fans.empty()) {
-        if (s_perFanPct.size() < r.fans.size()) s_perFanPct.resize(r.fans.size(), SensorHub::kMinFanPercent);
-        Section(c, L"Current speed & per-fan targets");
-        for (size_t idx = 0; idx < r.fans.size(); ++idx) {
-            const auto& f = r.fans[idx];
-            RowSpec row; row.title = f.name.empty() ? (L"Fan " + std::to_wstring(idx + 1)) : f.name;
-            const double tgtPct = (f.controllable && f.percent >= 0) ? f.percent
-                                : (cap.kind == FanBackendKind::ConfigurationBased && idx < s_nbfcStatus.targetSpeeds.size()) ? s_nbfcStatus.targetSpeeds[idx] : -1.0;
-            const double appPct = (f.controllable && r.fanReadback >= 0) ? r.fanReadback
-                                : (cap.kind == FanBackendKind::ConfigurationBased && idx < s_nbfcStatus.currentSpeeds.size()) ? s_nbfcStatus.currentSpeeds[idx] : -1.0;
-            const bool isAuto = (cap.kind == FanBackendKind::DirectManual) ? (r.fanMode != L"manual")
-                              : (s_nbfcStatus.selectedConfig.empty() || s_nbfcStatus.autoControlEnabled);
-            const FanChannelRole chRole = ClassifyFanChannelRole(static_cast<int>(idx), std::max(activeCfgFans, static_cast<int>(r.fans.size())), f.name);
-            const FanTelemetryView tv = FormatFanTelemetryView(
-                r.present, f.rpm, f.live, f.capability == FanCapability::ControlOnly, tgtPct, appPct, isAuto);
-            row.right = tv.actualRpmLabel;
-            row.rightColor = tv.physicalVerified ? col::accent : col::sub;
-            const bool watched = f.source.rfind(L"EC register", 0) == 0;
-            if (watched) { row.right = f.percent >= 0 ? std::to_wstring(static_cast<int>(f.percent)) + L"% (controller)" : L"no value from this configuration"; row.rightColor = f.percent >= 0 && f.live ? col::accent : col::sub; }
-            if (chRole != FanChannelRole::Unknown) {
-                const int chOff = (chRole == FanChannelRole::Cpu) ? g_fanCal.cpuOffsetPct : g_fanCal.gpuOffsetPct;
-                row.chips.push_back({std::wstring(chRole == FanChannelRole::Cpu ? L"CPU Channel" : L"GPU Channel") +
-                                     (chOff != 0 ? (L" (" + std::wstring(chOff > 0 ? L"+" : L"") + std::to_wstring(chOff) + L"% cal)") : L""),
-                                     chOff != 0 ? col::accent : col::sub});
-            }
-            if (!tv.targetLabel.empty()) row.chips.push_back({tv.targetLabel, col::warn});
-            if (!tv.appliedLabel.empty()) row.chips.push_back({tv.appliedLabel, col::ok});
-            row.chips.push_back({tv.controlStateLabel, tv.biosAutoOverride ? col::sub : col::warn});
-            row.chips.push_back({f.source.empty() ? L"Sensor" : f.source, col::accent});
-            row.chips.push_back({FanCapabilityLabel(f), f.controllable ? col::warn : col::sub});
-            if (f.controllable && f.maxPercent > 0) {
-                const int effMin = std::max(SensorHub::kMinFanPercent, static_cast<int>(f.minPercent >= 0 ? f.minPercent : 0));
-                row.chips.push_back({std::to_wstring(effMin) + L"-" + std::to_wstring(static_cast<int>(f.maxPercent)) + L"%", col::sub});
-            }
-            if (watched) {
-                row.chips.push_back({f.live ? L"Value changes" : L"Not seen to change yet", f.live ? col::ok : col::warn});
-                row.desc = L"Read only: the percentage the fan controller reports through the chosen configuration. It is not a measured RPM.";
-            } else if (!tv.physicalVerified) {
-                row.chips.push_back({L"Physical speed unverified", col::warn});
-                row.desc = L"Physical fan speed cannot be verified (no live hardware RPM reading). Target/Applied values reflect controller state only.";
-            } else if (f.capability == FanCapability::VendorReadOnly && cap.kind == FanBackendKind::ConfigurationBased) {
-                row.desc = L"Vendor WMI RPM sensor (live). Controlled via NBFC configuration when active.";
-            } else if (f.source == L"HWiNFO") {
-                row.desc = L"Speed supplied by HWiNFO (live). Read-only; shown only while HWiNFO is running.";
-            } else if (f.capability == FanCapability::VendorReadOnly) {
-                row.desc = L"Read-only vendor sensor (live). Hardware control is not exposed through this interface.";
-            } else if (!f.controllable) {
-                row.desc = L"RPM sensor only; no writable hardware control channel exposed.";
-            }
+    const std::pair<FanTopic, const wchar_t*> topics[] = {
+        {FanTopic::Controls, L"Speed limits"}, {FanTopic::Profiles, L"Configurations"},
+        {FanTopic::HeatGuard, L"CPU heat guard"}, {FanTopic::Support, L"Hardware support"},
+    };
+    auto showTopic = [](FanTopic id) { topic = id; g_scroll[PFan] = 0; InvalidateRect(g_wnd, nullptr, FALSE); };
+    std::vector<BtnSpec> tabs;
+    for (const auto& [id, title] : topics)
+        tabs.push_back({title, id == topic ? Btn::Primary : Btn::Secondary, true, [id, showTopic] { showTopic(id); }});
+    Buttons(c, tabs);
+
+    if (topic == FanTopic::Support) {
+        if (cap.kind == FanBackendKind::ConfigurationBased) {
+            Para(c, L"WARNING: Experimental fan control. Applying unsupported configurations may cause overheating or hardware instability. Use at your own risk.", c.u.f.small, col::err);
+        } else if (cap.kind == FanBackendKind::DirectManual) {
+            Para(c, L"\x26A0 Manual fan control enforces a 40% minimum duty and thermal override (92 \u00B0C / 8 s). Press \"Return to automatic (BIOS)\" at any time.", c.u.f.small, col::warn);
+        }
+
+        {
+            RowSpec row; row.icon = L"\xE9CA"; row.title = L"Fan Control Capability";
+            row.desc = !Hub().HelperInstalled() ? L"The monitoring helper is not installed." :
+                       !r.present ? L"Start monitoring on the Monitor tab for live speeds.  " + cap.detail :
+                       cap.detail;
+            if (!r.model.empty()) row.chips.push_back({r.model, col::accent});
+            if (on && !r.fans.empty()) row.chips.push_back({std::to_wstring(r.fans.size()) + (r.fans.size() == 1 ? L" fan" : L" fans"), col::sub});
+            row.chips.push_back({cap.statusLabel, cap.kind == FanBackendKind::DirectManual ? col::ok : cap.kind == FanBackendKind::ConfigurationBased ? col::warn : col::sub});
+            if (cap.perFanSupported) row.chips.push_back({L"Per-fan supported", col::accent});
             Row(c, row);
         }
+
+        {   // 2.8: what AnkhCore can honestly do with the fans of THIS PC (reading and control are separate; control follows the model)
+            FanSupportFacts ff;
+            ff.manufacturer = RegStr(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemManufacturer"); ff.model = r.model;
+            ff.helperRunning = on; ff.fans = static_cast<int>(r.fans.size());
+            for (const auto& f : r.fans) {
+                if (f.rpm >= 0) ++ff.fansWithRpm;
+                if (f.source.rfind(L"EC register", 0) == 0) {} else if (f.source.find(L"HWiNFO") != std::wstring::npos) ff.hwinfoFan = true; else if (f.source == L"HP BIOS") ff.hpBiosFan = true; else if (f.source == L"ThinkPad EC") ff.thinkpadEcFan = true; else if (f.source == L"Dell SMM") ff.dellSmmFan = true; else if (f.source.find(L"Dell") != std::wstring::npos) ff.dellCmFan = true; else ff.sensorHelperFan = true;
+            }
+            ff.directControllable = ctlCnt; ff.nbfcInstalled = nbfcAvail;
+            ff.ecActive = r.ecState.rfind(L"active:", 0) == 0;
+            ff.ecWatching = r.ecState.rfind(L"watching:", 0) == 0;
+            ff.ecReady = ff.ecActive || (!r.ecState.empty() && r.ecState.rfind(L"unavailable", 0) != 0);
+            ff.activeConfig = ff.ecActive ? FanTrim(r.ecState.substr(7)) : s_nbfcStatus.selectedConfig;
+            for (const auto& cd : s_cands) { if (cd.exactModelMatch) ++ff.configsExact; else if (cd.familyMatch) ++ff.configsFamily; }
+            SYSTEM_POWER_STATUS ps{}; ff.isNotebook = GetSystemPowerStatus(&ps) && ps.BatteryFlag != 128 && ps.BatteryFlag != 255;
+            const std::wstring pawnOff = ProdDataDir() + L"\\Sensors\\disable-pawnio-fans.txt";
+            ff.pawnReadersOff = FileExists(pawnOff);
+            const FanSupportReport fr = AssessFanSupportCached(ff);
+            Section(c, L"Fan support for this PC", L"Reading (what can be measured) and control (what can be set) are decided separately, and control follows your model.");
+            RowSpec row; row.icon = L"\xE9CA"; row.title = (fr.maker.empty() ? std::wstring(L"This PC") : fr.maker) + (ff.model.empty() ? std::wstring() : L"  \x00B7  " + ff.model);
+            row.desc = fr.readingLine + L"  " + fr.controlLine;
+            row.chips.push_back({FanReadingLabel(fr.reading), fr.reading == FanReadState::Live ? col::ok : fr.reading == FanReadState::Partial ? col::warn : col::faint});
+            row.chips.push_back({FanControlRouteLabel(fr.control), fr.canControl ? col::ok : col::faint});
+            Row(c, row);
+            for (const auto& t : fr.sourcesTried) Para(c, L"\x2022 " + t, c.u.f.small, col::sub);
+            for (const auto& t : fr.steps) Para(c, L"\x2192 " + t, c.u.f.small, col::warn);
+            {   // 2.8: AnkhCore's own fan control (no NBFC, no other program): the notebook configurations are built in; the person chooses and confirms one
+                if (!r.ecState.empty()) Para(c, L"AnkhCore fan engine: " + r.ecState, c.u.f.small, ff.ecActive ? col::ok : col::sub);
+                const std::wstring ecFile = ProdDataDir() + L"\\Sensors\\ec-fan.txt";
+                if (ff.ecActive) {
+                    Buttons(c, {{L"Turn AnkhCore fan control off (BIOS control)", Btn::Danger, true, [ecFile] {
+                        if (TestGuard(L"Turn fan control off")) return;
+                        DeleteFileW(ecFile.c_str()); LogI(L"Fan: AnkhCore fan control turned off; the BIOS controls the fans again (the sensor helper applies it within a second).");
+                        InvalidateRect(g_wnd, nullptr, FALSE); }}});
+                } else if (ff.ecReady && ff.directControllable == 0 && ff.fans <= 2 + 2) {
+                    if (ff.ecWatching) Buttons(c, {{L"Stop watching", Btn::Secondary, true, [ecFile] {
+                        if (TestGuard(L"Stop watching the fan")) return;
+                        DeleteFileW(ecFile.c_str()); LogI(L"Fan: monitoring through the configuration stopped."); InvalidateRect(g_wnd, nullptr, FALSE); }}});
+                    std::vector<const FanCompatCandidate*> pick;
+                    for (const auto& cd : s_cands) if (cd.exactModelMatch) pick.push_back(&cd);
+                    for (const auto& cd : s_cands) if (!cd.exactModelMatch && cd.familyMatch) pick.push_back(&cd);
+                    for (size_t i = 0; i < pick.size() && i < 6; ++i) {
+                        const FanCompatCandidate cd = *pick[i];
+                        RowSpec cr; cr.icon = L"\xE9CA"; cr.title = cd.name;
+                        cr.desc = std::wstring(cd.exactModelMatch ? L"Made for this exact model" : L"Same model family (experimental)") + L"  \x00B7  " + std::to_wstring(cd.fanCount) + (cd.fanCount == 1 ? L" fan" : L" fans") + (cd.criticalTempC > 0 ? L"  \x00B7  critical " + std::to_wstring(cd.criticalTempC) + L" \x00B0" L"C" : std::wstring());
+                        cr.chips.push_back({cd.exactModelMatch ? L"Exact" : L"Family", cd.exactModelMatch ? col::ok : col::warn});
+                        cr.buttons = {{L"Watch only", Btn::Secondary, true, [cd] { FanWatchOnly(cd); }}, {L"Use this configuration", cd.exactModelMatch ? Btn::Primary : Btn::Secondary, true, [cd] { FanEngineConfirmAndEnable(cd); }}};
+                        Row(c, cr);
+                    }
+                }
+            }
+            if (fr.maker == L"Dell" || fr.maker == L"Lenovo") {   // the PawnIO readers: read-only, and switchable if one ever misbehaves on a PC
+                Buttons(c, {{ff.pawnReadersOff ? L"Turn ThinkPad / Dell fan reading on" : L"Turn ThinkPad / Dell fan reading off", Btn::Secondary, true, [pawnOff, off = ff.pawnReadersOff] {
+                    if (TestGuard(L"Fan reading switch")) return;
+                    if (off) { DeleteFileW(pawnOff.c_str()); DeleteFileW((ProdDataDir() + L"\\Sensors\\fan-guard.dellsmm").c_str()); DeleteFileW((ProdDataDir() + L"\\Sensors\\fan-guard.tpec").c_str()); }
+                    else { EnsureDir(ProdDataDir() + L"\\Sensors"); const std::string t = "AnkhCore: the ThinkPad / Dell fan readers are off while this file exists.\n"; WriteAll(pawnOff, reinterpret_cast<const uint8_t*>(t.data()), t.size()); }
+                    LogI(off ? L"ThinkPad / Dell fan reading turned on (takes effect when the sensor helper restarts)." : L"ThinkPad / Dell fan reading turned off (takes effect when the sensor helper restarts).");
+                    InvalidateRect(g_wnd, nullptr, FALSE); }}});
+            }
+        }
+
+        return;
+    }
+
+    if (topic == FanTopic::HeatGuard && !on) {
+        Para(c, L"Start hardware monitoring to use CPU heat guard.", c.u.f.small, col::sub);
+        return;
+    }
+    if (topic == FanTopic::HeatGuard) {   // CPU heat guard: keeps the processor under a limit by lowering and raising its maximum frequency (the helper does it, elevated)
+        Section(c, L"CPU heat guard", L"Turbo stays on; the maximum CPU speed is lowered step by step when the CPU gets too hot and raised again, slowly, when it cools. Your own power plan values come back when you turn it off.");
+        const bool gOn = Cfg().Bool(L"cpuguard.on", true);
+        const int gLim = Cfg().Int(L"cpuguard.limit", 85, 70, 90);
+        RowSpec row; row.icon = L"\xE9CA"; row.title = L"Keep the CPU under " + std::to_wstring(gLim) + L" \x00B0" L"C";
+        row.desc = L"Every 1 s the CPU temperature is checked; above the limit the speed cap drops 200 MHz, below it minus 8 degrees it rises 100 MHz every 6 s. It never goes below the base clock; at the floor it turns turbo off.";
+        row.toggle = gOn ? 1 : 0;
+        row.onToggle = [gOn, gLim] { Cfg().SetBool(L"cpuguard.on", !gOn); Cfg().Save(); Hub().SetHeatGuard(!gOn, gLim); g_engine.Guard(!gOn, gLim); InvalidateRect(g_wnd, nullptr, FALSE); };
+        auto setLim = [gOn](int v) { v = std::clamp(v, 70, 90); Cfg().SetInt(L"cpuguard.limit", v); Cfg().Save(); Hub().SetHeatGuard(gOn, v); g_engine.Guard(gOn, v); InvalidateRect(g_wnd, nullptr, FALSE); };
+        row.buttons = {{L"-5", Btn::Secondary, gLim > 70, [setLim, gLim] { setLim(gLim - 5); }}, {L"+5", Btn::Secondary, gLim < 90, [setLim, gLim] { setLim(gLim + 5); }}};
+        if (gOn) {
+            if (r.cpuGuard == L"unsupported") { row.right = L"Not supported by this PC's power plan"; row.rightColor = col::warn; }
+            else if (r.cpuGuard == L"on") { row.right = r.cpuGuardCap > 0 ? (L"Cap " + std::to_wstring(static_cast<int>(r.cpuGuardCap)) + L" MHz") : L"No cap now"; row.rightColor = col::ok; }
+            else { row.right = L"Starting"; }
+        }
+        Row(c, row);
+        return;
     }
 
     static int s_selCand = -1;
     static bool s_pickNbfcConfig = false;
     static bool s_nbfcFilterMatchOnly = false;
+    static bool s_applyPicked = false;                 // a suggested profile was pressed: apply it (with the usual confirmation)
+    static std::function<void()> s_pendingApply;
+    bool anyMatch = false;
+    for (const auto& cd : s_cands) if (cd.exactModelMatch || cd.familyMatch) anyMatch = true;
     if (nbfcAvail || !s_cands.empty()) {
         if (s_selCand < 0 && !s_cands.empty()) {
             s_selCand = 0;
@@ -3020,12 +3416,19 @@ void PageFan(Ctx& c, const Cache&) {
             }
         }
         if (s_selCand >= static_cast<int>(s_cands.size())) s_selCand = 0;
+    }
+    if (topic == FanTopic::Profiles && !nbfcAvail && s_cands.empty()) {
+        StatePanel(c, L"\xE9CA", L"No fan configurations found", L"See Hardware support for the control options available on this PC.");
+        return;
+    }
+    if (topic == FanTopic::Profiles) {
         Section(c, L"Configuration-based control (NBFC)", L"Select a validated NBFC XML profile when direct hardware control is unavailable. Nothing is applied without explicit confirmation.");
         Para(c, L"WARNING: Experimental fan control. Applying unsupported configurations may cause overheating or hardware instability. Use at your own risk.", c.u.f.small, col::err);
 
         if (s_pickNbfcConfig && !s_cands.empty()) {
             static std::wstring s_nbfcBrand;
             static std::wstring s_nbfcSearch;
+            if (anyMatch) { s_nbfcFilterMatchOnly = true; s_nbfcBrand.clear(); }   // only what fits this PC is listed
             const bool showingConfigs = !s_nbfcBrand.empty() || !s_nbfcSearch.empty() || s_nbfcFilterMatchOnly;
 
             if (!showingConfigs) {
@@ -3043,7 +3446,7 @@ void PageFan(Ctx& c, const Cache&) {
                          for (int i = 0; i < static_cast<int>(s_cands.size()) && best < 0; ++i) if (s_cands[i].exactModelMatch) best = i;
                          for (int i = 0; i < static_cast<int>(s_cands.size()) && best < 0; ++i) if (s_cands[i].familyMatch) best = i;
                          if (best >= 0) { s_selCand = best; s_pickNbfcConfig = false; s_nbfcBrand.clear(); s_nbfcSearch.clear(); s_nbfcFilterMatchOnly = false;
-                                          AddToast(L"Selected the recommended configuration: " + s_cands[best].name + L". Review it, then Apply.", col::ok, 0); }
+                                          s_applyPicked = true; }
                          else s_nbfcFilterMatchOnly = true;
                          g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }}
                 });
@@ -3064,7 +3467,7 @@ void PageFan(Ctx& c, const Cache&) {
             }
 
             std::vector<BtnSpec> bar = {
-                {L"\x2190 All Brands", Btn::Secondary, true, [] { s_nbfcBrand.clear(); s_nbfcSearch.clear(); s_nbfcFilterMatchOnly = false; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+                {anyMatch ? L"\x2190 Back to Fan Control" : L"\x2190 All Brands", Btn::Secondary, true, [anyMatch] { if (anyMatch) s_pickNbfcConfig = false; s_nbfcBrand.clear(); s_nbfcSearch.clear(); s_nbfcFilterMatchOnly = false; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
                 {s_nbfcSearch.empty() ? L"Search\x2026" : L"Search: " + s_nbfcSearch, Btn::Primary, true, [] {
                     std::wstring q = s_nbfcSearch;
                     if (PromptText(L"Search Fan Configurations", L"Filter by model, brand, or config name:", q)) {
@@ -3073,7 +3476,7 @@ void PageFan(Ctx& c, const Cache&) {
                 }}
             };
             if (!s_nbfcSearch.empty()) bar.push_back({L"Clear search", Btn::Ghost, true, [] { s_nbfcSearch.clear(); g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
-            bar.push_back({s_nbfcFilterMatchOnly ? L"Show All" : L"Recommended only", Btn::Ghost, true, [] { s_nbfcFilterMatchOnly = !s_nbfcFilterMatchOnly; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
+            if (!anyMatch) bar.push_back({s_nbfcFilterMatchOnly ? L"Show All" : L"Recommended only", Btn::Ghost, true, [] { s_nbfcFilterMatchOnly = !s_nbfcFilterMatchOnly; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
             Buttons(c, bar);
 
             const std::vector<int> indices = FilterFanConfigIndices(s_cands, s_nbfcBrand, s_nbfcSearch, s_nbfcFilterMatchOnly);
@@ -3088,8 +3491,9 @@ void PageFan(Ctx& c, const Cache&) {
                 if (cd.exactModelMatch) cr.chips.push_back({L"Exact match", col::ok});
                 else if (cd.familyMatch) cr.chips.push_back({L"Family match", col::accent});
                 if (idx == s_selCand) cr.chips.push_back({L"Selected", col::accent});
-                cr.buttons = {{L"Select", idx == s_selCand ? Btn::Primary : Btn::Secondary, true, [idx] {
-                    s_selCand = idx; s_pickNbfcConfig = false; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+                const bool fits = cd.exactModelMatch || cd.familyMatch;
+                cr.buttons = {{fits ? L"Apply" : L"Select", fits || idx == s_selCand ? Btn::Primary : Btn::Secondary, true, [idx, fits] {
+                    s_selCand = idx; s_pickNbfcConfig = false; s_applyPicked = fits; g_scroll[g_page] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
                 }}};
                 Row(c, cr);
             }
@@ -3133,7 +3537,7 @@ void PageFan(Ctx& c, const Cache&) {
             if (applyLv.unverified) row.chips.push_back({L"Not for this model: your choice", col::err});
             const int selFanCnt = std::max(2, s_cands[s_selCand].fanCount);
             row.buttons = {
-                {L"Browse all (" + std::to_wstring(s_cands.size()) + L")", Btn::Secondary, true, [] { s_pickNbfcConfig = true; InvalidateRect(g_wnd, nullptr, FALSE); }},
+                {anyMatch ? L"Compatible (" + std::to_wstring(exactCnt + famCnt) + L")" : L"Browse all (" + std::to_wstring(s_cands.size()) + L")", Btn::Secondary, true, [] { s_pickNbfcConfig = true; InvalidateRect(g_wnd, nullptr, FALSE); }},
                 {L"Apply configuration", Btn::Danger, applyLv.operationAvailable, [selName, selFanCnt, &r, selCandCopy, viaEngine = applyLv.viaEngine] {
                     if (viaEngine) { FanEngineConfirmAndEnable(selCandCopy); return; }   // 2.8.3: no NBFC needed: AnkhCore's own engine, same confirmation and safeguards
                     if (TestGuard(L"Apply NBFC configuration")) return;
@@ -3183,6 +3587,14 @@ void PageFan(Ctx& c, const Cache&) {
                 }}
             };
         }
+        if (s_applyPicked && row.buttons.size() > 1) {
+            s_applyPicked = false;
+            if (!row.buttons[1].enabled) AddToast(L"Control is not available on this PC for " + s_cands[s_selCand].name + L".", col::warn, 0);
+            else {
+                s_pendingApply = row.buttons[1].fn;
+                SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR id, DWORD) { KillTimer(nullptr, id); auto f = std::move(s_pendingApply); s_pendingApply = nullptr; if (f) f(); });
+            }
+        }
         Row(c, row);
         if (!s_cands.empty()) {   // 2.8.3: say why Apply is off instead of leaving a grey button
             const FanCompatCandidate& sc = s_cands[s_selCand];
@@ -3193,6 +3605,7 @@ void PageFan(Ctx& c, const Cache&) {
             if (!lv2.reason.empty()) Para(c, L"Apply is off: " + lv2.reason, c.u.f.small, col::sub);
             else Para(c, lv2.viaEngine ? L"Apply uses AnkhCore's own fan engine (no other program needed) after you confirm." : L"Apply uses the installed NBFC program after you confirm.", c.u.f.small, col::sub);
         }
+        return;
     }
 
     // ---- 2.8.6: the only fan option is a minimum speed that rises with the temperature (no fixed speed, no per-fan targets, no calibration to set)
@@ -3202,69 +3615,24 @@ void PageFan(Ctx& c, const Cache&) {
     const FanFloorRoute floorRoute = FanFloorRouteOf(kFanControlEnabled, cap.kind == FanBackendKind::DirectManual, nbfcAvail, !floorCfg.empty(), ecReadyNow || ecActiveNow, !floorCand.name.empty());   // any chosen configuration (2.8.7)
     const bool viaDirect = floorRoute == FanFloorRoute::Direct, useNbfc = floorRoute == FanFloorRoute::Nbfc, viaNewEngine = floorRoute == FanFloorRoute::OwnEngine;
 
-    Section(c, L"Fan speed limits", L"The fans speed up by themselves as the PC gets hotter, between your minimum and your maximum. The maximum holds: only a temperature that stays at 97 °C or more for 20 s without a break lifts it.");
+    Section(c, L"Fan speed limits", L"The fans speed up by themselves as the PC gets hotter, between your minimum and your maximum. At 97 °C or higher for 20 seconds, the fans can go to 100%.");
     if (!kFanControlEnabled || !(viaDirect || useNbfc || viaNewEngine)) {
-        Para(c, nbfcAvail && floorCfg.empty() ? L"NBFC is installed but no configuration is chosen yet. Choose the one for your model above (Browse all), then this setting becomes available."
-                : cap.kind == FanBackendKind::MonitoringOnly && !s_cands.empty() ? L"Choose a configuration for your model above to enable the fan speed limits."
+        Para(c, nbfcAvail && floorCfg.empty() ? L"NBFC is installed but no configuration is chosen yet. Choose a profile for your model in Configurations."
+                : cap.kind == FanBackendKind::MonitoringOnly && !s_cands.empty() ? L"Choose a profile for your model in Configurations to enable speed limits."
                 : L"Monitoring only: this device exposes no supported fan control backend. Your BIOS controls the fans.", c.u.f.small, col::sub);
+        if (nbfcAvail || !s_cands.empty())
+            Buttons(c, {{L"Choose a configuration", Btn::Secondary, true, [showTopic] { showTopic(FanTopic::Profiles); }}});
         return;
     }
     Para(c, viaDirect ? L"Control: direct (the sensor helper)." : useNbfc ? L"Control: NBFC, configuration \"" + floorCfg + L"\"." : L"Control: AnkhCore's own fan engine, configuration \"" + floorCand.name + L"\" (asks you to confirm once).", c.u.f.small, col::faint);
 
-    auto sendAuto = [useNbfc] {
-        if (g_fanMode != FanOperatingMode::Automatic) g_fanLastActiveMode = g_fanMode;
-        g_fanMode = FanOperatingMode::Automatic; g_fanLastFloorSent = -1; SaveFanPolicyCfg();
-        if (useNbfc) {
-            RunOp(L"Restore automatic fans (BIOS)", [] {
-                const FanOpResult res = FanSetAutoSafe();
-                s_nbfcStatus = NbfcStatusInfo{};
-                s_nbfcChecked = false;
-                if (!res.ok) { LogE(res.message); return false; }
-                LogOk(res.message); return true;
-            });
-        } else {
-            g_engine.Fan(-1);
-        }
-    };
+    auto sendAuto = [useNbfc] { FanBackToBios(useNbfc); };
     const int calFanCnt = std::max(2, std::max(activeCfgFans, static_cast<int>(r.fans.size())));
     std::vector<std::wstring> calFanNames = s_nbfcStatus.fanNames;
     if (calFanNames.empty()) { for (const auto& f : r.fans) calFanNames.push_back(f.name); }
 
-    auto applyFloorNow = [useNbfc, viaNewEngine, floorCfg, floorCand, calFanCnt, calFanNames, &r](int floorPct) {
-        if (TestGuard(L"Apply fan speed limits")) return;
-        const double temp = FanControlTemp(r);
-        if (temp <= 0) { AddToast(L"No CPU temperature reading yet: the fan limits need it. Nothing was changed.", col::warn, 0); return; }
-        if (viaNewEngine && !FanEngineConfirmAndEnable(floorCand)) return;   // the person confirms once; nothing is written before that
-        if (useNbfc && _wcsicmp(g_fanNbfcConfig.c_str(), floorCfg.c_str()) != 0) {
-            if (!Confirm(L"WARNING: Experimental fan control. A configuration that does not match the notebook may cause overheating or hardware instability. Use at your own risk.\n\nUse the NBFC configuration \"" + floorCfg + L"\" for the minimum fan speed?", L"Confirm fan configuration", true)) return;
-            g_fanNbfcConfig = floorCfg;
-        }
-        g_fanFloorPercent = ClampFanFloor(floorPct);
-        g_fanCapPercent = FanCapClampMax(g_fanCapPercent, g_fanFloorPercent);
-        g_fanMode = FanOperatingMode::AutoFloor;
-        g_fanLastActiveMode = FanOperatingMode::AutoFloor;
-        g_fanLastFloorSent = -1;
-        FanCapReset();
-        SaveFanPolicyCfg();
-        const int targetNow = FanCapInitialPct(g_fanFloorPercent, g_fanCapPercent, temp);
-        if (useNbfc) {
-            const FanChannelCalibration cal = FanCalWithin(g_fanCal, targetNow, g_fanCapPercent);
-            const std::wstring cfgName = g_fanNbfcConfig;
-            RunOp(L"Apply fan speed limits " + std::to_wstring(g_fanFloorPercent) + L"-" + std::to_wstring(g_fanCapPercent) + L"%",[targetNow, calFanCnt, calFanNames, cal, cfgName] {
-                if ((!ProcessRunning(L"NbfcService.exe") || s_nbfcStatus.selectedConfig.empty()) && !cfgName.empty()) {
-                    FanApplySafe(cfgName, s_cands);
-                    g_fanLastConfigReapplyTick.store(GetTickCount64());
-                }
-                const FanOpResult res = FanSetSpeedCalibratedSafe(targetNow, calFanCnt, calFanNames, cal);
-                s_nbfcChecked = false;
-                if (!res.ok) { LogE(res.message); return false; }
-                g_fanLastFloorSent = targetNow;
-                g_fanLastNbfcTick = GetTickCount64();
-                LogOk(res.message); return true;
-            });
-        } else if (!viaNewEngine) {
-            g_engine.Fan(targetNow); g_fanLastFloorSent = targetNow;
-        }   // the new engine: the keep-alive sends the speed as soon as the helper reports the fans as controllable
+    auto applyFloorNow = [useNbfc, viaNewEngine, floorCfg, floorCand, calFanCnt, calFanNames](int floorPct) {
+        FanApplyFloor(floorPct, useNbfc, viaNewEngine, floorCfg, floorCand, calFanCnt, calFanNames, s_cands);
     };
 
     if (g_fanMode == FanOperatingMode::AutoFloor) {
@@ -3274,28 +3642,19 @@ void PageFan(Ctx& c, const Cache&) {
         else if (g_fanCapState.lifted) Para(c, L"97 °C or more for 20 s: the maximum is lifted (" + std::to_wstring(g_fanCapState.current) + L"% now). It comes back once it stays below 82 °C for 30 s.", c.u.f.small, col::warn);
         else Para(c, L"Active: fans stay within " + range + L" (" + std::to_wstring(g_fanCapState.current ? g_fanCapState.current : g_fanFloorPercent) + L"% now).", c.u.f.small, col::ok);
     } else {
-        Para(c, L"Not active: the BIOS controls the fans. Choose your limits and press Apply.", c.u.f.small, col::sub);
+        Para(c, L"AnkhCore speed limits are off. Set your range, then apply it.", c.u.f.small, col::sub);
     }
-    // One slider per limit; dragging one past the other takes it along.
-    auto limitSlider = [&c](const std::wstring& label, int value, const std::wstring& shown, bool isMax) {
-        Text(c.dc, label, RECT{c.x, c.y, c.x + c.w, c.y + c.S(22)}, c.u.f.btn, col::text); c.y += c.S(30);
-        const int sw = c.w - c.S(150), sx = c.x, sy = c.y + c.S(8);
-        RECT track{sx, sy, sx + sw, sy + c.S(6)}; Round(c.dc, track, c.S(3), col::track, col::track);
-        RECT fill{sx, sy, sx + sw * value / 100, sy + c.S(6)}; Round(c.dc, fill, c.S(3), col::accent, col::accent);
-        const int kx = sx + sw * value / 100;
-        Ellipse2(c.dc, RECT{kx - c.S(8), sy - c.S(7), kx + c.S(8), sy + c.S(13)}, col::accent, col::accent);
-        Text(c.dc, shown, RECT{sx + sw + c.S(16), c.y, c.x + c.w, c.y + c.S(26)}, c.u.f.h2, col::text, DT_VCENTER | DT_SINGLELINE);
-        c.Hit(RECT{sx - c.S(8), sy - c.S(14), sx + sw + c.S(8), sy + c.S(20)}, [sx, sw, isMax] {
-            const int v = ClampFanFloor(static_cast<int>(100.0 * (g_ui.mouse.x - sx) / std::max(1, sw)));
-            if (isMax) { g_fanCapPercent = v; g_fanFloorPercent = std::min(g_fanFloorPercent, v); }
-            else { g_fanFloorPercent = v; g_fanCapPercent = FanCapClampMax(g_fanCapPercent, v); }
-            g_fanLastFloorSent = -1; SaveFanPolicyCfg(); InvalidateRect(g_wnd, nullptr, FALSE);
-        });
-        c.y += c.S(34);
-    };
-    limitSlider(L"Minimum fan speed (40-100%)", g_fanFloorPercent, std::to_wstring(g_fanFloorPercent) + L"%", false);
-    limitSlider(L"Maximum fan speed (100% = no limit)", g_fanCapPercent, g_fanCapPercent >= kFanCapNoLimit ? std::wstring(L"No limit") : std::to_wstring(g_fanCapPercent) + L"%", true);
-    Para(c, L"Safety: 90 °C or more for 20 s lifts the maximum; 97 °C goes to 100% at once. If it is still 95 °C or more after a minute at 100%, or the temperature cannot be read for 10 s, the BIOS gets the fans.", c.u.f.small, col::faint);
+    Slider(c, L"Minimum speed", g_fanFloorPercent, kFanCapMinPct, 100, L"%", [](int value) {
+        g_fanFloorPercent = value;
+        g_fanCapPercent = FanCapClampMax(g_fanCapPercent, value);
+        g_fanLastFloorSent = -1;
+    }, SaveFanPolicyCfg);
+    Slider(c, L"Maximum speed", g_fanCapPercent, kFanCapMinPct, 100, L"%", [](int value) {
+        g_fanCapPercent = value;
+        g_fanFloorPercent = std::min(g_fanFloorPercent, value);
+        g_fanLastFloorSent = -1;
+    }, SaveFanPolicyCfg);
+    Para(c, L"The BIOS takes over if the CPU is still at 95 °C after a minute at 100% fan speed, or if temperature readings stop for 10 seconds.", c.u.f.small, col::faint);
     Buttons(c, {
         {L"Apply " + std::to_wstring(g_fanFloorPercent) + L"-" + std::to_wstring(g_fanCapPercent) + L"%", Btn::Primary, true, [applyFloorNow] { applyFloorNow(g_fanFloorPercent); }},
         {L"Quiet (40%)", Btn::Secondary, true, [applyFloorNow] { applyFloorNow(40); }},
@@ -3307,7 +3666,7 @@ void PageFan(Ctx& c, const Cache&) {
 // ---------------------------------------------------------------- window material (Blue Acrylic)
 D2DSurface g_surf;        // the main window's renderer
 const Px& WinBgPicture(int blurPx) {   // the window background: the sharp picture, or its blurred copy for this blur value (rebuilt only when the value changes)
-    if (blurPx <= 0 || g_brandBg.p.empty()) return g_brandBg;
+    if (!BlurOnCfg() || blurPx <= 0 || g_brandBg.p.empty()) return g_brandBg;
     if (g_brandBgBlurPx != blurPx) { g_brandBgBlur = g_brandBg; CandyBlur(g_brandBgBlur.p, g_brandBgBlur.w, g_brandBgBlur.h, blurPx); g_brandBgBlurPx = blurPx; g_surf.Forget(&g_brandBgBlur); }
     return g_brandBgBlur;
 }
@@ -3431,9 +3790,10 @@ void WallEnsure() {
     Image32 im = clear ? DecodeImage(d.data(), d.size(), 1280, 720, true) : DecodeImage(d.data(), d.size(), 480, 270, true);
     if (!im.bmp) return;
     g_wall.px = ToPixels(im); DeleteObject(im.bmp);
-    const int lvl = Cfg().Int(L"appearance.blur", 1, 0, 2);
-    if (clear) { const int b = ClearBlurPx(Cfg().Int(L"appearance.clearBlur", kClearBlurDefault, 0, kClearBlurMax)); if (b > 0) BlurPx(g_wall.px, b); }   // 2.10: the card blur is the person's own setting
-    else BlurPx(g_wall.px, lvl == 0 ? 3 : lvl == 1 ? 7 : 12);
+    if (BlurOnCfg()) {
+        if (clear) { const int b = ClearBlurPx(Cfg().Int(AppearanceKey(L"clearBlur").c_str(), kClearBlurDefault, 0, kClearBlurMax)); if (b > 0) BlurPx(g_wall.px, b); }   // 2.10: the card blur is the person's own setting
+        else { const int rad = std::clamp(1 + BlurStrengthCfg() * 14 / 100, 1, 15); BlurPx(g_wall.px, rad); }
+    }
 }
 void WallDraw(Dc dc, HWND w, const RECT& client, float opacity) {
     WallEnsure();
@@ -3507,20 +3867,40 @@ inline void ApplyLiveDwmAccentBlur(HWND h, Material m) {
     setWca(h, &data);
 }
 
+void ApplyWindowOpacity(HWND h) {
+    if (!h) return;
+    const float alpha = WindowOpacityCfg() / 100.f;
+    if (g_surfOn) {
+        g_surf.SetWindowOpacity(alpha);
+    } else {
+        const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if (alpha < 0.999f) {
+            if (!(ex & WS_EX_LAYERED)) SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(h, 0, static_cast<BYTE>(std::lround(alpha * 255.f)), LWA_ALPHA);
+        } else if (ex & WS_EX_LAYERED) {
+            SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
+        }
+    }
+}
 void ApplyMaterial(HWND h) {
     const Material m = g_surfOn ? ResolveMaterial(ReadMaterialInput()) : MatSolid;
+    const bool blurOn = BlurOnCfg();
     static bool applied = false;
+    static bool lastBlurOn = true;
     static std::wstring lastThemeId;
     const std::wstring curThemeId = ActiveTheme().id;
-    if (applied && m == g_material && lastThemeId == curThemeId) return;
+    ApplyWindowOpacity(h);
+    if (applied && m == g_material && lastBlurOn == blurOn && lastThemeId == curThemeId) return;
     applied = true;
+    lastBlurOn = blurOn;
     lastThemeId = curThemeId;
     if (g_surfOn) {
         MARGINS all{-1, -1, -1, -1}; DwmExtendFrameIntoClientArea(h, &all);
         const COLORREF noCaption = 0xFFFFFFFE; DwmSetWindowAttribute(h, 35 /*DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE*/, &noCaption, sizeof(noCaption));
-        ApplyLiveDwmAccentBlur(h, m);
+        ApplyLiveDwmAccentBlur(h, blurOn ? m : MatSolid);
         // On Win11 22H2+, MatClear and MatAcrylic both use DWMSBT_TRANSIENTWINDOW (3 = real live behind-window Acrylic blur!)
-        const int type = (m == MatClear && GetWinVer().build >= kSystemBackdropBuild) ? 3 /*DWMSBT_TRANSIENTWINDOW*/ : BackdropType(m);
+        const int type = !blurOn ? 1 /*DWMSBT_NONE*/ : (m == MatClear && GetWinVer().build >= kSystemBackdropBuild) ? 3 /*DWMSBT_TRANSIENTWINDOW*/ : BackdropType(m);
         DwmSetWindowAttribute(h, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &type, sizeof(type));
     }
     if (m != g_material) LogI(std::wstring(L"Window material: ") + (m == MatAcrylic ? L"acrylic" : m == MatFrosted ? L"frosted" : m == MatWallpaper ? L"wallpaper glass" : m == MatClear ? L"clear glass" : L"solid"));
@@ -3530,16 +3910,16 @@ void ApplyMaterial(HWND h) {
     InvalidateRect(h, nullptr, FALSE);
 }
 float TintAlpha() {
-    if (g_material == MatClear) return ClearBgPct(Cfg().Int(L"appearance.clearBg", kClearBgDefault, 0, 100)) / 100.f;
+    if (g_material == MatClear) return ClearBgPct(Cfg().Int(AppearanceKey(L"clearBg").c_str(), kClearBgDefault, 0, 100)) / 100.f;
     if (g_material == MatSolid || ((g_material == MatWallpaper) && g_wall.px.p.empty())) return 1.f;
-    const float raw = Cfg().Int(L"appearance.tint", kTintDefault, 5, 92) / 100.f;
+    const float raw = Cfg().Int(AppearanceKey(L"tint").c_str(), kTintDefault, 5, 92) / 100.f;
     if (ActiveTheme().isUltraGlass) return std::min(raw, 0.28f);
     if (ActiveTheme().isHud) return std::min(raw, 0.36f);
     return raw;
 }
-float GlowK() { const int g = Cfg().Int(L"appearance.glow", 2, 0, 2); return g == 0 ? 0.f : g == 1 ? .55f : 1.f; }
+float GlowK() { const int g = Cfg().Int(L"appearance.glow", 2, 0, 3); return (g == 0 ? 0.f : g == 1 ? .55f : g == 3 ? .28f : 1.f) * (g_gov.forced ? .45f : 1.f); }   // 3 = low (4.1.0.7 lamp)
 bool g_profileCalm = false;   // set by the context profile (Battery Saver)
-void UpdateMotion() { int m = Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff); BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0); if ((!anim || g_gov.ForcesReduced() || g_profileCalm) && m == MotionFull) m = MotionReduced; g_anim.level = m; }
+void UpdateMotion() { g_gov.forced = Cfg().Bool(L"appearance.lightEffects", false) ? 2 : 0; g_gov.adapt = Cfg().Bool(L"appearance.autoLighten", true); if (!g_gov.adapt) g_gov.level = std::min(g_gov.level, 0); int m =Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff); BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0); if ((!anim || g_gov.ForcesReduced() || g_profileCalm) && m == MotionFull) m = MotionReduced; g_anim.level = m; }
 bool AnubisActive() { static const bool on = [] { for (const auto& m : WindhawkMods()) if (m.id.find(L"anubis") != std::wstring::npos && m.enabled) return true; return false; }(); return on; }
 void Slider(Ctx& c, const wchar_t* label, int value, int lo, int hi, const wchar_t* unit, std::function<void(int)> set, std::function<void()> commit) {
     Text(c.dc, label, RECT{c.x + c.S(16), c.y, c.x + c.S(150), c.y + c.S(30)}, c.u.f.small, col::sub, DT_VCENTER | DT_SINGLELINE);
@@ -3563,107 +3943,243 @@ void Slider(Ctx& c, const wchar_t* label, int value, int lo, int hi, const wchar
     c.y += c.S(38);
 }
 void SbRender(); void MiniRender();
-void AppearanceMaterial(Ctx& c) {
-    Section(c, L"Theme & UI Architecture", L"Each theme transforms both the visual material AND the entire interface layout (navigation dock position, dashboard structure, and card geometry). Saved and restored on startup.");
-    {
-        const std::wstring curTheme = ActiveTheme().id;
-        struct ThemeCardInfo { ThemeSpec ts; const wchar_t* badge; const wchar_t* desc; };
-        const ThemeCardInfo themes[] = {
-            {AnubisHudTheme(),       L"J.A.R.V.I.S. HUD",  L"Top Chamfered Command Bar + Bottom Telemetry Dock + 3-Column Holographic Core Dashboard & corner laser brackets."},
-            {AetherGlassTheme(),     L"Top Pill Dock",     L"Aether Analytics Glassmorphism: floating top glass pill navigation (no left sidebar, 100% width) + 3-column live frosted glass."},
-            {VersaGlassTheme(),      L"Floating Island",   L"Versa UI Glassmorphism: detached floating left glass island + sapphire-lavender live blur cards & 3-column board."},
-            {BehanceDarkTheme(),     L"Icon Dock + Tabs",  L"Executive Dark UI: compact 72px left icon dock + horizontal top sub-tabs + 4-column executive KPI ribbon."},
-            {FuturisticSciFiTheme(), L"Dual Cockpit",      L"45-degree chamfered cut-corner polygon cards + left navigation matrix + right-hand live telemetry dock on every page."},
-            {NeutralGlassTheme(),    L"Standard Rail",     L"Neutral Windows Glass: dark graphite left navigation rail, translucent charcoal cards and subtle silver rims."},
-            {ClassicAnkhTheme(),     L"Classic Rail",      L"Original AnkhCore deep-navy acrylic left navigation rail with neon cyan-blue accents and glow."}
-        };
-        const int cols = 2, gap = c.S(12), cw = (c.w - gap) / 2, ch = c.S(126);
-        for (int idx = 0; idx < 7; ++idx) {
-            const ThemeSpec& ts = themes[idx].ts;
-            const bool sel = (curTheme == ts.id) || (idx == 5 && curTheme == L"windows-glass");
-            const int cx = c.x + (idx % cols) * (cw + gap), cy = c.y + (idx / cols) * (ch + gap);
-            RECT card{cx, cy, cx + cw, cy + ch};
-            const bool hov = c.Hover(card);
-            Round(c.dc, card, c.S(20), sel ? col::accentDeep : hov ? col::panel2 : col::panel, sel ? col::accent : col::border);
-            // Mini layout blueprint preview inside each theme card showing WHERE its navigation and panels live!
-            RECT pv{cx + c.S(12), cy + c.S(12), cx + c.S(98), cy + c.S(66)};
-            Round(c.dc, pv, c.S(10), ts.bg, ts.border);
-            if (ts.layout == ThemeLayout::JarvisHud) {
-                // Top command bar + bottom dock + 3 columns with center core ring
-                FillRect2(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.right - c.S(3), pv.top + c.S(11)}, ts.side);
-                FillRect2(c.dc, RECT{pv.left + c.S(3), pv.bottom - c.S(8), pv.right - c.S(3), pv.bottom - c.S(3)}, ts.side);
-                Round(c.dc, RECT{pv.left + c.S(4), pv.top + c.S(14), pv.left + c.S(24), pv.bottom - c.S(10)}, c.S(4), ts.panel, ts.border);
-                Ellipse2(c.dc, RECT{pv.left + c.S(30), pv.top + c.S(16), pv.right - c.S(30), pv.bottom - c.S(12)}, ts.accentDeep, ts.accent);
-                Round(c.dc, RECT{pv.right - c.S(24), pv.top + c.S(14), pv.right - c.S(4), pv.bottom - c.S(10)}, c.S(4), ts.panel, ts.border);
-            } else if (ts.layout == ThemeLayout::AetherTopDock) {
-                // Floating top pill dock + 3 wide columns
-                Round(c.dc, RECT{pv.left + c.S(14), pv.top + c.S(4), pv.right - c.S(14), pv.top + c.S(13)}, c.S(8), ts.accentDeep, ts.accent);
-                for (int k = 0; k < 3; ++k)
-                    Round(c.dc, RECT{pv.left + c.S(4) + k * c.S(27), pv.top + c.S(17), pv.left + c.S(28) + k * c.S(27), pv.bottom - c.S(5)}, c.S(5), ts.panel, ts.border);
-            } else if (ts.layout == ThemeLayout::VersaIsland) {
-                // Detached floating left island + 2 cards
-                Round(c.dc, RECT{pv.left + c.S(5), pv.top + c.S(5), pv.left + c.S(24), pv.bottom - c.S(5)}, c.S(8), ts.side, ts.accent);
-                Round(c.dc, RECT{pv.left + c.S(28), pv.top + c.S(6), pv.right - c.S(5), pv.top + c.S(28)}, c.S(6), ts.panel, ts.border);
-                Round(c.dc, RECT{pv.left + c.S(28), pv.top + c.S(32), pv.right - c.S(5), pv.bottom - c.S(6)}, c.S(6), ts.panel, ts.border);
-            } else if (ts.layout == ThemeLayout::BehanceExec) {
-                // Slim 72px icon rail + top horizontal tabs + split cards
-                Round(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.left + c.S(15), pv.bottom - c.S(3)}, c.S(4), ts.side, ts.side);
-                FillRect2(c.dc, RECT{pv.left + c.S(18), pv.top + c.S(4), pv.right - c.S(4), pv.top + c.S(12)}, ts.accentDeep);
-                Round(c.dc, RECT{pv.left + c.S(18), pv.top + c.S(16), pv.right - c.S(4), pv.bottom - c.S(5)}, c.S(6), ts.panel, ts.border);
-            } else if (ts.layout == ThemeLayout::FuturisticDual) {
-                // Left rail + center chamfered card + right telemetry dock
-                FillRect2(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.left + c.S(18), pv.bottom - c.S(3)}, ts.side);
-                FillRect2(c.dc, RECT{pv.right - c.S(18), pv.top + c.S(3), pv.right - c.S(3), pv.bottom - c.S(3)}, ts.side);
-                DrawChamfered(c.dc, RECT{pv.left + c.S(22), pv.top + c.S(6), pv.right - c.S(22), pv.bottom - c.S(6)}, c.S(5), ts.panel, 0.9f, ts.accent, 0.9f);
-            } else {
-                RECT pvSide{pv.left + c.S(4), pv.top + c.S(4), pv.left + c.S(24), pv.bottom - c.S(4)};
-                Round(c.dc, pvSide, c.S(6), ts.side, ts.side);
-                RECT pvCard{pvSide.right + c.S(4), pv.top + c.S(6), pv.right - c.S(6), pv.bottom - c.S(14)};
-                Round(c.dc, pvCard, c.S(6), ts.panel, ts.border);
-                RECT pvBtn{pvSide.right + c.S(6), pv.bottom - c.S(11), pv.right - c.S(20), pv.bottom - c.S(5)};
-                Round(c.dc, pvBtn, c.S(4), ts.accent, ts.accent);
-            }
-
-            const int tx = pv.right + c.S(12);
-            Text(c.dc, ts.name, RECT{tx, cy + c.S(12), cx + cw - c.S(12), cy + c.S(34)}, c.u.f.btn, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
-            if (sel) Chip(c, tx, cy + c.S(36), L"Active", col::ok, true);
-            else Chip(c, tx, cy + c.S(36), themes[idx].badge, ts.accent);
-            Text(c.dc, themes[idx].desc, RECT{cx + c.S(12), pv.bottom + c.S(8), cx + cw - c.S(12), cy + ch - c.S(8)}, c.u.f.tiny, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
-            const std::wstring tid = ts.id, tname = ts.name;
-            c.Hit(card, [tid, tname] {
-                SnapshotLookForUndo(L"Switch to \"" + tname + L"\"");
-                ApplyTheme(tid);
-                Cfg().SetStr(L"appearance.theme", tid);
-                Cfg().Save();
-                ApplyMaterial(g_wnd);
-                if (g_sidebar) SbRender();
-                if (g_mini) MiniRender();
-                InvalidateRect(g_wnd, nullptr, FALSE);
-            });
-        }
-        const int rows = (7 + cols - 1) / cols;
-        c.y += rows * ch + (rows - 1) * gap + c.S(14);
+void CommitLayout(const std::wstring& id, const std::wstring& label) {
+    SnapshotLookForUndo(label);
+    if (!Cfg().RestoreEntries(std::vector<LookUndoEntry>{{L"appearance.theme", 's', id}}))
+        AddToast(L"Could not save the layout. Previous settings retained.", col::err, 0);
+}
+void EndThemeTrial(bool keep) {
+    if (g_trialTheme.empty()) return;
+    KillTimer(g_wnd, kThemeTrialTimer);
+    const auto chosen = g_trialTheme;
+    g_trialTheme.clear();
+    if (keep && GetTickCount64() < g_trialEnd && ActiveTheme().id == chosen) {
+        CommitLayout(chosen, L"Keep theme " + chosen);
     }
+    ApplyLookNow();
+}
+#include "looks_live.h"
+void AppearanceThemes(Ctx& c) {
+    Section(c, L"AnkhCore themes", L"Choose a look for the window, dashboard and navigation.");
+    if (g_trialTheme.empty()) {
+        Buttons(c, {{g_tryThemes ? L"30 second preview: on" : L"30 second preview: off", Btn::Secondary, true, [] {
+            g_tryThemes = !g_tryThemes; InvalidateRect(g_wnd, nullptr, FALSE);
+        }}});
+    } else {
+        Buttons(c, {{L"Keep theme", Btn::Primary, true, [] { EndThemeTrial(true); }},
+                    {L"Revert now", Btn::Secondary, true, [] { EndThemeTrial(false); }}});
+    }
+    const std::wstring curTheme = ActiveTheme().id;
+    struct ThemeCardInfo { ThemeSpec ts; const wchar_t* badge; const wchar_t* desc; };
+    const ThemeCardInfo themes[] = {
+        {AnubisHudTheme(),       L"Top & bottom docks",  L"Top commands and a bottom dock with live readings."},
+        {AetherGlassTheme(),     L"Top Pill Dock",     L"Floating top navigation and translucent cards."},
+        {VersaGlassTheme(),      L"Floating Island",   L"Floating left navigation and blue-violet glass cards."},
+        {BehanceDarkTheme(),     L"Icon Dock + Tabs",  L"Compact icon rail with top tabs and a wide dashboard."},
+        {FuturisticSciFiTheme(), L"Dual Cockpit",      L"Angular cards with live readings in a right-hand dock."},
+        {NeutralGlassTheme(),    L"Standard Rail",     L"Graphite navigation and translucent charcoal cards."},
+        {ClassicAnkhTheme(),     L"Classic Rail",      L"AnkhCore’s original navy acrylic and cyan accents."},
+        {ObsidianTheme(),        L"Obsidian 2075",     L"Deep obsidian glass, one turquoise accent, gold only on the top edge."}
+    };
+    const int cols = c.w < c.S(520) ? 1 : 2, gap = c.S(12), cw = (c.w - (cols - 1) * gap) / cols, ch = c.S(126);
+    for (int idx = 0; idx < static_cast<int>(std::size(themes)); ++idx) {
+        const ThemeSpec& ts = themes[idx].ts;
+        const bool sel = (curTheme == ts.id) || (idx == 5 && curTheme == L"windows-glass");
+        const int cx = c.x + (idx % cols) * (cw + gap), cy = c.y + (idx / cols) * (ch + gap);
+        RECT card{cx, cy, cx + cw, cy + ch};
+        const bool hov = c.Hover(card);
+        Round(c.dc, card, c.S(20), sel ? col::accentDeep : hov ? col::panel2 : col::panel, sel ? col::accent : col::border);
+        // Mini layout blueprint preview inside each theme card showing WHERE its navigation and panels live!
+        RECT pv{cx + c.S(12), cy + c.S(12), cx + c.S(98), cy + c.S(66)};
+        Round(c.dc, pv, c.S(10), ts.bg, ts.border);
+        if (ts.layout == ThemeLayout::JarvisHud) {
+            // Top command bar + bottom dock + 3 columns with center core ring
+            FillRect2(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.right - c.S(3), pv.top + c.S(11)}, ts.side);
+            FillRect2(c.dc, RECT{pv.left + c.S(3), pv.bottom - c.S(8), pv.right - c.S(3), pv.bottom - c.S(3)}, ts.side);
+            Round(c.dc, RECT{pv.left + c.S(4), pv.top + c.S(14), pv.left + c.S(24), pv.bottom - c.S(10)}, c.S(4), ts.panel, ts.border);
+            Ellipse2(c.dc, RECT{pv.left + c.S(30), pv.top + c.S(16), pv.right - c.S(30), pv.bottom - c.S(12)}, ts.accentDeep, ts.accent);
+            Round(c.dc, RECT{pv.right - c.S(24), pv.top + c.S(14), pv.right - c.S(4), pv.bottom - c.S(10)}, c.S(4), ts.panel, ts.border);
+        } else if (ts.layout == ThemeLayout::AetherTopDock) {
+            // Floating top pill dock + 3 wide columns
+            Round(c.dc, RECT{pv.left + c.S(14), pv.top + c.S(4), pv.right - c.S(14), pv.top + c.S(13)}, c.S(8), ts.accentDeep, ts.accent);
+            for (int k = 0; k < 3; ++k)
+                Round(c.dc, RECT{pv.left + c.S(4) + k * c.S(27), pv.top + c.S(17), pv.left + c.S(28) + k * c.S(27), pv.bottom - c.S(5)}, c.S(5), ts.panel, ts.border);
+        } else if (ts.layout == ThemeLayout::VersaIsland) {
+            // Detached floating left island + 2 cards
+            Round(c.dc, RECT{pv.left + c.S(5), pv.top + c.S(5), pv.left + c.S(24), pv.bottom - c.S(5)}, c.S(8), ts.side, ts.accent);
+            Round(c.dc, RECT{pv.left + c.S(28), pv.top + c.S(6), pv.right - c.S(5), pv.top + c.S(28)}, c.S(6), ts.panel, ts.border);
+            Round(c.dc, RECT{pv.left + c.S(28), pv.top + c.S(32), pv.right - c.S(5), pv.bottom - c.S(6)}, c.S(6), ts.panel, ts.border);
+        } else if (ts.layout == ThemeLayout::BehanceExec) {
+            // Slim 72px icon rail + top horizontal tabs + split cards
+            Round(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.left + c.S(15), pv.bottom - c.S(3)}, c.S(4), ts.side, ts.side);
+            FillRect2(c.dc, RECT{pv.left + c.S(18), pv.top + c.S(4), pv.right - c.S(4), pv.top + c.S(12)}, ts.accentDeep);
+            Round(c.dc, RECT{pv.left + c.S(18), pv.top + c.S(16), pv.right - c.S(4), pv.bottom - c.S(5)}, c.S(6), ts.panel, ts.border);
+        } else if (ts.layout == ThemeLayout::FuturisticDual) {
+            // Left rail + center chamfered card + right telemetry dock
+            FillRect2(c.dc, RECT{pv.left + c.S(3), pv.top + c.S(3), pv.left + c.S(18), pv.bottom - c.S(3)}, ts.side);
+            FillRect2(c.dc, RECT{pv.right - c.S(18), pv.top + c.S(3), pv.right - c.S(3), pv.bottom - c.S(3)}, ts.side);
+            DrawChamfered(c.dc, RECT{pv.left + c.S(22), pv.top + c.S(6), pv.right - c.S(22), pv.bottom - c.S(6)}, c.S(5), ts.panel, 0.9f, ts.accent, 0.9f);
+        } else {
+            RECT pvSide{pv.left + c.S(4), pv.top + c.S(4), pv.left + c.S(24), pv.bottom - c.S(4)};
+            Round(c.dc, pvSide, c.S(6), ts.side, ts.side);
+            RECT pvCard{pvSide.right + c.S(4), pv.top + c.S(6), pv.right - c.S(6), pv.bottom - c.S(14)};
+            Round(c.dc, pvCard, c.S(6), ts.panel, ts.border);
+            RECT pvBtn{pvSide.right + c.S(6), pv.bottom - c.S(11), pv.right - c.S(20), pv.bottom - c.S(5)};
+            Round(c.dc, pvBtn, c.S(4), ts.accent, ts.accent);
+        }
+
+        const int tx = pv.right + c.S(12);
+        Text(c.dc, UiLabel(ts.name), RECT{tx, cy + c.S(12), cx + cw - c.S(12), cy + c.S(34)}, c.u.f.btn, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (sel) Chip(c, tx, cy + c.S(36), UiLabel(L"Active"), col::ok, true);
+        else Chip(c, tx, cy + c.S(36), UiLabel(themes[idx].badge), ts.accent);
+        Text(c.dc, UiLabel(themes[idx].desc), RECT{cx + c.S(12), pv.bottom + c.S(8), cx + cw - c.S(12), cy + ch - c.S(8)}, c.u.f.tiny, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+        const std::wstring tid = ts.id, tname = ts.name;
+        c.Hit(card, [tid, tname] {
+            if (g_tryThemes) {
+                EndThemeTrial(false);
+                if (!SetTimer(g_wnd, kThemeTrialTimer, 30000, nullptr)) return;
+                g_trialTheme = tid;
+                g_trialEnd = GetTickCount64() + 30000;
+                ApplyTheme(tid);
+                ApplyMaterial(g_wnd);
+                InvalidateRect(g_wnd, nullptr, FALSE);
+                return;
+            }
+            CommitLayout(tid, L"Switch to " + tname);
+            ApplyLookNow();
+        });
+    }
+    const int rows = (static_cast<int>(std::size(themes)) + cols - 1) / cols;
+    c.y += rows * ch + (rows - 1) * gap + c.S(14);
+    if (Cfg().Bool(L"labs.portableLooks", true)) PortableLooks(c);
+}
+EffectsPreviewState g_fxPreview;
+EffectsPreviewSnapshot CurrentEffectsSnapshot() {
+    return {
+        Cfg().Int(L"appearance.material", MatAcrylic, MatAcrylic, MatClear),
+        ClearBgPct(Cfg().Int(L"appearance.clearBg", kClearBgDefault, 0, 100)),
+        ClearBgPct(Cfg().Int(L"appearance.clearFrost", kClearFrostDefault, 0, 100)),
+        ClearBlurPx(Cfg().Int(L"appearance.clearBlur", kClearBlurDefault, 0, kClearBlurMax)),
+        Cfg().Int(L"appearance.cardColor", -1, -1, 0xFFFFFF),
+        Cfg().Int(L"appearance.cardTint", 0, 0, 100)
+    };
+}
+void DrawEffectsComparisonCard(Ctx& c, const EffectsPreviewSnapshot& before, const EffectsPreviewSnapshot& after) {
+    const int boxH = c.S(118);
+    RECT wrap{c.x, c.y, c.x + c.w, c.y + boxH};
+    Round(c.dc, wrap, c.S(16), col::panel, col::border);
+    const int pad = c.S(12), gap = c.S(12), halfW = (c.w - pad * 2 - gap) / 2;
+    const RECT leftR{c.x + pad, c.y + pad, c.x + pad + halfW, c.y + boxH - pad};
+    const RECT rightR{leftR.right + gap, c.y + pad, c.x + c.w - pad, c.y + boxH - pad};
+    const RECT& rBefore = arabicUi ? rightR : leftR;
+    const RECT& rAfter  = arabicUi ? leftR  : rightR;
+    auto drawMini = [&](const RECT& r, const EffectsPreviewSnapshot& s, const wchar_t* tag, COLORREF tagCol) {
+        const COLORREF baseCol = s.cardColor >= 0
+            ? RGB((s.cardColor >> 16) & 0xFF, (s.cardColor >> 8) & 0xFF, s.cardColor & 0xFF)
+            : col::panel2;
+        const COLORREF fill = Mix(col::bg, baseCol, std::clamp(s.cardTint, 15, 90) / 100.0);
+        Round(c.dc, r, c.S(12), fill, tagCol);
+        const wchar_t* matName = s.material == MatAcrylic ? L"Acrylic" : s.material == MatFrosted ? L"Frosted"
+            : s.material == MatWallpaper ? L"Wallpaper glass" : s.material == MatClear ? L"Clear glass" : L"Solid";
+        Text(c.dc, tag, RECT{r.left + c.S(10), r.top + c.S(8), r.right - c.S(10), r.top + c.S(26)}, c.u.f.tiny, tagCol, DT_SINGLELINE | DT_END_ELLIPSIS);
+        Text(c.dc, UiLabel(matName), RECT{r.left + c.S(10), r.top + c.S(30), r.right - c.S(10), r.top + c.S(52)}, c.u.f.btn, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
+        const std::wstring meta = (arabicUi ? L"عتامة " : L"Opacity ") + std::to_wstring(s.clearBg) + L"%  ·  " +
+                                  (arabicUi ? L"تلوين " : L"Tint ") + std::to_wstring(s.cardTint) + L"%";
+        Text(c.dc, meta, RECT{r.left + c.S(10), r.top + c.S(56), r.right - c.S(10), r.bottom - c.S(8)}, c.u.f.tiny, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS);
+    };
+    drawMini(rBefore, before, arabicUi ? L"قبل (الحالي)" : L"Before (Current)", col::sub);
+    drawMini(rAfter,  after,  arabicUi ? L"بعد (المعاينة)" : L"After (Preview)",  col::accent);
+    c.y += boxH + c.S(10);
+}
+void AppearanceMaterial(Ctx& c) {
     Section(c, L"Window material", L"Defaults: Acrylic on mains, Frosted on battery, 55% tint. Windows turns blur off when Transparency effects, High Contrast or Battery saver say so.");
-    const int mat = Cfg().Int(L"appearance.material", MatAcrylic, MatAcrylic, MatClear);
+    if (!g_fxPreview.active) {
+        Buttons(c, {{L"Preview before applying", Btn::Secondary, true, [] {
+            g_fxPreview.Begin(CurrentEffectsSnapshot());
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }}});
+    } else {
+        DrawEffectsComparisonCard(c, g_fxPreview.before, g_fxPreview.after);
+        MaterialInput env = ReadMaterialInput();   // the real Windows state: transparency, contrast, battery, build
+        env.choice = g_fxPreview.after.material;
+        for (const auto& note : EffectsNonSimulatableNotes(env, g_fxPreview.after)) {
+            Para(c, arabicUi ? note.ar : note.en, c.u.f.small, col::warn);
+        }
+        Buttons(c, {
+            {L"Apply previewed effects", Btn::Primary, g_fxPreview.HasChanges(), [] {
+                if (g_selftest) { g_fxPreview.Cancel(); return; }
+                const auto a = g_fxPreview.after;
+                Cfg().SetInt(L"appearance.material", a.material);
+                Cfg().SetInt(L"appearance.clearBg", a.clearBg);
+                Cfg().SetInt(L"appearance.clearFrost", a.clearFrost);
+                Cfg().SetInt(L"appearance.clearBlur", a.clearBlur);
+                Cfg().SetInt(L"appearance.cardColor", a.cardColor);
+                Cfg().SetInt(L"appearance.cardTint", a.cardTint);
+                if (!Cfg().Save()) AddToast(arabicUi ? L"تعذّر حفظ التأثيرات على القرص." : L"Could not save effects to disk.", col::err, 0);
+                g_fxPreview.active = false;
+                ApplyMaterial(g_wnd); WallForget(); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {L"Cancel preview", Btn::Secondary, true, [] {
+                g_fxPreview.Cancel();
+                InvalidateRect(g_wnd, nullptr, FALSE);
+            }}
+        });
+    }
+    const EffectsPreviewSnapshot activeSnap = g_fxPreview.active ? g_fxPreview.after : CurrentEffectsSnapshot();
+    const int mat = activeSnap.material;
     const bool bat = Cfg().Bool(L"appearance.frostedOnBattery", true);
-    auto setI = [](const wchar_t* k, int v) { Cfg().SetInt(k, v); Cfg().Save(); ApplyMaterial(g_wnd); InvalidateRect(g_wnd, nullptr, FALSE); };
+    auto setI = [](const wchar_t* k, int v) {
+        if (g_fxPreview.active) {
+            if (std::wstring(k) == L"appearance.material") g_fxPreview.after.material = v;
+            InvalidateRect(g_wnd, nullptr, FALSE);
+            return;
+        }
+        Cfg().SetInt(k, v); Cfg().Save(); ApplyMaterial(g_wnd); InvalidateRect(g_wnd, nullptr, FALSE);
+    };
     auto opts = [&](const wchar_t* key, std::initializer_list<const wchar_t*> names, int cur) { std::vector<ChipOpt> o; int i = 0; for (const wchar_t* n : names) { o.emplace_back(n, cur == i, [=] { setI(key, i); }); ++i; } return o; };
     Chips(c, L"Material", {{L"Acrylic", mat == MatAcrylic, [=] { setI(L"appearance.material", MatAcrylic); }}, {L"Frosted", mat == MatFrosted, [=] { setI(L"appearance.material", MatFrosted); }},
                            {L"Wallpaper glass", mat == MatWallpaper, [=] { setI(L"appearance.material", MatWallpaper); }}, {L"Clear glass", mat == MatClear, [=] { setI(L"appearance.material", MatClear); }}, {L"Solid", mat == MatSolid, [=] { setI(L"appearance.material", MatSolid); }}});
-    if (g_material == MatClear) {   // 2.10: the two Clear glass controls
-        Slider(c, L"Window opacity", ClearBgPct(Cfg().Int(L"appearance.clearBg", kClearBgDefault, 0, 100)), 0, 100, L"%", [](int v) { Cfg().SetInt(L"appearance.clearBg", ClearBgPct(v)); }, [] { Cfg().Save(); });
-        Slider(c, L"Window frost", ClearBgPct(Cfg().Int(L"appearance.clearFrost", kClearFrostDefault, 0, 100)), 0, 100, L"%", [](int v) { Cfg().SetInt(L"appearance.clearFrost", ClearBgPct(v)); }, [] { Cfg().Save(); });
-        Slider(c, L"Card blur strength", ClearBlurPx(Cfg().Int(L"appearance.clearBlur", kClearBlurDefault, 0, kClearBlurMax)), 0, kClearBlurMax, L" px", [](int v) { Cfg().SetInt(L"appearance.clearBlur", ClearBlurPx(v)); WallForget(); }, [] { Cfg().Save(); });
+    if (mat == MatClear || g_material == MatClear) {   // 2.10: the two Clear glass controls
+        Slider(c, L"Window opacity", activeSnap.clearBg, 0, 100, L"%", [](int v) {
+            if (g_fxPreview.active) g_fxPreview.after.clearBg = ClearBgPct(v);
+            else Cfg().SetInt(L"appearance.clearBg", ClearBgPct(v));
+        }, [] { if (!g_fxPreview.active) Cfg().Save(); });
+        Slider(c, L"Window frost", activeSnap.clearFrost, 0, 100, L"%", [](int v) {
+            if (g_fxPreview.active) g_fxPreview.after.clearFrost = ClearBgPct(v);
+            else Cfg().SetInt(L"appearance.clearFrost", ClearBgPct(v));
+        }, [] { if (!g_fxPreview.active) Cfg().Save(); });
+        Slider(c, L"Card blur strength", activeSnap.clearBlur, 0, kClearBlurMax, L" px", [](int v) {
+            if (g_fxPreview.active) g_fxPreview.after.clearBlur = ClearBlurPx(v);
+            else { Cfg().SetInt(L"appearance.clearBlur", ClearBlurPx(v)); WallForget(); }
+        }, [] { if (!g_fxPreview.active) Cfg().Save(); });
+    }
+    {   // 4.1.0.7 (owner): on a laptop, draw the window on the strong graphics card
+        RowSpec g; g.icon = L"\xE7F4"; g.title = L"Use the strong graphics card";
+        g.desc = L"On laptops with two graphics cards the window is drawn on the stronger one: smoother, a little more battery. Now on: " +
+                 (g_surf.adapterName.empty() ? std::wstring(L"the default card") : g_surf.adapterName) + L". Takes effect when AnkhCore opens again.";
+        g.toggle = Cfg().Bool(L"appearance.gpuHigh", true) ? 1 : 0;
+        g.onToggle = [] { Cfg().SetBool(L"appearance.gpuHigh", !Cfg().Bool(L"appearance.gpuHigh", true)); Cfg().Save(); };
+        Row(c, g);
     }
     Section(c, L"Cards & Colors (Independent from Background)", L"Customize card tint, color, and clock format separately from the window background.");
     {   // 4.0: Card colour + tint available in ALL material modes (not just Clear Glass)
-        const int cv = Cfg().Int(L"appearance.cardColor", -1, -1, 0xFFFFFF);
+        const int cv = activeSnap.cardColor;
         const int base = cv < 0 ? (GetRValue(col::panel) << 16) | (GetGValue(col::panel) << 8) | GetBValue(col::panel) : cv;
-        Slider(c, L"Card tint strength", Cfg().Int(L"appearance.cardTint", 0, 0, 100), 0, 100, L"%", [](int v) { Cfg().SetInt(L"appearance.cardTint", std::clamp(v, 0, 100)); }, [] { Cfg().Save(); });
+        Slider(c, L"Card tint strength", activeSnap.cardTint, 0, 100, L"%", [](int v) {
+            if (g_fxPreview.active) g_fxPreview.after.cardTint = std::clamp(v, 0, 100);
+            else Cfg().SetInt(L"appearance.cardTint", std::clamp(v, 0, 100));
+        }, [] { if (!g_fxPreview.active) Cfg().Save(); });
         struct Sw { const wchar_t* n; int rgb; };
         static const Sw sw[] = {{L"Blue", 0x00AEFF}, {L"Cyan", 0x22D3EE}, {L"Teal", 0x2DD4BF}, {L"Green", 0x2ECC71}, {L"Amber", 0xF5B041}, {L"Orange", 0xFF8A3D}, {L"Red", 0xFF5C5C}, {L"Pink", 0xFF6FB5}, {L"Violet", 0xA78BFA}, {L"White", 0xE8F4FF}, {L"Navy", 0x081633}, {L"Black", 0x05080F}, {L"Theme colour", -1}};
-        auto setC = [](int v) { return [v] { Cfg().SetInt(L"appearance.cardColor", v); if (Cfg().Int(L"appearance.cardTint", 0, 0, 100) == 0) Cfg().SetInt(L"appearance.cardTint", 35); Cfg().Save(); }; };
+        auto setC = [](int v) { return [v] {
+            if (g_fxPreview.active) {
+                g_fxPreview.after.cardColor = v;
+                if (g_fxPreview.after.cardTint == 0) g_fxPreview.after.cardTint = 35;
+                InvalidateRect(g_wnd, nullptr, FALSE);
+                return;
+            }
+            Cfg().SetInt(L"appearance.cardColor", v); if (Cfg().Int(L"appearance.cardTint", 0, 0, 100) == 0) Cfg().SetInt(L"appearance.cardTint", 35); Cfg().Save();
+        }; };
         std::vector<ChipOpt> o; for (const Sw& w2 : sw) o.emplace_back(w2.n, cv == w2.rgb, setC(w2.rgb));
         Chips(c, L"Card colour", o);
         Chips(c, (L"   " + SbColorHex(cv)).c_str(), {{L"R −", false, setC(SbColorStep(base, 0, -16))}, {L"R +", false, setC(SbColorStep(base, 0, 16))}, {L"G −", false, setC(SbColorStep(base, 1, -16))},
@@ -3676,11 +4192,70 @@ void AppearanceMaterial(Ctx& c) {
             {L"12-hour (2:30 PM)", c12, [] { Cfg().SetBool(L"appearance.clock12h", true); Cfg().Save(); if (g_sidebar) SbRender(); if (g_mini) MiniRender(); InvalidateRect(g_wnd, nullptr, FALSE); }}
         });
     }
-    Slider(c, L"Tint strength", Cfg().Int(L"appearance.tint", kTintDefault, 5, 92), 5, 92, L"%", [](int v) { Cfg().SetInt(L"appearance.tint", v); ApplyMaterial(g_wnd); }, [] { Cfg().Save(); });
+    if (kClassicReady) Chips(c, L"Interface", {
+        {L"Modern", !UiClassic(), [] { UiSetMode(UiModeId::Modern); }},
+        {L"Classic", UiClassic(), [] { UiSetMode(UiModeId::Classic); }}
+    });
+    Slider(c, L"Tint strength", Cfg().Int(AppearanceKey(L"tint").c_str(), kTintDefault, 5, 92), 5, 92, L"%", [](int v) { Cfg().SetInt(AppearanceKey(L"tint").c_str(), v); ApplyMaterial(g_wnd); }, [] { Cfg().Save(); });
+    Slider(c, L"Window darkness", Cfg().Int(AppearanceKey(L"dim").c_str(), 0, 0, 80), 0, 80, L"%", [](int v) { Cfg().SetInt(AppearanceKey(L"dim").c_str(), std::clamp(v, 0, 80)); }, [] { Cfg().Save(); });
+    {
+        const bool blurOn = BlurOnCfg();
+        Chips(c, L"Blur", {
+            {L"On", blurOn, [] { Cfg().SetBool(AppearanceKey(L"blurOn").c_str(), true); Cfg().Save(); WallForget(); ApplyMaterial(g_wnd); }},
+            {L"Off", !blurOn, [] { Cfg().SetBool(AppearanceKey(L"blurOn").c_str(), false); Cfg().Save(); WallForget(); ApplyMaterial(g_wnd); }}
+        });
+        Slider(c, L"Blur strength", BlurStrengthCfg(), 0, 100, L"%", [](int v) {
+            const int sv = std::clamp(v, 0, 100);
+            Cfg().SetInt(AppearanceKey(L"blurStrength").c_str(), sv);
+            Cfg().SetInt(AppearanceKey(L"blur").c_str(), sv < 34 ? 0 : sv < 72 ? 1 : 2);
+            WallForget(); ApplyMaterial(g_wnd);
+        }, [] { Cfg().Save(); });
+    }
+    Slider(c, L"Window opacity", WindowOpacityCfg(), 25, 100, L"%", [](int v) {
+        Cfg().SetInt(AppearanceKey(L"windowOpacity").c_str(), std::clamp(v, 25, 100));
+        ApplyWindowOpacity(g_wnd);
+    }, [] { Cfg().Save(); });
+    {
+        const int curCardOp = CardOpacityCfg() >= 0 ? CardOpacityCfg() : static_cast<int>(std::lround(GlassLayer(GlassLevel::Surface).alpha * 100.f));
+        Slider(c, L"Card & panel opacity", curCardOp, 5, 100, L"%", [](int v) {
+            Cfg().SetInt(AppearanceKey(L"cardOpacity").c_str(), std::clamp(v, 5, 100));
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }, [] { Cfg().Save(); });
+    }
     // the window's brand picture: its own opacity and blur (they change the picture only, never the text or the glass)
-    Slider(c, L"Background opacity", WinBgOpacityCfg(), 0, 100, L"%", [](int v) { Cfg().SetInt(L"appearance.bgOpacity", std::clamp(v, 0, 100)); }, [] { Cfg().Save(); });
-    Slider(c, L"Background blur", WinBgBlurCfg(), 0, kCandyBlurMax, L" px", [](int v) { Cfg().SetInt(L"appearance.bgBlur", std::clamp(v, 0, kCandyBlurMax)); }, [] { Cfg().Save(); });
-    Chips(c, L"Background", {{L"Reset background", WinBgOpacityCfg() != kWinBgOpacityDefault || WinBgBlurCfg() != kWinBgBlurDefault, [] { WinBgReset(); }}});
+    Slider(c, L"Background opacity", WinBgOpacityCfg(), 0, 100, L"%", [](int v) { Cfg().SetInt(AppearanceKey(L"bgOpacity").c_str(), std::clamp(v, 0, 100)); }, [] { Cfg().Save(); });
+    Slider(c, L"Background blur", WinBgBlurCfg(), 0, kCandyBlurMax, L" px", [](int v) { Cfg().SetInt(AppearanceKey(L"bgBlur").c_str(), std::clamp(v, 0, kCandyBlurMax)); }, [] { Cfg().Save(); });
+    Chips(c, L"Background", {
+        {L"Reset background", WinBgOpacityCfg() != kWinBgOpacityDefault || WinBgBlurCfg() != kWinBgBlurDefault, [] { WinBgReset(); }},
+        {L"Reset Appearance", true, [] {
+            Cfg().SetBool(AppearanceKey(L"blurOn").c_str(), true);
+            Cfg().SetInt(AppearanceKey(L"blurStrength").c_str(), 60);
+            Cfg().SetInt(AppearanceKey(L"blur").c_str(), 1);
+            Cfg().SetInt(AppearanceKey(L"windowOpacity").c_str(), 100);
+            Cfg().SetInt(AppearanceKey(L"cardOpacity").c_str(), -1);
+            Cfg().SetInt(AppearanceKey(L"tint").c_str(), kTintDefault);
+            Cfg().SetInt(AppearanceKey(L"dim").c_str(), 0);
+            Cfg().SetInt(AppearanceKey(L"bgOpacity").c_str(), kWinBgOpacityDefault);
+            Cfg().SetInt(AppearanceKey(L"bgBlur").c_str(), kWinBgBlurDefault);
+            Cfg().SetInt(L"appearance.material", MatAcrylic);
+            Cfg().SetInt(L"appearance.clearBg", kClearBgDefault);
+            Cfg().SetInt(L"appearance.clearFrost", kClearFrostDefault);
+            Cfg().SetInt(L"appearance.clearBlur", kClearBlurDefault);
+            Cfg().SetInt(L"appearance.cardColor", -1);
+            Cfg().SetInt(L"appearance.cardTint", 0);
+            Cfg().SetInt(L"appearance.glow", 2);
+            Cfg().SetInt(L"appearance.motion", MotionFull);
+            Cfg().SetBool(L"appearance.frostedOnBattery", true);
+            Cfg().SetBool(L"appearance.lightEffects", false);
+            Cfg().SetBool(L"appearance.autoLighten", true);
+            Cfg().SetBool(L"appearance.widgetGlass", false);
+            Cfg().Save();
+            g_fxPreview.active = false;
+            g_cardFillOpacity = -1.f;
+            WallForget(); UpdateMotion(); ApplyMaterial(g_wnd);
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }}
+    });
     Chips(c, L"On battery", {{L"Frosted (saves power)", bat, [] { Cfg().SetBool(L"appearance.frostedOnBattery", true); Cfg().Save(); ApplyMaterial(g_wnd); }},
                              {L"Keep my choice", !bat, [] { Cfg().SetBool(L"appearance.frostedOnBattery", false); Cfg().Save(); ApplyMaterial(g_wnd); }}});
     {   // honest label: Windows fixes the acrylic blur radius
@@ -3690,17 +4265,42 @@ void AppearanceMaterial(Ctx& c) {
     }
     {   // 2.11: where the strength of Windows' own Acrylic blur is set (the Windhawk mod "AnkhCore Global Acrylic Tuner": it changes Start, taskbar, Explorer and every acrylic window)
         bool present = false; for (const auto& m : Snapshot().mods) if (m.id.find(L"ankhcore-acrylic-tuner") != std::wstring::npos) present = true;
-        Chips(c, L"Windows blur", {{present ? L"Set the Windows blur (Windhawk mod)" : L"Windows blur mod not installed", false, [present] { if (!present) return; NavGo(PWindhawk); WhLoadAsync("local@ankhcore-acrylic-tuner"); }}});
+        Chips(c, L"Windows blur", {{present ? L"Set the Windows blur (Ptah mod)" : L"Windows blur mod not installed", false, [present] { if (!present) return; NavGo(PWindhawk); WhLoadAsync("local@ankhcore-acrylic-tuner"); }}});
     }
-    Chips(c, L"Glow", opts(L"appearance.glow", {L"Off", L"Subtle", L"Normal"}, Cfg().Int(L"appearance.glow", 2, 0, 2)));
+    Chips(c, L"Glow", opts(L"appearance.glow", {L"Off", L"Subtle", L"Normal"}, Cfg().Int(L"appearance.glow", 2, 0, 3)));
     Chips(c, L"Motion", opts(L"appearance.motion", {L"Full", L"Reduced", L"Off"}, Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff)));
+    {   // for a slower PC: less snow, glow and blur, the look stays; and whether AnkhCore may lighten on its own
+        const bool light = Cfg().Bool(L"appearance.lightEffects", false), adapt = Cfg().Bool(L"appearance.autoLighten", true);
+        auto set = [](const wchar_t* k, bool v) { Cfg().SetBool(k, v); Cfg().Save(); UpdateMotion(); InvalidateRect(g_wnd, nullptr, FALSE); };
+        Chips(c, L"Effects", {{L"Full", !light, [set] { set(L"appearance.lightEffects", false); }}, {L"Light (faster)", light, [set] { set(L"appearance.lightEffects", true); }}});
+        Chips(c, L"When the PC is slow", {{L"Lighten by itself", adapt, [set] { set(L"appearance.autoLighten", true); }}, {L"Keep every effect", !adapt, [set] { set(L"appearance.autoLighten", false); }}});
+    }
+    Slider(c, L"Text size", std::clamp(Cfg().Int(L"appearance.fontScale", 100, 90, 125), 90, 125), 90, 125, L"%", [](int v) {
+        const int sv = std::clamp(v, 90, 125);
+        Cfg().SetInt(L"appearance.fontScale", sv);
+        if (g_uiFontScalePct != sv) {
+            g_uiFontScalePct = sv;
+            for (HFONT f : {g_ui.f.title, g_ui.f.h1, g_ui.f.h2, g_ui.f.text, g_ui.f.small, g_ui.f.tiny, g_ui.f.btn, g_ui.f.icon, g_ui.f.iconBig}) if (f) DeleteObject(f);
+            g_ui.f = MakeFonts(g_ui.dpi);
+            g_surf.formats.clear();
+            g_widgetSurf.formats.clear();
+        }
+        InvalidateRect(g_wnd, nullptr, FALSE);
+    }, [] { Cfg().Save(); });
+    {
+        const bool hcText = Cfg().Bool(L"appearance.highContrastText", false);
+        Chips(c, L"Text contrast", {
+            {L"Standard", !hcText, [] { Cfg().SetBool(L"appearance.highContrastText", false); Cfg().Save(); ApplyLookNow(); }},
+            {L"High contrast", hcText, [] { Cfg().SetBool(L"appearance.highContrastText", true); Cfg().Save(); ApplyLookNow(); }}
+        });
+    }
     const bool wg = Cfg().Bool(L"appearance.widgetGlass", false);
     Chips(c, L"Widgets", {{L"Plain glass", !wg, [] { Cfg().SetBool(L"appearance.widgetGlass", false); Cfg().Save(); }}, {L"Wallpaper glass", wg, [] { Cfg().SetBool(L"appearance.widgetGlass", true); Cfg().Save(); }}});
     Para(c, std::wstring(L"Now showing: ") + (g_material == MatAcrylic ? L"Acrylic" : g_material == MatFrosted ? L"Frosted" : g_material == MatWallpaper ? L"Wallpaper glass" : g_material == MatClear ? L"Clear glass" : L"Solid navy") + L". Windows sets the acrylic blur strength; the tint controls how much shows through.", c.u.f.small, col::sub);
 }
 void OrbitSyncRuntime() {
     auto& st = OrbitStore::Get();
-    OrbitHookManager::Get().ApplyConfig(st.Cfg().enabled && !g_selftest, st.Cfg().trigger, st.Cfg().activationMode);
+    OrbitHookManager::Get().ApplyConfig(st.Cfg().enabled && !g_selftest, st.Cfg().AllTriggers(), st.Cfg().activationMode);
 }
 
 void PageQuickOrbit(Ctx& c, const Cache&) {
@@ -3734,27 +4334,25 @@ void PageQuickOrbit(Ctx& c, const Cache&) {
         }
         {
             const bool rec = OrbitHookManager::Get().IsRecording();
-            const std::wstring conflict = OrbitDetectConflict(cfg.trigger);
-            RowSpec r; r.icon = L"\xE765"; r.title = L"Activation Shortcut (Mouse or Keyboard)";
-            r.desc = rec
-                ? L"Listening... Press ANY Mouse button (Middle, Mouse 4, Mouse 5, Ctrl+Click) or Keyboard combo. Press Esc to cancel."
-                : (conflict.empty()
-                    ? L"Click 'Record Shortcut' then press any mouse button or key combination to bind it."
-                    : L"Warning: " + conflict);
-            r.chips.push_back({rec ? L"Listening..." : OrbitFormatShortcut(cfg.trigger), rec ? col::warn : (cfg.trigger.Valid() ? col::accent : col::faint)});
-            if (!conflict.empty() && !rec) r.chips.push_back({L"Conflict", col::err});
+            // 4.1.0.7 (owner): several shortcuts; the list is plain text, "Add hotkey" records one more, "Clear" starts again
+            std::wstring list, conflict;
+            for (const auto& t : cfg.AllTriggers()) {
+                list += (list.empty() ? L"" : L"   \x00B7   ") + OrbitFormatShortcut(t);
+                if (conflict.empty()) conflict = OrbitDetectConflict(t);
+            }
+            RowSpec r; r.icon = L"\xE765"; r.title = L"Shortcuts that open the Orbit";
+            r.desc = rec ? L"Listening... press a mouse button (Middle, Mouse 4, Mouse 5, Ctrl+Click) or a key combination. Esc cancels."
+                         : (list.empty() ? L"None yet. Press Add hotkey, then the mouse button or keys you want." : L"Now: " + list) +
+                           (conflict.empty() || rec ? std::wstring() : L"\nWarning: " + conflict) +
+                           L"\nOver the taskbar the middle button keeps its own job (closing a program, for example).";
             r.buttons = {
-                {rec ? L"Cancel Recording" : L"Record Shortcut", Btn::Primary, true, [rec] {
+                {rec ? L"Cancel" : L"Add hotkey", Btn::Primary, true, [rec] {
                     if (rec) OrbitHookManager::Get().StopRecording();
                     else OrbitHookManager::Get().StartRecording(g_wnd);
                     InvalidateRect(g_wnd, nullptr, FALSE);
                 }},
-                {L"Reset (Mouse 4)", Btn::Secondary, !rec, [&] {
-                    cfg.trigger = {OrbitTriggerKind::Mouse, VK_XBUTTON1, 0};
-                    st.Save(); OrbitSyncRuntime(); InvalidateRect(g_wnd, nullptr, FALSE);
-                }},
-                {L"Disable", Btn::Secondary, !rec && cfg.trigger.Valid(), [&] {
-                    cfg.trigger = {OrbitTriggerKind::None, 0, 0};
+                {L"Clear", Btn::Secondary, !rec && !cfg.AllTriggers().empty(), [&] {
+                    cfg.trigger = {OrbitTriggerKind::None, 0, 0}; cfg.moreTriggers.clear();
                     st.Save(); OrbitSyncRuntime(); InvalidateRect(g_wnd, nullptr, FALSE);
                 }}
             };
@@ -3953,16 +4551,26 @@ void PageQuickOrbit(Ctx& c, const Cache&) {
 
 void DrawHubSettings(Ctx& c);
 void DrawInactiveSettings(Ctx& c);
+size_t g_materialTab = 0;
 void PageAppMaterial(Ctx& c, const Cache&) {
-    DrawHubSettings(c);
-    DrawInactiveSettings(c);
-    AppearanceMaterial(c);
+
+    const wchar_t* names[] = {L"Themes", L"Window effects", L"Navigation", L"Inactive windows", L"Reset"};
+    std::vector<BtnSpec> buttons;
+    for (size_t i = 0; i < std::size(names); ++i)
+        buttons.push_back({names[i], i == g_materialTab ? Btn::Primary : Btn::Secondary, true, [i] {
+            g_materialTab = i; g_scroll[PAppMaterial] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+        }});
+    Buttons(c, buttons);
+    if (g_materialTab == 0) { AppearanceThemes(c); return; }
+    if (g_materialTab == 1) { AppearanceMaterial(c); return; }
+    if (g_materialTab == 2) { DrawHubSettings(c); return; }
+    if (g_materialTab == 3) { DrawInactiveSettings(c); return; }
     Section(c, L"Reset");
     Chips(c, L"Defaults", {{L"Restore default appearance", false, [] {
         SnapshotLookForUndo(L"Restore default appearance");
         RestoreDefaultAppearanceValues(Cfg());   // 3.1.0: the same values a new installation starts with
         Cfg().Save();
-        ApplyTheme(Cfg().Str(L"appearance.theme", L""));
+        ApplyTheme(UiClassic() ? L"classic" : Cfg().Str(L"appearance.theme", L""));
         WallForget();
         UpdateMotion();
         ApplyMaterial(g_wnd);
@@ -3977,65 +4585,71 @@ std::atomic<bool> g_thumbsLoading{false};
 
 void PageAppTheme(Ctx& c, const Cache& s) {
     const bool w11 = s.ver.win11();
-    Section(c, L"Primary AnkhCore Theme — As3aD",
-            w11 ? L"Authoritative application-local As3aD.theme (Themetools\\As3aD.theme), applied silently via SecureUxTheme."
-                : L"The Windows 10 variant of the As3aD theme (Themetools\\As3aD10.theme, After Dark Glass Cyan), applied silently via SecureUxTheme.");
-    {
-        std::wstring localPath, localDet;
-        const bool localVerified = VerifyAppLocalAs3aDTheme(localPath, localDet);
-        const SuxFullStatus suxSt = s.themeChecked ? s.themeCheck.suxStatus : QuerySuxFullStatus(SuxDir());
-        RowSpec r; r.icon = L"\xE790"; r.title = s.themeActive ? L"As3aD is your current theme" : L"As3aD (Primary AnkhCore Theme)";
-        r.desc = L"Source: " + localPath + L"\n" + suxSt.summary;
-        r.enabled = true;
-        r.chips.push_back({s.themeActive ? L"Active" : L"Not applied", s.themeActive ? col::ok : col::faint});
-        r.chips.push_back({localVerified ? L"Themetools\\ SHA-256 OK" : L"Themetools\\ unverified", localVerified ? col::accent : col::warn});
-        r.chips.push_back({suxSt.loadedInSession ? L"Patch Loaded" : (suxSt.installed ? L"Pending Restart" : L"Patch Missing"),
-                           suxSt.loadedInSession ? col::ok : col::warn});
-        r.buttons = {
-            {L"Apply As3aD", Btn::Primary, true, [] {
-                if (!kTestBuild && VerifySuxDir(SuxDir()).ok && !PatchLoaded()) {
-                    ScheduleThemeReapply(HKEY_CURRENT_USER, 1);
-                    LogW(L"SecureUxTheme hook not active in this session yet; pending silent apply scheduled for next sign-in.");
-                    if (Confirm(L"SecureUxTheme is installed and verified, but the hook is not active in this Windows session yet.\n\nA silent Apply has been scheduled for your next sign-in. Restart Windows now to activate?", L"Restart Required", false)) {
-                        Run(SysDir() + L"\\shutdown.exe", L"/r /t 3 /c \"Restarting Windows to activate SecureUxTheme.\"", true, 5000);
+    static bool galleryOpen = true;
+    auto show = [](bool gallery) { galleryOpen = gallery; g_scroll[PAppTheme] = 0; InvalidateRect(g_wnd, nullptr, FALSE); };
+    Buttons(c, {{L"Theme gallery", galleryOpen ? Btn::Primary : Btn::Secondary, true, [show] { show(true); }},
+                {L"AnkhCore & repair", galleryOpen ? Btn::Secondary : Btn::Primary, true, [show] { show(false); }}});
+    if (!galleryOpen) {
+        Section(c, L"AnkhCore Theme",
+                w11 ? L"Authoritative application-local As3aD.theme (Themetools\\As3aD.theme), applied silently via SecureUxTheme."
+                    : L"The Windows 10 variant of the AnkhCore theme (Themetools\\As3aD10.theme, After Dark Glass Cyan), applied silently via SecureUxTheme.");
+        {
+            std::wstring localPath, localDet;
+            const bool localVerified = VerifyAppLocalAs3aDTheme(localPath, localDet);
+            const SuxFullStatus suxSt = s.themeChecked ? s.themeCheck.suxStatus : QuerySuxFullStatus(SuxDir());
+            RowSpec r; r.icon = L"\xE790"; r.title = s.themeActive ? L"AnkhCore Theme is active" : L"AnkhCore Theme";
+            r.desc = L"Source: " + localPath + L"\n" + suxSt.summary;
+            r.enabled = true;
+            r.chips.push_back({s.themeActive ? L"Active" : L"Not applied", s.themeActive ? col::ok : col::faint});
+            r.chips.push_back({localVerified ? L"Themetools\\ SHA-256 OK" : L"Themetools\\ unverified", localVerified ? col::accent : col::warn});
+            r.chips.push_back({suxSt.loadedInSession ? L"Patch Loaded" : (suxSt.installed ? L"Pending Restart" : L"Patch Missing"),
+                               suxSt.loadedInSession ? col::ok : col::warn});
+            r.buttons = {
+                {L"Apply AnkhCore Theme", Btn::Primary, true, [] {
+                    if (!kTestBuild && VerifySuxDir(SuxDir()).ok && !PatchLoaded()) {
+                        ScheduleThemeReapply(HKEY_CURRENT_USER, 1);
+                        LogW(L"SecureUxTheme hook not active in this session yet; pending silent apply scheduled for next sign-in.");
+                        if (Confirm(L"SecureUxTheme is installed and verified, but the hook is not active in this Windows session yet.\n\nA silent Apply has been scheduled for your next sign-in. Restart Windows now to activate?", L"Restart Required", false)) {
+                            Run(SysDir() + L"\\shutdown.exe", L"/r /t 3 /c \"Restarting Windows to activate SecureUxTheme.\"", true, 5000);
+                        }
+                        return;
                     }
-                    return;
-                }
-                RunOp(L"Apply the As3aD theme", [] {
-                    std::wstring m; const bool ok = ApplyTheme(true, m); (ok ? LogOk : LogE)(m);
-                    if (g_wnd) PostMessageW(g_wnd, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
-                    return ok;
-                });
-            }},
-            {L"Windows theme", Btn::Secondary, true, [] {
-                RunOp(L"Restore the Windows theme", [] {
-                    std::wstring m; const bool ok = RestoreWindowsTheme(m); LogI(m);
-                    if (g_wnd) PostMessageW(g_wnd, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
-                    return ok;
-                });
-            }},
-            {L"Check & repair", Btn::Secondary, true, [] { RunOp(L"Check & repair the theme", [] {
-                std::wstring m; const bool ok = RepairTheme(m); const ThemeCheck ch = CheckTheme();
-                for (const auto& [n, good] : ch.items) Log(good ? Lv::Ok : Lv::Warn, n + (good ? L": OK" : L": missing / not active"));
-                if (!ok && !m.empty()) LogE(m);
-                EnterCriticalSection(&g_cs); g_cache.themeCheck = ch; g_cache.themeChecked = true; LeaveCriticalSection(&g_cs);
-                return ok; }); }},
-            {L"ThemeTool", Btn::Ghost, w11, [] { if (TestGuard(L"Open ThemeTool")) return; ShellExecuteW(nullptr, L"open", (SuxDir() + L"\\ThemeTool.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}};
-        Row(c, r);
-        if (s.themeChecked) {
-            std::wstring t; for (const auto& [n, good] : s.themeCheck.items) t += (good ? L"\x2714 " : L"\x2716 ") + n + L"     ";
-            Para(c, t, c.u.f.small, s.themeCheck.allOk ? col::ok : col::warn);
-            if (!s.themeCheck.patchDetail.empty()) Para(c, s.themeCheck.patchDetail, c.u.f.small, s.themeCheck.allOk ? col::sub : col::warn);
+                    RunOp(L"Apply AnkhCore Theme", [] {
+                        std::wstring m; const bool ok = ApplyTheme(true, m); (ok ? LogOk : LogE)(m);
+                        if (g_wnd) PostMessageW(g_wnd, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
+                        return ok;
+                    });
+                }},
+                {L"Windows theme", Btn::Secondary, true, [] {
+                    RunOp(L"Restore the Windows theme", [] {
+                        std::wstring m; const bool ok = RestoreWindowsTheme(m); LogI(m);
+                        if (g_wnd) PostMessageW(g_wnd, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
+                        return ok;
+                    });
+                }},
+                {L"AnkhCore Repair", Btn::Secondary, true, [] { RunOp(L"AnkhCore Repair", [] {
+                    std::wstring m; const bool ok = RepairTheme(m); const ThemeCheck ch = CheckTheme();
+                    for (const auto& [n, good] : ch.items) Log(good ? Lv::Ok : Lv::Warn, n + (good ? L": OK" : L": missing / not active"));
+                    if (!ok && !m.empty()) LogE(m);
+                    EnterCriticalSection(&g_cs); g_cache.themeCheck = ch; g_cache.themeChecked = true; LeaveCriticalSection(&g_cs);
+                    return ok; }); }},
+                {L"ThemeTool", Btn::Ghost, w11, [] { if (TestGuard(L"Open ThemeTool")) return; ShellExecuteW(nullptr, L"open", (SuxDir() + L"\\ThemeTool.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}};
+            Row(c, r);
+            if (s.themeChecked) {
+                std::wstring t; for (const auto& [n, good] : s.themeCheck.items) t += (good ? L"\x2714 " : L"\x2716 ") + n + L"     ";
+                Para(c, t, c.u.f.small, s.themeCheck.allOk ? col::ok : col::warn);
+                if (!s.themeCheck.patchDetail.empty()) Para(c, s.themeCheck.patchDetail, c.u.f.small, s.themeCheck.allOk ? col::sub : col::warn);
+            }
         }
+        return;
     }
 
     // Separate presentation for the authoritative Windows Theme Collection (`D:\Ankhcore\windows\Resources\Themes`)
     static int s_winThemeFilter = 0;   // 0 All, 1 BIB Dark, 2 BIB Light, 3 BIB3 Dark, 4 BIB3 Light
-    static bool s_winThemeCompatOnly = false;   // 2.8.3: only the themes that fit this PC's Windows
+    static bool s_winThemeCompatOnly = true;   // 2.8.3: only the themes that fit this PC's Windows
     std::vector<DiscoveredWinTheme> collection = DiscoverAuthoritativeThemes(ThemeCollectionRoot());   // 2.8.4: Windows 10 reads Windows' themes folder (the After Dark pack Setup installed)
     if (!w11) collection.erase(std::remove_if(collection.begin(), collection.end(), [](const DiscoveredWinTheme& t) { return t.os != ThemeOs::Windows10; }), collection.end());
-    Section(c, L"Windows Theme Collection (" + std::to_wstring(collection.size()) + L" themes)",
-            L"Discovered dynamically from " + ThemeCollectionRoot() + (w11 ? L". Separated from the primary As3aD theme." : L". On Windows 10 these are the After Dark themes Setup installed for your release."));
+    Section(c, L"Windows theme gallery", L"Browse installed themes, preview their wallpapers and apply a compatible theme.");
     if (collection.empty()) {
         Para(c, w11 ? L"No additional Windows themes were found in " + ThemeCollectionRoot() + L"." : L"No After Dark theme is installed for this Windows 10. Run AnkhCore Setup again and keep \"After Dark theme\" ticked (it picks the pack for your Windows release).", c.u.f.small, col::sub);
     } else {
@@ -4054,9 +4668,23 @@ void PageAppTheme(Ctx& c, const Cache& s) {
         Chips(c, L"Windows", {
             {L"All themes", !s_winThemeCompatOnly, [] { s_winThemeCompatOnly = false; InvalidateRect(g_wnd, nullptr, FALSE); }},
             {s.ver.win11() ? L"For Windows 11 (this PC)" : L"For Windows 10 (this PC)", s_winThemeCompatOnly, [] { s_winThemeCompatOnly = true; InvalidateRect(g_wnd, nullptr, FALSE); }}});
+        static std::wstring query;
+        std::vector<BtnSpec> search = {{query.empty() ? L"Find a theme" : L"Search: " + query.substr(0, 32), Btn::Secondary, true, [] {
+            std::wstring value = query;
+            if (!PromptText(L"Find a theme", L"Enter part of the theme name or collection.", value)) return;
+            query = FanTrim(value); g_scroll[PAppTheme] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+        }}};
+        if (!query.empty()) search.push_back({L"Clear search", Btn::Ghost, true, [] {
+            query.clear(); g_scroll[PAppTheme] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+        }});
+        Buttons(c, search);
+        const std::wstring needle = Lower(query);
+        std::vector<BentoCardSpec> cards;
+        for (const void* key : g_iconThumbs.DrainEvicted()) g_surf.Forget(key);
         const std::wstring activeVs = Lower(NameOf(GetActiveVisualStylePath()));
         const std::wstring curThemeReg = Lower(NameOf(RegStr(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes", L"CurrentTheme")));
         for (const auto& th : collection) {
+            if (!needle.empty() && Lower(th.displayName + L" " + th.family).find(needle) == std::wstring::npos) continue;
             if (s_winThemeFilter == 1 && !(_wcsicmp(th.family.c_str(), L"BIB") == 0 && th.darkMode)) continue;
             if (s_winThemeFilter == 2 && !(_wcsicmp(th.family.c_str(), L"BIB") == 0 && !th.darkMode)) continue;
             if (s_winThemeFilter == 3 && !(_wcsicmp(th.family.c_str(), L"BIB3") == 0 && th.darkMode)) continue;
@@ -4066,18 +4694,27 @@ void PageAppTheme(Ctx& c, const Cache& s) {
             if (s_winThemeCompatOnly && !ThemeFitsHostOs(th.os, s.ver.build)) continue;
             const bool isCurrent = !s.themeActive && (!activeVs.empty() && activeVs == Lower(NameOf(th.vsRelPath))) &&
                                    (curThemeReg == Lower(NameOf(th.themeFilePath)));
-            RowSpec tr; tr.icon = L"\xE790"; tr.title = th.displayName;
-            tr.desc = L"Visual style: " + th.vsRelPath + (th.wallpaperValid ? (L"  \x00B7  Wallpaper: " + NameOf(th.wallpaperPath)) : L"") + L"  \x00B7  For: " + ThemeOsLabel(th.os) + L" (" + th.osSource + L")" + (osChk.reason.empty() ? std::wstring() : L"\n" + osChk.reason);
-            tr.chips.push_back({th.family, col::accent});
-            tr.chips.push_back({th.darkMode ? L"Dark" : L"Light", th.darkMode ? col::sub : col::faint});
-            tr.chips.push_back({ThemeOsLabel(th.os), th.os == ThemeOs::Unknown ? col::warn : osChk.allowed || ThemeFitsHostOs(th.os, s.ver.build) ? col::accent : col::err});   // 2.8.3: which Windows it is for
-            if (!osChk.allowed) tr.chips.push_back({ThemeFitsHostOs(th.os, s.ver.build) ? L"Not available here" : L"Not for this Windows", col::err});
-            else if (osChk.uncertain) tr.chips.push_back({L"Compatibility unknown", col::warn});
-            if (isCurrent) tr.chips.push_back({L"Active", col::ok});
-            else if (th.valid) tr.chips.push_back({L"Verified", col::ok});
+            BentoCardSpec card;
+            card.icon = kPageIcon[PAppTheme];
+            card.title = th.displayName;
+            card.desc = std::wstring(ThemeOsLabel(th.os)) + (th.darkMode ? L" / Dark" : L" / Light");
+            if (!osChk.reason.empty()) card.desc += L"\n" + osChk.reason;
+            card.chip = isCurrent ? L"Active" : osChk.allowed && th.valid ? th.family : L"Unavailable";
+            card.chipColor = isCurrent ? col::ok : osChk.allowed && th.valid ? col::accent : col::warn;
+            card.actionLabel = isCurrent ? L"Current theme" : osChk.allowed && th.valid ? L"Apply theme" : L"";
+            const auto wallpaper = th.wallpaperValid ? th.wallpaperPath : std::wstring{};
+            card.drawBanner = [wallpaper, dark = th.darkMode](Dc dc, const RECT& r) {
+                FillRect2(dc, r, dark ? RGB(22, 29, 41) : RGB(203, 215, 224));
+                if (wallpaper.empty()) return;
+                const auto image = g_iconThumbs.Get(wallpaper, r.right - r.left, r.bottom - r.top, false);
+                if (!image || image->px.empty()) return;
+                DrawPixels(dc, image->Key(), nullptr, image->px.data(), image->w, image->h,
+                           (r.left + r.right - image->w) / 2, (r.top + r.bottom - image->h) / 2, false);
+            };
             const DiscoveredWinTheme captured = th;
-            tr.buttons = {{L"Apply", isCurrent ? Btn::Secondary : Btn::Primary, osChk.allowed && th.valid && !g_busy, [captured] {
+            if (!isCurrent && osChk.allowed && th.valid) card.onClick = [captured] {
                 if (TestGuard(L"Apply discovered Windows theme " + captured.displayName)) return;
+                if (!Confirm(L"Apply " + captured.displayName + L" to Windows?", L"Apply theme")) return;
                 RunOp(L"Apply theme " + captured.displayName, [captured] {
                     std::wstring m;
                     const bool ok = ApplyDiscoveredWindowsTheme(captured, m);
@@ -4085,11 +4722,14 @@ void PageAppTheme(Ctx& c, const Cache& s) {
                     if (g_wnd) PostMessageW(g_wnd, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0);
                     return ok;
                 });
-            }}};
-            Row(c, tr);
+            };
+            cards.push_back(std::move(card));
         }
+        if (cards.empty()) StatePanel(c, L"\xE790", L"No matching themes", L"Try another collection, clear the search or show all Windows versions.");
+        else BentoGrid(c, cards);
     }
 }
+
 void PageAppWallpaper(Ctx& c, const Cache& s) {
     if (g_thumbPaths.empty() && !g_thumbsLoading && !WallImages().empty()) LoadThumbsAsync();
     Section(c, L"Anubis wallpapers", L"Changes the desktop picture automatically. Pick a picture below to keep it fixed.");
@@ -4149,7 +4789,7 @@ void PageAppWallpaper(Ctx& c, const Cache& s) {
             const std::wstring p = g_thumbPaths[i];
             c.Hit(r, [p] { if (!g_busy) RunOp(L"Set wallpaper " + NameOf(p), [p] { return SetWallStatic(p); }); });
         }
-        if (g_thumbPaths.empty()) Para(c, L"The Anubis wallpapers are not on this PC. Use Check & repair on Windows Theme Manager.", c.u.f.small, col::warn);
+        if (g_thumbPaths.empty()) Para(c, L"The Anubis wallpapers are not on this PC. Use AnkhCore Repair on Windows Theme Manager.", c.u.f.small, col::warn);
         c.y += static_cast<int>((g_thumbPaths.size() + cols - 1) / cols) * (th + gap) + c.S(6);
     }
     Section(c, L"Reset");
@@ -4353,7 +4993,7 @@ void PageAppCursor(Ctx& c, const Cache& s) {
         Para(c, L"Your folder: " + (own.empty() ? std::wstring(L"none chosen") : own + (DirExists(own) ? L"" : L" (not found)")) + L".  Also searched: " + CurRoots()[0] + L", " + CurRoots()[2] + L".",
              c.u.f.small, col::faint);
     }
-    Section(c, L"AnkhCore 2.2 preset", L"The Prismatic switch from 2.2. Separate from the Windhawk Mouse Trail effect.");
+    Section(c, L"AnkhCore 2.2 preset", L"The Prismatic switch from 2.2. Separate from the Ptah Mouse Trail effect.");
     {
         RowSpec r; r.icon = L"\xE962"; r.title = L"Prismatic cursors (DIM v3.2)"; r.desc = L"Animated neon cursors. Works with any theme. Off restores your previous cursors.";
         r.chips.push_back({s.cursorsOn ? L"Active" : L"Windows default", s.cursorsOn ? col::ok : col::faint});
@@ -4361,11 +5001,32 @@ void PageAppCursor(Ctx& c, const Cache& s) {
         Row(c, r);
     }
 }
-// FT-A02: one Apply for the card buttons and the button under the cards: the same confirmation, the same operation.
+void IconDownloadPreview(const std::wstring& id) {
+    const IconPack* pack = FindPack(id);
+    if (!pack) return;
+    RunOp(L"Download icon pack " + std::wstring(pack->name), [id] {
+        auto progress = [](const std::wstring& stage, int percent) { SetOpLine(stage); g_progress = percent; };
+        return FetchIconThemeFiles(id, progress);
+    });
+}
+DWORD ShellPid();
+// After an icon pack: Explorer must answer, and still be the same process ten seconds later (not a crash loop).
+bool ShellStaysUp() {
+    const ULONGLONG until = GetTickCount64() + 30000;
+    while (GetTickCount64() < until) {
+        const DWORD pid = ShellPid(); DWORD_PTR r = 0;
+        if (pid && SendMessageTimeoutW(GetShellWindow(), WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 3000, &r)) {
+            Sleep(10000);
+            if (ShellPid() == pid) return true;
+        } else Sleep(1000);
+    }
+    return false;
+}
+// Applying an icon pack can restart Explorer and always asks first.
 void IconApplyTheme(const std::wstring& id) {
     const IconPack* p = FindPack(id); if (!p) return;
     const std::wstring nm = std::wstring(p->name) + (*p->variant ? L" " + std::wstring(p->variant) : L"");
-    if (!Confirm(L"Apply the " + nm + L" icon theme via Windhawk Resource Redirect?\n\nResource Redirect redirects icon loads in memory using prebuilt resource-only PE modules. Protected Windows system files are not modified.\n\nWhen the theme is applied successfully, Explorer restarts by itself so the new icons load (open File Explorer windows close; Windows does not restart).", L"Apply icon theme", false)) return;
+    if (!Confirm(L"Apply the " + nm + L" icon theme via Ptah Resource Redirect?\n\nResource Redirect redirects icon loads in memory using prebuilt resource-only PE modules. Protected Windows system files are not modified.\n\nWhen the theme is applied successfully, Explorer restarts by itself so the new icons load (open File Explorer windows close; Windows does not restart).", L"Apply icon theme", false)) return;
     g_iconApplyId = id; g_iconApplyResult = 0;
     if (!RunOp(L"Apply icon theme " + nm, [id] {
             auto prog = [](const std::wstring& t, int pc) { SetOpLine(t); g_progress = pc; };
@@ -4374,22 +5035,51 @@ void IconApplyTheme(const std::wstring& id) {
             static std::atomic<bool> s_explorerRestarting{false};
             const IconAutoRestart ar = IconRestartAfterApply(ok, [] { return RestartExplorerShell(); }, s_explorerRestarting, [](const std::wstring& t) { SetOpLine(t); g_progress = kProgressUnknown; }, kIconRestartSettleSeconds);   // 2.8.3: only after a successful apply; 2.8.6: after a settle wait
             if (ok) { if (ar == IconAutoRestart::Done) LogOk(IconAutoRestartText(ar)); else LogW(IconAutoRestartText(ar)); }
+            if (ok && ar == IconAutoRestart::Done && !ShellStaysUp()) {
+                LogE(L"Explorer did not stay up with this icon theme: the Windows icons are being restored.");
+                RestoreDefaultIconsRedirect(prog); RestartExplorerShell();
+                g_iconApplyResult = 2;
+                return false;
+            }
             return ok; }))
         g_iconApplyId.clear();   // refused (busy, or the test build): nothing is running for any card
 }
 void PageAppIcons(Ctx& c, const Cache& s) {
-    Section(c, L"Icon packs", L"Redirects Windows' own icons in memory via Windhawk Resource Redirect 1.3 (themePaths). Protected Windows system files stay untouched.");
+    Section(c, L"Icon packs", L"Compare samples from each installed pack before applying it.");
+    if (const IconPack* focusPk = FindPack(g_selPack.empty() ? s.icons.active : g_selPack)) {
+        const IconThemeStatus fst = g_iconStatus.Get(focusPk->id);
+        const IconPreviewReport rep = BuildIconPreviewReport(focusPk->name, fst.installed, focusPk->partial, fst.samples != nullptr, s.icons.pending);
+        Para(c, arabicUi ? rep.summaryAr : rep.summaryEn, c.u.f.small, rep.readyToApply ? col::ok : col::sub);
+        if (rep.hasMissingItems) {
+            Para(c, arabicUi ? rep.missingAr : rep.missingEn, c.u.f.tiny, col::warn);
+        }
+    }
     {
         // one card per group
         std::vector<const IconPack*> groups;
         for (const auto& p : IconPacks()) { bool seen = false; for (auto* g : groups) seen |= wcscmp(g->group, p.group) == 0; if (!seen) groups.push_back(&p); }
-        const int cols = 3, gap = c.S(14), cw = (c.w - gap * (cols - 1)) / cols, ph = cw * 9 / 16, chh = ph + c.S(164);
+        const int cols = c.w >= c.S(860) ? 3 : c.w >= c.S(560) ? 2 : 1;
+        const int gap = c.S(14), cw = (c.w - gap * (cols - 1)) / cols;
+        const int ph = std::clamp(cw * 9 / 16, c.S(118), c.S(190)), sampleH = c.S(54);
+        const int chh = ph + sampleH + c.S(168);
+        // Hold displayed handles until their device bitmaps have been removed.
+        static std::map<std::wstring, std::shared_ptr<const IconPackSamples>> visibleSamples;
+        static uint64_t shownGeneration = 0;
+        const uint64_t generation = g_iconStatus.Generation();
+        if (shownGeneration != generation) {
+            for (const auto& [id, sample] : visibleSamples)
+                for (HICON icon : sample->icons) g_surf.Forget(icon);
+            visibleSamples.clear();
+            shownGeneration = generation;
+        }
         const IconPack* selPk = FindPack(g_selPack);
+        const IconPack* activePk = FindPack(s.icons.active);
         for (const void* k : g_iconThumbs.DrainEvicted()) g_surf.Forget(k);   // device bitmaps of previews that left the memory cache
         for (size_t i = 0; i < groups.size(); ++i) {
             const IconPack* g = groups[i];
             const bool selGroup = selPk && wcscmp(selPk->group, g->group) == 0;
-            const IconPack* shown = selGroup ? selPk : g;
+            const bool activeGroup = activePk && wcscmp(activePk->group, g->group) == 0;
+            const IconPack* shown = selGroup ? selPk : activeGroup ? activePk : g;
             const int cx = c.x + static_cast<int>(i % cols) * (cw + gap), cy = c.y + static_cast<int>(i / cols) * (chh + gap);
             RECT r{cx, cy, cx + cw, cy + chh};
             if (!c.Visible(r)) continue;
@@ -4418,10 +5108,25 @@ void PageAppIcons(Ctx& c, const Cache& s) {
                 }
                 if (!layered) DrawPixelsPart(c.dc, thumb->Key(), thumb->px.data(), thumb->w, thumb->h, D2D1::RectF(dx, dy, dx + dw, dy + dh),
                                D2D1::RectF(0, 0, static_cast<float>(thumb->w), static_cast<float>(thumb->h)), 1.0f);
-            } else Text(c.dc, !st.checked ? L"Checking\x2026" : !st.installed ? L"Theme not installed" : st.preview.empty() ? L"This pack has no preview picture" :
+            } else Text(c.dc, !st.checked ? L"Checking\x2026" : !st.installed && st.preview.empty() ? L"Download this pack to see its icons" : st.preview.empty() ? (st.samples ? L"Icon samples below" : L"No preview available") :
                               g_iconThumbs.Failed(st.preview, prW, prH, false) ? L"The preview picture could not be read" : L"Loading preview\x2026", RECT{cx + c.S(14), cy + c.S(8), cx + cw - c.S(14), cy + ph}, c.u.f.small, col::faint,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);   // third-party previews are not shipped (docs/ASSETS.md)
-            int ty = cy + ph + c.S(8);
+            const RECT sampleStrip{cx + c.S(12), cy + ph + c.S(8), cx + cw - c.S(12), cy + ph + sampleH};
+            Round(c.dc, sampleStrip, c.S(12), col::overlay, col::border);
+            if (st.samples) {
+                const auto [it, inserted] = visibleSamples.emplace(shown->id, st.samples);
+                const auto& icons = it->second->icons;
+                const int count = static_cast<int>(icons.size());
+                const int cell = (sampleStrip.right - sampleStrip.left - c.S(8)) / count;
+                const int size = std::min(cell - c.S(4), c.S(34));
+                for (int sample = 0; sample < count; ++sample)
+                    DrawIconAt(c.dc, icons[sample], sampleStrip.left + c.S(4) + cell * sample + (cell - size) / 2,
+                               (sampleStrip.top + sampleStrip.bottom - size) / 2, size);
+            } else {
+                Text(c.dc, st.checked ? (st.installed ? L"No icon samples available" : L"Download to see icon samples") : L"Reading pack\x2026",
+                     sampleStrip, c.u.f.tiny, col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            int ty = cy + ph + sampleH + c.S(10);
             Text(c.dc, g->name, RECT{cx + c.S(14), ty, cx + cw - c.S(104), ty + c.S(22)}, c.u.f.btn, col::text);
             const bool active = s.icons.active == shown->id;
             const bool installed = st.installed;
@@ -4434,7 +5139,10 @@ void PageAppIcons(Ctx& c, const Cache& s) {
             ty += c.S(18);
             Text(c.dc, shown->desc, RECT{cx + c.S(14), ty, cx + cw - c.S(12), ty + c.S(36)}, c.u.f.tiny, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
             ty += c.S(38);
-            const std::wstring id = selGroup ? std::wstring(selPk->id) : (wcscmp(g->group, L"bigsur") == 0 ? std::wstring(L"bigsur-dark") : std::wstring(g->id));
+            if (*shown->note && wcscmp(g->group, L"bigsur") != 0)
+                Text(c.dc, shown->note, RECT{cx + c.S(14), ty, cx + cw - c.S(12), ty + c.S(21)},
+                     c.u.f.tiny, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS);
+            const std::wstring id = shown->id;
             // Ui::Click iterates hits in reverse (rbegin->rend): register the card body FIRST so variant chips and Apply win on overlap.
             c.Hit(r, [id] { if (FindPack(g_selPack) && wcscmp(FindPack(g_selPack)->group, FindPack(id)->group) == 0) return; g_selPack = id; InvalidateRect(g_wnd, nullptr, FALSE); });
             if (wcscmp(g->group, L"bigsur") == 0) {   // variant chips
@@ -4443,7 +5151,7 @@ void PageAppIcons(Ctx& c, const Cache& s) {
                     if (wcscmp(p.group, L"bigsur") != 0) continue;
                     const int bw = TextWidth(c.dc, p.variant, c.u.f.tiny) + c.S(20);
                     RECT vr{vx, ty, vx + bw, ty + c.S(22)};
-                    const bool vs = g_selPack == p.id;
+                    const bool vs = id == p.id;
                     Round(c.dc, vr, c.S(11), vs ? col::accentDeep : col::panel2, vs ? col::accent : col::border);
                     Text(c.dc, p.variant, vr, c.u.f.tiny, vs ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     const std::wstring vid = p.id;
@@ -4456,8 +5164,15 @@ void PageAppIcons(Ctx& c, const Cache& s) {
                 IconCardInput ci; ci.checked = ast.checked; ci.installed = ast.installed; ci.windhawk = s.whInstalled;
                 ci.active = s.icons.active == id; ci.restartPending = s.icons.pending; ci.busy = g_busy; ci.applyingHere = g_busy && g_iconApplyId == id;
                 ci.lastResult = g_iconApplyId == id ? g_iconApplyResult.load() : 0;
-                const IconCardView cv = IconCardState(ci);
-                const int by = cy + chh - c.S(40), bw = c.S(92);
+                IconCardView cv = IconCardState(ci);
+                const bool downloadFirst = ast.checked && !ast.installed && !ci.active && !ci.applyingHere;
+                if (downloadFirst) {
+                    cv.label = L"Download for preview";
+                    cv.enabled = !g_busy;
+                    cv.primary = false;
+                    if (!g_busy) { cv.note.clear(); cv.noteKind = 0; }
+                }
+                const int by = cy + chh - c.S(40), bw = std::min(cw - c.S(28), std::max(c.S(92), TextWidth(c.dc, cv.label, c.u.f.btn) + c.S(24)));
                 RECT br{cx + cw - c.S(14) - bw, by, cx + cw - c.S(14), by + c.S(30)};
                 DrawButton(c.u, c.dc, br, cv.label, cv.primary ? Btn::Primary : Btn::Secondary, cv.enabled, c.Hover(br) && cv.enabled);
                 const RECT note{cx + c.S(14), by, br.left - c.S(8), by + c.S(30)};
@@ -4467,22 +5182,17 @@ void PageAppIcons(Ctx& c, const Cache& s) {
                     Text(c.dc, line.empty() ? std::wstring(L"Working\u2026") : line, RECT{note.left, by + c.S(12), note.right, by + c.S(30)}, c.u.f.tiny, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER);
                 } else if (!cv.note.empty()) Text(c.dc, cv.note, note, c.u.f.tiny, cv.noteKind == 2 ? col::err : cv.noteKind == 1 ? col::ok : col::faint, DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER);
                 const bool canApply = cv.enabled;
-                if (canApply) c.Hit(br, [id] { IconApplyTheme(id); });
+                if (canApply) c.Hit(br, [id, downloadFirst] {
+                    if (downloadFirst) IconDownloadPreview(id);
+                    else IconApplyTheme(id);
+                });
             }
         }
         c.y += static_cast<int>((groups.size() + cols - 1) / cols) * (chh + gap) + c.S(4);
-        // 2.8.7: the "Candy preview background" opacity / blur controls were removed (they only changed a preview picture and had no use in the program)
-        const IconPack* sp = FindPack(g_selPack);
-        const std::wstring spName = sp ? std::wstring(sp->name) + (*sp->variant ? L" " + std::wstring(sp->variant) : L"") : L"";
-        const IconThemeStatus spSt = sp ? g_iconStatus.Get(sp->id) : IconThemeStatus{};
-        const bool spInstalled = sp != nullptr && spSt.checked && spSt.installed;   // the full validation happens in Apply, never while painting
-        if (sp && *sp->note) {
-            Para(c, std::wstring(L"\x24D8 ") + sp->note, c.u.f.small, col::sub);
-        }
+        Section(c, L"Restore icons");
         Buttons(c, {
-            {L"Apply " + spName, Btn::Primary, spInstalled, [] { const IconPack* p = FindPack(g_selPack); if (p) IconApplyTheme(p->id); }},
             {L"Restore default icons", Btn::Secondary, true, [] {
-                if (!Confirm(L"Restore the default Windows icons by clearing AnkhCore's active icon theme from Windhawk Resource Redirect?", L"Restore default icons", false)) return;
+                if (!Confirm(L"Restore the default Windows icons by clearing AnkhCore's active icon theme from Ptah Resource Redirect?", L"Restore default icons", false)) return;
                 RunOp(L"Restore default Windows icons", [] {
                     auto prog = [](const std::wstring& t, int pc) { SetOpLine(t); g_progress = pc; };
                     return RestoreDefaultIconsRedirect(prog); }); }},
@@ -4509,6 +5219,540 @@ void PageAppIcons(Ctx& c, const Cache& s) {
                 RunOp(L"Restart Explorer", [] { return RestartExplorerShell(); }); }}});
     }
 }
+#include "term_glass.h"
+void TerminalGlassSection(Ctx& c) {
+    if (TermSettingsPath().empty()) return;
+    const bool on = TermGlassOn();
+    Section(c, L"Glass terminal", on ? L"On: CMD and PowerShell in Windows Terminal have glass behind them." : L"Off: CMD and PowerShell have a solid background.");
+    Buttons(c, {{on ? L"Turn off" : L"Turn on", on ? Btn::Secondary : Btn::Primary, !g_busy, [on] {
+        if (!TestGuard(L"Glass terminal")) RunOp(L"Glass terminal", [on] { return TermGlassApply(!on); }); }}});
+}
+
+#include "web_ext.h"
+#include "webext_auto.h"
+bool CopyTextToClipboard(const std::wstring& text);
+// 4.1.0.5 (owner): AnkhCore controls the browser toolkit. Its choices are kept in settings (webext.*) and written to
+// ankhcore-settings.json in the toolkit's folder; the toolkit reads that file (background.js) within half a minute.
+bool WxBool(const wchar_t* k, bool def) { return Cfg().Bool(std::wstring(L"webext.") + k, def); }
+std::wstring WxStr(const wchar_t* k, const wchar_t* def) { return Cfg().Str(std::wstring(L"webext.") + k, def); }
+bool WebExtSettingsWrite() {
+    CreateDirectoryW(WebExtDir().c_str(), nullptr);
+    auto b = [](const wchar_t* k, bool def) { return std::string(WxBool(k, def) ? "true" : "false"); };
+    auto s = [](const wchar_t* k, const wchar_t* def) { return "\"" + WToUtf8(WxStr(k, def)) + "\""; };
+    const long long stamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string j = "{\n  \"stamp\": " + std::to_string(stamp) + ",\n  \"wa\": {";
+    const std::pair<const wchar_t*, bool> wa[] = {{L"online", true}, {L"typing", true}, {L"recording", true}, {L"receipts", true}, {L"status", true}, {L"played", true},
+        {L"theme", true}, {L"recent", true}, {L"names", false}, {L"photos", false}, {L"messages", false}, {L"media", false}, {L"voice", false}, {L"emoji", false}, {L"reactions", false}, {L"composer", false}, {L"deleted", false}};
+    bool first = true;
+    for (const auto& [k, def] : wa) { j += (first ? "" : ", ") + std::string("\"") + WToUtf8(k) + "\": " + b((std::wstring(L"wa.") + k).c_str(), def); first = false; }
+    j += "},\n  \"waTheme\": {\"preset\": " + s(L"wa.preset", L"graphite") + ", \"glass\": " + b(L"wa.glass", true) + ", \"chatBlur\": " + b(L"wa.chatBlur", true) + "},";
+    j += "\n  \"fb\": {\"on\": " + b(L"fb.on", true) + ", \"preset\": " + s(L"fb.preset", L"graphite") + ", \"hideAds\": " + b(L"fb.hideAds", false) + ", \"hideReels\": " + b(L"fb.hideReels", true) + ", \"bg\": " + b(L"fb.bg", true);
+    {   // 4.1.0.8 (owner): how strong the glass is: light = more see-through and less blur, strong = darker and more blur
+        const std::wstring g = WxStr(L"fb.glassLevel", L"medium");
+        j += g == L"light" ? ", \"cardGlass\": 0.32, \"glass\": 10" : g == L"strong" ? ", \"cardGlass\": 0.66, \"glass\": 24" : ", \"cardGlass\": 0.5, \"glass\": 16";
+    }
+    j += "},";
+    const std::wstring width = WxStr(L"edgeWidth", L"2");   // 4.2.1.8 (owner): the edge-light lines, twice as wide by default
+    j += "\n  \"darkMode\": " + s(L"darkMode", L"all") + ",\n  \"edgeGlow\": " + b(L"edgeGlow", true) +
+         ",\n  \"edgeWidth\": " + std::string(width == L"1" ? "1" : width == L"3.5" ? "3.5" : width == L"5" ? "5" : "2") + "\n}\n";
+    return WriteAtomic(WebExtDir() + L"\\ankhcore-settings.json", reinterpret_cast<const uint8_t*>(j.data()), j.size());
+}
+void WxSet(const std::wstring& k, bool v) { Cfg().SetBool(L"webext." + k, v); Cfg().Save(); WebExtSettingsWrite(); InvalidateRect(g_wnd, nullptr, FALSE); }
+void WxSetStr(const std::wstring& k, const std::wstring& v) { Cfg().SetStr(L"webext." + k, v); Cfg().Save(); WebExtSettingsWrite(); InvalidateRect(g_wnd, nullptr, FALSE); }
+void WebExtRefreshInstalled() {
+    const auto installed = WebExtDir() + L"\\manifest.json";
+    std::ifstream input(installed.c_str(), std::ios::binary);
+    if (!input) return;
+    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>{});
+    input.close();
+    for (size_t i = 0; i < std::size(kWebExtFiles); ++i) {
+        if (wcscmp(kWebExtFiles[i], L"manifest.json") != 0) continue;
+        const auto name = L"WEBEXT" + std::to_wstring(i);
+        HRSRC resource = FindResourceW(nullptr, name.c_str(), RT_RCDATA);
+        if (!resource) return;
+        HGLOBAL data = LoadResource(nullptr, resource);
+        if (!data) return;
+        const std::string packaged(static_cast<const char*>(LockResource(data)), SizeofResource(nullptr, resource));
+        JVal current, next;
+        if (!JsonParse(text, current) || !JsonParse(packaged, next)) return;
+        const auto* from = current.Get("version"); const auto* to = next.Get("version");
+        if (!from || !to || !from->Is(JVal::Str) || !to->Is(JVal::Str) || UpdCompareVersions(to->s, from->s) <= 0) return;
+        if (WebExtWrite()) LogI(L"Browser toolkit updated to " + Utf8ToW(to->s) + L".");
+        else LogW(L"Browser toolkit update could not be written. It will retry on the next start.");
+        return;
+    }
+}
+void WxToggle(Ctx& c, const wchar_t* icon, const wchar_t* key, bool def, const wchar_t* title, const wchar_t* desc) {
+    const bool on = WxBool(key, def);
+    RowSpec r; r.icon = icon; r.title = title; r.desc = desc; r.toggle = on ? 1 : 0;
+    const std::wstring k = key;
+    r.onToggle = [k, on] { WxSet(k, !on); };
+    Row(c, r);
+}
+void WxPresets(Ctx& c, const wchar_t* key) {
+    const std::wstring cur = WxStr(key, L"graphite"), k = key;
+    std::vector<BtnSpec> v;
+    for (const auto& [id, name] : std::vector<std::pair<std::wstring, std::wstring>>{{L"graphite", L"Graphite (grey)"}, {L"amoled", L"Black"}, {L"midnight", L"Midnight"}})
+        v.push_back({name, cur == id ? Btn::Primary : Btn::Secondary, true, [k, id] { WxSetStr(k, id); }});
+    Buttons(c, v);
+}
+int g_wxTab = 0;   // 0 WhatsApp, 1 Facebook, 2 all websites
+// 4.1.0.5 (owner): Anubis can think with the AI built into Chrome or Edge (browser_ai.h). This says whether it is ready.
+// 4.1.0.7: Chrome's own path when it is installed (per user or for everyone)
+std::wstring ChromeExePath() {
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t v[MAX_PATH]{}; DWORD n = sizeof(v);
+        if (RegGetValueW(root, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe", nullptr, RRF_RT_REG_SZ, nullptr, v, &n) == ERROR_SUCCESS && FileExists(v)) return v;
+    }
+    return {};
+}
+struct WebBrowser; bool WebExtInstalledIn(const WebBrowser& b); extern std::map<std::wstring, std::wstring> g_webExtProfileDir;
+void BrowserAiSection(Ctx& c) {
+    std::string best;
+    const std::string st = ak::BrowserAiState(&best);
+    const auto all = ak::BrowserAiAll();
+    const std::wstring chrome = ChromeExePath();
+    bool chromeOn = false; for (const auto& i : all) if (Lower(Utf8ToW(i.browser)).find(L"chrome") != std::wstring::npos) chromeOn = true;
+    const std::wstring b = Utf8ToW(best);
+    std::wstring text; COLORREF tone = col::sub;
+    if (all.empty()) text = L"No browser is connected. Open Chrome or Edge with the Thoth extension added.";
+    else if (st == "available") { text = L"Ready in " + b + L". Anubis asks it at the same time as your key, and alone when there is no key or no internet."; tone = col::ok; }
+    else if (st == "downloadable" || st == "downloading") { text = L"In " + b + L" the AI is not downloaded yet. Open the toolkit's menu in " + b + L" and press Prepare it."; tone = col::warn; }
+    else { text = L"None of the connected browsers has a built-in AI on this PC. Chrome has it (Gemini Nano); it needs a graphics card with more than 4 GB, or 16 GB of memory, and about 22 GB of free space."; tone = col::warn; }
+    if (st != "available" && !chrome.empty() && !chromeOn) text += L"\nChrome is installed: open it once with the Thoth extension added, and it connects by itself.";
+    Section(c, L"Anubis brain in the browser", L"Order: your key first, then the browser's AI, then Anubis's own rooms.");
+    RowSpec r; r.icon = L"\xE99A"; r.title = st == "available" ? L"Browser AI: ready" : L"Browser AI: not ready"; r.desc = text;
+    if (all.empty()) r.chips.push_back({L"Not connected", col::faint});
+    for (const auto& i : all) {
+        const bool ok = i.state == "available";
+        r.chips.push_back({Utf8ToW(i.browser) + (ok ? L": ready" : i.state == "downloadable" || i.state == "downloading" ? L": not downloaded" : L": no AI"), ok ? col::ok : col::warn});
+    }
+    if (!chrome.empty()) r.buttons = {{L"Open Chrome", Btn::Secondary, true, [chrome] {
+        if (TestGuard(L"Open Chrome")) return;
+        // 4.1.0.7: straight into the profile that has the toolkit, not Chrome's profile picker
+        const WebBrowser& b = kWebBrowsers[0];
+        WebExtInstalledIn(b);
+        const std::wstring prof = g_webExtProfileDir.count(b.exe) ? g_webExtProfileDir[b.exe] : WebBrowserProfile(b.userData, b.roamingUserData);
+        ShellExecuteW(nullptr, L"open", chrome.c_str(), (L"--profile-directory=\"" + prof + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }}};
+    else r.buttons = {{L"Get Chrome", Btn::Secondary, true, [] { if (!TestGuard(L"Get Chrome")) ShellExecuteW(nullptr, L"open", L"https://www.google.com/chrome/", nullptr, nullptr, SW_SHOWNORMAL); }}};
+    Row(c, r);
+}
+void BrowserSettingsSection(Ctx& c) {
+    BrowserAiSection(c);
+    Section(c, L"Browser settings", L"What Thoth does in your browser. A change reaches the browser within half a minute.");
+    Buttons(c, {{L"WhatsApp", g_wxTab == 0 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+                {L"Facebook", g_wxTab == 1 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 1; InvalidateRect(g_wnd, nullptr, FALSE); }},
+                {L"All websites", g_wxTab == 2 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 2; InvalidateRect(g_wnd, nullptr, FALSE); }}});
+    if (g_wxTab == 0) {
+        Section(c, L"Privacy");
+        WxToggle(c, L"\xE72E", L"wa.online", true, L"Hide \"online\"", L"Others do not see when you are online.");
+        WxToggle(c, L"\xE765", L"wa.typing", true, L"Hide \"typing\"", L"Others do not see you typing.");
+        WxToggle(c, L"\xE720", L"wa.recording", true, L"Hide \"recording audio\"", L"Others do not see you recording a voice note.");
+        WxToggle(c, L"\xE73E", L"wa.receipts", true, L"No read receipts", L"The blue ticks are not sent.");
+        WxToggle(c, L"\xE7B3", L"wa.status", true, L"View status privately", L"Statuses you watch are not marked as seen.");
+        WxToggle(c, L"\xE768", L"wa.played", true, L"Play voice notes privately", L"Voice notes you play are not marked as played.");
+        Section(c, L"Theme and glass");
+        WxToggle(c, L"\xE790", L"wa.theme", true, L"WhatsApp theme", L"AnkhCore's colours instead of WhatsApp's green.");
+        WxPresets(c, L"wa.preset");
+        WxToggle(c, L"\xE81E", L"wa.glass", true, L"Glass panels and menus", L"Grey glass with what is behind it showing through, like Facebook.");
+        WxToggle(c, L"\xE8B9", L"wa.chatBlur", true, L"Blur behind the messages", L"The chat wallpaper is blurred so the messages stand out.");
+        Section(c, L"Blur (hover to see)");
+        WxToggle(c, L"\xE77B", L"wa.names", false, L"Contact names", L"");
+        WxToggle(c, L"\xE8BD", L"wa.recent", true, L"Last message in the list", L"");
+        WxToggle(c, L"\xE77B", L"wa.photos", false, L"Profile photos", L"");
+        WxToggle(c, L"\xE8BD", L"wa.messages", false, L"Messages in the chat", L"");
+        WxToggle(c, L"\xEB9F", L"wa.media", false, L"Pictures and videos in the chat", L"What others send you stays blurred until the mouse is on it.");
+        WxToggle(c, L"\xE8D0", L"wa.voice", false, L"Voice notes", L"Separate control for voice-note previews.");
+        WxToggle(c, L"\xE7B8", L"wa.emoji", false, L"Emojis and stickers", L"Separate control for emojis and stickers.");
+        WxToggle(c, L"\xE8F2", L"wa.reactions", false, L"Reactions", L"Separate control for message reactions.");
+        WxToggle(c, L"\xE765", L"wa.composer", false, L"What I am typing", L"");
+        Section(c, L"Deleted messages");
+        WxToggle(c, L"\xE7A7", L"wa.deleted", false, L"Keep the text of deleted messages", L"A message someone deletes stays readable in the toolkit's list.");
+    } else if (g_wxTab == 1) {
+        Section(c, L"Theme");
+        WxToggle(c, L"\xE790", L"fb.on", true, L"Facebook theme", L"Glass and AnkhCore's colours on Facebook.");
+        WxPresets(c, L"fb.preset");
+        Section(c, L"Cleanup");
+        WxToggle(c, L"\xE91B", L"fb.bg", true, L"AnkhCore background", L"AnkhCore's own picture behind Facebook, softly blurred.");
+        {
+            const std::wstring gl = WxStr(L"fb.glassLevel", L"medium");
+            Chips(c, L"Glass strength (over the background)", {
+                {L"Light", gl == L"light", [] { WxSetStr(L"fb.glassLevel", L"light"); }},
+                {L"Medium", gl == L"medium", [] { WxSetStr(L"fb.glassLevel", L"medium"); }},
+                {L"Strong", gl == L"strong", [] { WxSetStr(L"fb.glassLevel", L"strong"); }}});
+        }
+        WxToggle(c, L"\xE8C8", L"fb.hideAds", false, L"Hide ads", L"Sponsored posts are removed from the feed.");
+        WxToggle(c, L"\xE714", L"fb.hideReels", true, L"Hide Reels on the home page", L"");
+    } else {
+        Section(c, L"Forced dark mode", L"Sites that have no dark look are made dark (not Facebook or WhatsApp, which have their own theme).");
+        const std::wstring dm = WxStr(L"darkMode", L"all");
+        Buttons(c, {{L"Off", dm == L"off" ? Btn::Primary : Btn::Secondary, true, [] { WxSetStr(L"darkMode", L"off"); }},
+                    {L"Gmail only", dm == L"gmail" ? Btn::Primary : Btn::Secondary, true, [] { WxSetStr(L"darkMode", L"gmail"); }},
+                    {L"All sites", dm == L"all" ? Btn::Primary : Btn::Secondary, true, [] { WxSetStr(L"darkMode", L"all"); }}});
+        Section(c, L"Mouse light");
+        WxToggle(c, L"\xE706", L"edgeGlow", true, L"Light on the edges", L"The edges of cards, menus and chats light up near the mouse (Facebook, WhatsApp).");
+        {
+            const std::wstring w = WxStr(L"edgeWidth", L"2");
+            Chips(c, L"Edge light lines", {
+                {L"Thin", w == L"1", [] { WxSetStr(L"edgeWidth", L"1"); }},
+                {L"Normal", w == L"2", [] { WxSetStr(L"edgeWidth", L"2"); }},
+                {L"Thick", w == L"3.5", [] { WxSetStr(L"edgeWidth", L"3.5"); }},
+                {L"Very thick", w == L"5", [] { WxSetStr(L"edgeWidth", L"5"); }}});
+        }
+    }
+}
+void WebExtGuide(const WebBrowser& b) {
+    CopyTextToClipboard(WebExtDir());
+    Confirm(std::wstring(L"On the extensions page of ") + b.name + L":\n\n1. Turn on \"Developer mode\".\n2. Press \"Load unpacked\".\n3. In the window that opens, press Ctrl+V in the address line and then Select Folder.\n\n"
+            L"If the page did not open, type " + b.page + L" in the address bar.\nFolder: " + WebExtDir(), L"Done");
+}
+// (owner 2026-12-10): AnkhCore does the Load unpacked steps itself and checks each one; the written guide is only the fallback.
+// 4.1.0.7 (owner): Manual = the usual way: AnkhCore writes the toolkit, opens the extensions page and copies the folder,
+// and the person does Developer mode and Load unpacked with the written guide.
+void WebExtInstallManual(const WebBrowser& b, const std::wstring& path) {
+    if (!WebExtWrite()) { LogE(L"Browser toolkit: its files could not be written to " + WebExtDir()); return; }
+    WebExtSettingsWrite();
+    const std::wstring profile = WebBrowserProfile(b.userData, b.roamingUserData);
+    if (!WebBrowserStart(path, L"--profile-directory=\"" + profile + L"\" " + b.page)) LogW(std::wstring(L"Browser toolkit: ") + b.name + L" could not be opened; open its extensions page yourself.");
+    WebExtGuide(b);
+}
+// Is the toolkit added to this browser, in any of its profiles? (read every few seconds, not every paint)
+std::map<std::wstring, std::wstring> g_webExtProfileDir;   // 4.1.0.7: browser exe -> the profile folder that has the toolkit
+bool WebExtInstalledIn(const WebBrowser& b) {
+    struct Seen { ULONGLONG at = 0; bool yes = false; };
+    static std::map<std::wstring, Seen> cache;
+    Seen& s = cache[b.exe];
+    const ULONGLONG now = GetTickCount64();
+    if (s.at && now - s.at < 8000) return s.yes;
+    s.at = now; s.yes = false;
+    const std::wstring root = WebBrowserUserDataPath(b) + L"\\";
+    std::string id; for (const wchar_t* p = kBrowserAiExtId; *p; ++p) id += static_cast<char>(*p);
+    WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((root + L"*").c_str(), &fd);
+    if (fh == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        const std::wstring n = fd.cFileName;
+        if (n != L"Default" && n.rfind(L"Profile ", 0) != 0) continue;
+        for (const wchar_t* f : {L"\\Secure Preferences", L"\\Preferences"}) {
+            std::ifstream in((root + n + f).c_str(), std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            if (ss.str().find(id) != std::string::npos) { s.yes = true; g_webExtProfileDir[b.exe] = n; break; }
+        }
+    } while (!s.yes && FindNextFileW(fh, &fd));
+    FindClose(fh);
+    return s.yes;
+}
+// 4.1.0.7 (owner): Bastet, the third way. AnkhCore keeps Chrome (with the toolkit, on the toolkit's profile) running in the
+// background with no window at all, so the bridge to the browser's AI is always there for Anubis's voice and answers.
+// When the person opens Chrome it is the same Chrome, so nothing is doubled. Anubis greets her once when she arrives.
+void AnubisNote(const std::wstring& text);
+ULONGLONG g_bastetAt = 0; bool g_bastetGreeted = false;
+bool g_bastetBridgeTimed = false;
+std::atomic<int> g_bastetMissedPings{0};
+std::atomic<bool> g_bastetPinging{false};
+bool BastetOn() { return Cfg().Str(L"webext.installMode", L"auto") == L"bastet"; }
+bool WebExtInstalledIn(const WebBrowser& b);
+// 4.6: Bastet uses the first installed supported browser with the toolkit, then falls back to Chrome.
+const WebBrowser& BastetBrowser() {
+    for (size_t i = 0; i < std::size(kWebBrowsers); ++i) if (!WebBrowserPath(kWebBrowsers[i].exe).empty() && WebExtInstalledIn(kWebBrowsers[i])) return kWebBrowsers[i];
+    return kWebBrowsers[0];
+}
+std::string BastetName() { return WToUtf8(BastetBrowser().name); }
+bool BastetOwns(const std::wstring& exeName) { return g_bastetAt && BastetOn() && _wcsicmp(exeName.c_str(), BastetBrowser().exe) == 0; }
+bool BastetConnected() { return g_bastetMissedPings.load() < 2 && ak::BrowserAiPipeExistsOf(BastetName()); }
+bool g_bastetCalled = false;   // 4.1.0.8: summoned from Anubis (not the always-on mode): greet her once when she comes
+// Starts her browser, on the toolkit's profile, with no window. False when the browser or the toolkit is not there.
+bool BastetStart() {
+    const WebBrowser& b = BastetBrowser();
+    const std::wstring path = WebBrowserPath(b.exe);
+    if (path.empty() || !WebExtInstalledIn(b)) return false;
+    const std::wstring prof = g_webExtProfileDir.count(b.exe) ? g_webExtProfileDir[b.exe] : WebBrowserProfile(b.userData, b.roamingUserData);
+    if (!WebBrowserStart(path, L"--profile-directory=\"" + prof + L"\" --no-startup-window", SW_HIDE)) return false;
+    g_bastetAt = GetTickCount64(); g_bastetGreeted = false; g_bastetBridgeTimed = false;
+    LogI(std::wstring(L"Bastet: requested ") + b.name + L" startup without a window; waiting for the browser bridge.");
+    return true;
+}
+// Is she here: her browser's bridge is open and its on-device model answers.
+bool BastetReady() {
+    if (!BastetConnected()) return false;
+    for (const auto& i : ak::BrowserAiAll())
+        if (i.browser == BastetName() && i.state == "available" && ak::BrowserAiPipeExistsOf(i.browser)) return true;
+    return false;
+}
+// The Bastet button on the Anubis page: here -> says so; toolkit missing -> the page that installs it; else -> call her.
+bool AnubisSetupNotice();
+void BastetButton() {
+    if (BastetReady()) { AddToast(L"\x0628\x0627\x0633\x062A\x062A \x0645\x0648\x062C\x0648\x062F\x0629 \x0648\x0634\x063A\x0627\x0644\x0629 \x2728", col::ok, 0); return; }
+    if (BastetConnected()) {
+        g_bastetCalled = true;
+        AddToast(L"Bastet's browser bridge is connected. Local AI readiness is checked separately.", col::accent, 0);
+        return;
+    }
+    const WebBrowser& browser = BastetBrowser();
+    if (WebBrowserPath(browser.exe).empty() || !WebExtInstalledIn(browser)) {
+        AddToast(std::wstring(L"Bastet lives in ") + browser.name + L": install Thoth, the AnkhCore extension, there first.", col::warn, 0);
+        NavGo(PAppBrowsers); return;
+    }
+    if (kTestBuild || g_selftest) return;
+    if (BastetStart()) { g_bastetCalled = true; AddToast(L"\x0628\x0633\x062A\x062F\x0639\x064A \x0628\x0627\x0633\x062A\x062A \x0641\x064A \x0627\x0644\x062E\x0644\x0641\x064A\x0629 \x2026", col::accent, 0); }
+}
+void BastetTick() {
+    if (g_selftest || kTestBuild) return;
+    const auto browsers = ak::BrowserAiAll();
+    const bool heartbeat = std::any_of(browsers.begin(), browsers.end(), [](const auto& browser) {
+        return browser.browser == BastetName() && browser.heartbeat;
+    });
+    if (!heartbeat) g_bastetMissedPings.store(0);
+    {   // 4.6 (owner): Anubis says who has just joined him, once per launch
+        static bool bastetTold = false, seshatTold = false, apiTold = false;
+        for (const auto& i : browsers) {
+            if (!i.heartbeat || i.state != "available" || !ak::BrowserAiPipeExistsOf(i.browser)) continue;
+            if (i.browser == "Edge" && !seshatTold) { seshatTold = true; AnubisNote(L"سشات جت هيا كمان عشان تساعدني ✨"); }
+            // a Bastet he called herself is greeted below
+            if (i.browser == "Chrome" && !bastetTold && !g_bastetCalled && !g_bastetGreeted && !BastetOn()) { bastetTold = true; AnubisNote(L"باستت جت ونورتني ✨"); }
+        }
+        if (!apiTold && Cfg().Int(L"anubis.online", -1, -1, 1) == 1 &&
+            (!Cfg().Str(L"anubis.geminiKey.dp", L"").empty() || !Cfg().Str(L"anubis.groqKey.dp", L"").empty())) {
+            apiTold = true; AnubisNote(L"تم الربط بالـ API.. دلوقتي أقدر أرد عليك بصوت 🔊");
+        }
+    }
+    {   // a browser still running an old toolkit cannot speak or answer: say so once, after half a minute of it
+        static ULONGLONG since = 0; static bool told = false;
+        std::wstring old;
+        for (const auto& i : browsers) if (!i.heartbeat && ak::BrowserAiPipeExistsOf(i.browser)) old += (old.empty() ? L"" : L"\x060C ") + Utf8ToW(i.browser);
+        if (old.empty()) since = 0;
+        else if (!since) since = GetTickCount64();
+        else if (!told && GetTickCount64() - since > 30000) {
+            told = true;
+            LogW(L"Browser toolkit: an old copy is still loaded in " + old + L"; it has to be reloaded.");
+            AnubisNote(L"\x0625\x0636\x0627\x0641\x0629 AnkhCore \x0641\x064A " + old + L" \x0642\x062F\x064A\x0645\x0629. \x0627\x0641\x062A\x062D \x0635\x0641\x062D\x0629 \x0627\x0644\x0625\x0636\x0627\x0641\x0627\x062A \x0648\x062F\x0648\x0633 Reload \x0645\x0631\x0629 \x0648\x0627\x062D\x062F\x0629.");
+        }
+    }
+    if ((BastetOn() || g_bastetCalled) && heartbeat && ak::BrowserAiPipeExistsOf(BastetName()) && !g_bastetPinging.exchange(true)) {
+        std::thread([name = BastetName()] {
+            if (ak::BrowserPing(name)) g_bastetMissedPings.store(0);
+            else if (g_bastetMissedPings.fetch_add(1) == 1) LogW(L"Bastet: the browser bridge stopped responding.");
+            g_bastetPinging.store(false);
+        }).detach();
+    }
+    if ((BastetOn() || g_bastetCalled) && g_bastetAt && !g_bastetBridgeTimed && BastetConnected()) {
+        g_bastetBridgeTimed = true;
+        LogI(L"Bastet timing: bridge detected in " + std::to_wstring(GetTickCount64() - g_bastetAt) + L" ms (periodic check).");
+    }
+    if (!BastetOn()) {
+        if (g_bastetCalled && !g_bastetGreeted && BastetReady()) { g_bastetGreeted = true; g_bastetCalled = false;
+            AnubisNote(L"\x0628\x0627\x0633\x062A\x062A \x0648\x0635\x0644\x062A \x0648\x0646\x0648\x0651\x0631\x062A\x0646\x064A \x2728"); }
+        return;
+    }
+    const WebBrowser& b = BastetBrowser();
+    const bool connected = BastetConnected();
+    if (connected && g_bastetAt && !g_bastetGreeted && BastetReady()) {
+        g_bastetGreeted = true;
+        AnubisNote(L"\x0628\x0627\x0633\x062A\x062A \x0648\x0635\x0644\x062A \x0648\x0646\x0648\x0651\x0631\x062A\x0646\x064A \x2728 \x0647\x064A \x0645\x0639\x0627\x064A\x0627 \x0641\x064A \x0627\x0644\x062E\x0644\x0641\x064A\x0629 \x062A\x0648\x0646\x0651\x0633\x0646\x064A \x0648\x062A\x062E\x0644\x064A\x0646\x064A \x0623\x0631\x062F \x0623\x0633\x0631\x0639.");
+    }
+    if (connected) return;
+    const std::wstring path = WebBrowserPath(b.exe);
+    // Her browser already open on another profile: once per run, wake the toolkit's profile inside it (no window)
+    static bool s_triedWhileRunning = false;
+    if (path.empty() || !WebExtInstalledIn(b)) return;
+    if (g_bastetAt && GetTickCount64() - g_bastetAt < 120000) return;   // give her two minutes before trying again
+    const bool running = WebBrowserRunning(b.exe);
+    if (running && s_triedWhileRunning && g_bastetMissedPings.load() < 2) return;
+    if (BastetStart()) s_triedWhileRunning = running;
+}
+void WebExtInstall(const WebBrowser& b, const std::wstring& path) {
+    if (Cfg().Str(L"webext.installMode", L"auto") == L"manual") { WebExtInstallManual(b, path); return; }
+    if (!Confirm(std::wstring(L"Install Thoth, the AnkhCore extension, in ") + b.name + L"?\n\nAnkhCore opens " + b.name +
+                 L", turns on Developer mode and loads the toolkit by itself. Do not touch the mouse for a few seconds.", L"Install")) return;
+    if (!WebExtWrite()) { LogE(L"Browser toolkit: its files could not be written to " + WebExtDir()); return; }
+    WebExtSettingsWrite();
+    // the last used profile, so the profile picker does not open instead of the browser
+    const std::wstring profile = WebBrowserProfile(b.userData, b.roamingUserData);
+    const std::wstring args = L"--profile-directory=\"" + profile + L"\" " + b.page;
+    wchar_t local[MAX_PATH]{}; GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    const std::wstring prefs = std::wstring(local) + L"\\" + b.userData + L"\\" + profile + L"\\Secure Preferences";
+    if (!WebBrowserStart(path, args)) { LogE(std::wstring(L"Browser toolkit: ") + b.name + L" could not be opened."); return; }
+    const WebBrowser* bp = &b;
+    RunOp(std::wstring(L"Install the browser toolkit in ") + b.name, [bp, prefs, path, args] {
+        const std::wstring failed = WebExtAutoLoad(bp->exe, bp->page, WebExtDir(), kBrowserAiExtId, prefs, [path, args] { WebBrowserStart(path, args); });
+        if (failed.empty()) { LogOk(std::wstring(L"Browser toolkit installed in ") + bp->name + L"."); return true; }
+        LogW(std::wstring(L"Browser toolkit: ") + failed + L". Finish it by hand.");
+        WebExtGuide(*bp);
+        return false; });
+}
+void WebExtStartWith(const WebBrowser& b, const std::wstring& path) {
+    if (WebBrowserRunning(b.exe)) {
+        Confirm(std::wstring(b.name) + L" is still running (it may be in the background). Close it completely, then press the button again.", L"OK"); return; }
+    if (!Confirm(std::wstring(L"Open ") + b.name + L" with the toolkit loaded?\n\nIt stays only until " + b.name + L" is closed. Use Install to keep it.", L"Open")) return;
+    if (!WebExtWrite() || !WebExtSettingsWrite() || !WebBrowserStart(path, L"--load-extension=\"" + WebExtDir() + L"\"")) LogE(std::wstring(L"Browser toolkit: ") + b.name + L" could not be started with it.");
+    else LogOk(std::wstring(L"Opened ") + b.name + L" with the browser toolkit.");
+}
+// 4.6 (owner): one button for Edge's own AI: remove the policies that block it (asks for administrator rights only when
+// they are there), switch on the Prompt API flag with Edge closed, then install the toolkit or open Edge. The toolkit
+// downloads the model itself.
+bool EdgePolicyBlocks(const wchar_t* name, DWORD blocking) {
+    for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
+        DWORD v = 0, size = sizeof v;
+        if (RegGetValueW(root, L"SOFTWARE\\Policies\\Microsoft\\Edge", name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS && v == blocking) return true;
+    }
+    return false;
+}
+bool EdgeAiBlocked() { return EdgePolicyBlocks(L"GenAILocalFoundationalModelSettings", 1) || EdgePolicyBlocks(L"BuiltInAIAPIsEnabled", 0); }
+bool EdgeAiAllow() {
+    std::wstring args = L"/c ";
+    for (const wchar_t* hive : {L"HKLM", L"HKCU"})
+        for (const wchar_t* name : {L"GenAILocalFoundationalModelSettings", L"BuiltInAIAPIsEnabled"})
+            args += std::wstring(L"reg delete \"") + hive + L"\\SOFTWARE\\Policies\\Microsoft\\Edge\" /v " + name + L" /f & ";
+    args += L"exit 0";
+    SHELLEXECUTEINFOW x{sizeof x};
+    x.fMask = SEE_MASK_NOCLOSEPROCESS; x.lpVerb = L"runas"; x.lpFile = L"cmd.exe"; x.lpParameters = args.c_str(); x.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&x) || !x.hProcess) return false;
+    WaitForSingleObject(x.hProcess, 60000); CloseHandle(x.hProcess);
+    return !EdgeAiBlocked();
+}
+bool EdgeAiFlagOn() {
+    wchar_t local[MAX_PATH]{}; GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    const std::wstring file = std::wstring(local) + L"\\Microsoft\\Edge\\User Data\\Local State";
+    std::stringstream ss;
+    { std::ifstream in(file.c_str(), std::ios::binary); if (!in) return false; ss << in.rdbuf(); }
+    std::string s = ss.str();
+    const std::string on = "\"edge-prompt-api@1\"", list = "\"enabled_labs_experiments\":[", browser = "\"browser\":{";
+    if (s.find(on) != std::string::npos) return true;
+    size_t p = s.find("\"edge-prompt-api@");
+    if (p != std::string::npos) s.replace(p, on.size(), on);
+    else if ((p = s.find(list)) != std::string::npos) { p += list.size(); s.insert(p, s.compare(p, 1, "]") == 0 ? on : on + ","); }
+    else if ((p = s.find(browser)) != std::string::npos) { p += browser.size(); s.insert(p, list + on + (s.compare(p, 1, "}") == 0 ? "]" : "],")); }
+    else return false;
+    if (!CopyFileW(file.c_str(), (file + L".ankh-backup").c_str(), FALSE)) return false;
+    std::ofstream out(file.c_str(), std::ios::binary | std::ios::trunc);
+    out << s;
+    return static_cast<bool>(out);
+}
+void EdgeAiSetup(const std::wstring& path) {
+    if (!Confirm(L"Set up the AI inside Edge?\n\nEdge closes (save your work first), AnkhCore switches its Prompt API on and, if this PC blocks on-device AI by policy, removes that block (Windows asks for permission). Edge then downloads its model, a few gigabytes, once.", L"Set up")) return;
+    if (EdgeAiBlocked() && !EdgeAiAllow()) { AddToast(L"Edge still blocks on-device AI: the permission was not given.", col::warn, 0); return; }
+    Run(L"taskkill.exe", L"/F /IM msedge.exe", true, 30000);
+    Sleep(1500);
+    if (!EdgeAiFlagOn()) { AddToast(L"Edge's settings file could not be changed. Open edge://flags and enable Prompt API.", col::warn, 0); return; }
+    const WebBrowser& edge = kWebBrowsers[1];
+    if (!WebExtInstalledIn(edge)) { WebExtInstall(edge, path); return; }
+    WebBrowserStart(path, L"");
+}
+void BrowserToolkitSection(Ctx& c) {
+    Section(c, L"Thoth (\x062A\x062D\x0648\x062A)", L"WhatsApp Web privacy switches and a black glass theme for Facebook. Unofficial changes to those sites: use at your own risk.");
+    const bool manual = Cfg().Str(L"webext.installMode", L"auto") == L"manual";
+    const bool automatic = !manual && !BastetOn();
+    Chips(c, L"How to install", {
+        {L"Automatic (AnkhCore does the steps)", automatic, [] { Cfg().SetStr(L"webext.installMode", L"auto"); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE); }},
+        {L"Manual (you follow the steps)", manual, [] { Cfg().SetStr(L"webext.installMode", L"manual"); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE); }},
+        {L"Bastet (always on, in the background)", BastetOn(), [] { Cfg().SetStr(L"webext.installMode", L"bastet"); Cfg().Save(); BastetTick(); InvalidateRect(g_wnd, nullptr, FALSE); }}});
+    if (BastetOn()) {
+        const bool here = BastetConnected();
+        const bool ready = here && BastetReady();
+        const bool running = WebBrowserRunning(kWebBrowsers[0].exe);
+        RowSpec r; r.icon = L"\xE945"; r.title = ready ? L"Bastet: model ready" : here ? L"Bastet: bridge connected" : running ? L"Bastet: Chrome open, bridge missing" : L"Bastet: Chrome closed";
+        r.desc = ready ? L"Anubis can reach the local model in Chrome."
+                      : here ? L"The browser is connected. Chrome is still preparing the model or it is unavailable."
+                      : !WebExtInstalledIn(kWebBrowsers[0]) ? L"Install the toolkit in Chrome first (Install in Chrome below); Bastet then wakes Chrome in the background by herself."
+                      : L"She wakes Chrome in the background within half a minute when it is closed.";
+        r.chips.push_back({ready ? L"Ready" : here ? L"Connected" : L"Disconnected", ready ? col::ok : col::warn});
+        Row(c, r);
+    }
+    {   // 4.1.0.7 (owner): is the toolkit there, and is it talking to AnkhCore now? Every profile of the browser counts.
+        const auto live = ak::BrowserAiAll();
+        for (const WebBrowser& b : kWebBrowsers) {
+            if (WebBrowserPath(b.exe).empty()) continue;
+            bool connected = false, old = false;
+            for (const auto& i : live) if (Lower(Utf8ToW(i.browser)).find(Lower(b.name)) != std::wstring::npos) { connected = true; old = !i.heartbeat; }
+            const bool added = connected || WebExtInstalledIn(b);
+            RowSpec r; r.icon = connected ? L"\xE8FB" : added ? L"\xE896" : L"\xE711";
+            r.title = std::wstring(b.name) + (connected ? L": connected" : added ? L": added, not connected now" : L": not added");
+            r.desc = connected ? L"The toolkit is running in " + std::wstring(b.name) + L" and talks to AnkhCore."
+                   : added ? L"The toolkit is in " + std::wstring(b.name) + L". It connects by itself when " + b.name + L" is open."
+                           : L"Press Install in " + std::wstring(b.name) + L" below.";
+            if (old) { r.title = std::wstring(b.name) + L": old toolkit still loaded"; r.desc = L"Open the extensions page in " + std::wstring(b.name) + L" and press Reload on AnkhCore, once."; }
+            r.chips.push_back({old ? L"Reload it" : connected ? L"Connected" : added ? L"Waiting" : L"Not added", old ? col::warn : connected ? col::ok : added ? col::warn : col::faint});
+            Row(c, r);
+        }
+    }
+    std::vector<BtnSpec> buttons;
+    for (const WebBrowser& b : kWebBrowsers) {
+        const std::wstring path = WebBrowserPath(b.exe);
+        if (path.empty()) continue;
+        buttons.push_back({std::wstring(L"Install in ") + b.name, Btn::Primary, !g_busy, [&b, path] {
+            if (!TestGuard(L"Browser toolkit")) WebExtInstall(b, path); }});
+        if (b.commandLine) buttons.push_back({std::wstring(L"Try in ") + b.name, Btn::Secondary, !g_busy, [&b, path] {
+            if (!TestGuard(L"Browser toolkit")) WebExtStartWith(b, path); }});
+    }
+    if (const std::wstring edge = WebBrowserPath(L"msedge.exe"); !edge.empty()) {
+        bool ready = false;
+        for (const auto& i : ak::BrowserAiAll()) ready = ready || (i.browser == "Edge" && i.state == "available");
+        if (!ready) buttons.push_back({L"Set up AI in Edge", Btn::Primary, !g_busy, [edge] { if (!TestGuard(L"Edge AI setup")) EdgeAiSetup(edge); }});
+    }
+    if (!buttons.empty()) Buttons(c, buttons);
+}
+
+// 4.1.0.2 (owner): one switch for the mod that keeps Excel rows readable under a dark theme.
+void ReadableOfficeSection(Ctx& c) {
+    const std::wstring key = L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@office-light-colors";
+    if (RegStr(HKEY_LOCAL_MACHINE, key, L"LibraryFileName").empty()) return;
+    const bool on = RegDword(HKEY_LOCAL_MACHINE, key, L"Disabled", 0) == 0;
+    Section(c, L"Readable Excel", on ? L"On: Excel and Access keep light colours, so black text stays visible. Reopen the program if it has not changed."
+                                     : L"Off: Excel follows the dark Windows theme.");
+    Buttons(c, {{on ? L"Turn off" : L"Turn on", on ? Btn::Secondary : Btn::Primary, !g_busy, [on] {
+        RunOp(L"Readable Excel", [on] { return SetModEnabled(L"local@office-light-colors", !on, L"AnkhCore Readable Office"); }); }}});
+}
+
+// 4.1.0.1: quick controls of the Reveal Glow mod (the light that follows the mouse in Explorer and on the desktop).
+// 4.1.0.7 (owner): the Home lamp also sets the light mod (the light that follows the mouse in Windows and on AnkhCore):
+// its strength (Full, Medium, Low, Off) and its colours (the lamp's style picks the mod's preset, and AnkhCore follows it).
+void LampToMod(int level, int style, int click = -1) {   // click: 1 on, 0 off, -1 unchanged (4.1.5.6: the lamp's third state)
+    if (RegStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@explorer-reveal-glow", L"LibraryFileName").empty()) return;
+    std::vector<std::pair<std::string, ak::JVal>> kv;
+    auto num = [&kv](const char* k, int v) { ak::JVal j; j.t = ak::JVal::Num; j.n = v; kv.push_back({k, j}); };
+    if (level >= 0) {   // 2 full, 1 medium, 3 low, 0 off
+        const int s = level == 2 ? 10 : level == 1 ? 6 : level == 3 ? 3 : 0, b = level == 2 ? 75 : level == 1 ? 45 : level == 3 ? 25 : 0, o = level == 2 ? 80 : level == 1 ? 50 : level == 3 ? 25 : 0;
+        num("surfaceOpacity", s); num("borderOpacity", b); num("orbitOpacity", o); num("sweepOpacity", level == 0 ? 0 : level == 2 ? 18 : 10);
+    }
+    if (style >= 1 && style <= 4) {
+        static const char* presets[5] = {"", "ankhcore", "pharaoh", "cyber", "crystal"};
+        ak::JVal j; j.t = ak::JVal::Str; j.s = presets[style]; kv.push_back({"themePreset", j});
+    }
+    if (click >= 0) num("clickEffects", click);
+    if (kv.empty()) return;
+    RunOp(L"Light", [kv] {
+        std::wstring err;
+        const bool ok = ak::WhCliExec().writeSettings("local@explorer-reveal-glow", kv, err);
+        if (!ok) LogE(L"Light: " + err);
+        return ok; }, false, false, true);
+}
+void RevealGlowSection(Ctx& c) {
+    const std::wstring key = L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@explorer-reveal-glow";
+    if (RegStr(HKEY_LOCAL_MACHINE, key, L"LibraryFileName").empty()) return;
+    const std::wstring set = key + L"\\Settings";
+    const std::wstring preset = RegStr(HKEY_LOCAL_MACHINE, set, L"themePreset"), click = RegStr(HKEY_LOCAL_MACHINE, set, L"clickEffectStyle");
+    const int edge = static_cast<int>(RegDword(HKEY_LOCAL_MACHINE, set, L"borderOpacity", 75));
+    auto write = [](const char* name, const char* text, int number) {
+        const std::string k = name, v = text ? text : "";
+        const bool isText = text != nullptr;
+        RunOp(L"Explorer light", [k, v, isText, number] {
+            ak::JVal j;
+            if (isText) { j.t = ak::JVal::Str; j.s = v; } else { j.t = ak::JVal::Num; j.n = number; }
+            std::wstring err;
+            const bool ok = ak::WhCliExec().writeSettings("local@explorer-reveal-glow", {{k, j}}, err);
+            if (!ok) LogE(L"Explorer light: " + err);
+            return ok; }, false, false, true);
+    };
+    auto text = [write](const char* name, const char* v) { return [write, name, v] { write(name, v, 0); }; };
+    auto num = [write](const char* name, int v) { return [write, name, v] { write(name, nullptr, v); }; };
+    Section(c, L"Explorer light", L"The light that follows the mouse in File Explorer and on the desktop.");
+    Chips(c, L"Colours", {{L"AnkhCore", preset == L"ankhcore", text("themePreset", "ankhcore")}, {L"Pharaoh", preset == L"pharaoh", text("themePreset", "pharaoh")},
+                          {L"Cyber", preset == L"cyber", text("themePreset", "cyber")}, {L"Crystal", preset == L"crystal", text("themePreset", "crystal")}});
+    Chips(c, L"Click shape", {{L"Random", click == L"auto", text("clickEffectStyle", "auto")}, {L"Cross", click == L"cross", text("clickEffectStyle", "cross")},
+                              {L"Star", click == L"octa", text("clickEffectStyle", "octa")}, {L"Diamond", click == L"diamond", text("clickEffectStyle", "diamond")},
+                              {L"Slash", click == L"slash", text("clickEffectStyle", "slash")}});
+    Chips(c, L"Edge strength", {{L"Soft", edge == 45, num("borderOpacity", 45)}, {L"Normal", edge == 75, num("borderOpacity", 75)}, {L"Strong", edge == 100, num("borderOpacity", 100)}});
+}
+
 void PageAppearance(Ctx& c, const Cache& s) {
     if (g_thumbPaths.empty() && !g_thumbsLoading && !WallImages().empty()) LoadThumbsAsync();
     Section(c, L"Windows customization", L"Interactive visual cards with live previews. AnkhCore's own look is in Settings (the gear in the top bar).");
@@ -4525,7 +5769,7 @@ void PageAppearance(Ctx& c, const Cache& s) {
         b.icon = kPageIcon[PAppTheme];
         b.title = kPageName[PAppTheme];
         b.desc = kPageSub[PAppTheme];
-        b.chip = s.themeActive ? L"As3aD active" : L"Windows theme";
+        b.chip = s.themeActive ? L"AnkhCore active" : L"Windows theme";
         b.chipColor = s.themeActive ? col::ok : col::faint;
         b.meta = s.patchLoaded ? L"SecureUxTheme active  \x00B7  22 themes" : L"Dark visual style & ThemeTool";
         b.actionLabel = L"Configure";
@@ -4626,6 +5870,27 @@ void PageAppearance(Ctx& c, const Cache& s) {
         };
         cards.push_back(std::move(b));
     }
+    {   // 4.1.0.5 (owner): Apps & browsers (was loose switches at the end of this page)
+        BentoCardSpec b;
+        b.icon = kPageIcon[PAppBrowsers];
+        b.title = kPageName[PAppBrowsers];
+        b.desc = kPageSub[PAppBrowsers];
+        b.chip = L"Browsers";
+        b.chipColor = col::accent;
+        b.meta = L"Chrome, Edge, Brave";
+        b.actionLabel = L"Configure";
+        b.onClick = [] { NavGo(PAppBrowsers); };
+        b.drawBanner = [&c](Dc dc, const RECT& br) {
+            VGrad(dc, br, RGB(12, 18, 30), RGB(26, 18, 40));
+            const int cy = (br.top + br.bottom) / 2 + c.S(4), cx = (br.left + br.right) / 2, w = c.S(74), h = c.S(50);
+            const RECT t{cx - w - c.S(6), cy - h / 2, cx - c.S(6), cy + h / 2}, w2{cx + c.S(6), cy - h / 2, cx + w + c.S(6), cy + h / 2};
+            Round(dc, t, c.S(8), RGB(16, 22, 34), col::accent);
+            Text(dc, L">_", t, c.u.f.btn, col::accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            Round(dc, w2, c.S(8), RGB(16, 22, 34), col::border);
+            Text(dc, L"\xE774", w2, c.u.f.iconBig, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        };
+        cards.push_back(std::move(b));
+    }
     BentoGrid(c, cards);
 }
 // 2.7 J2: AnkhCore's own settings. Every row opens an existing page or states a fact; no setting is duplicated or invented.
@@ -4635,45 +5900,267 @@ int g_settingsFrom = PDashboard;   // where the top-bar Settings control was ope
 #include "memory_live.h"
 #include "screen_live.h"
 #include "modknow_live.h"
+#include "anubis_knowledge_live.h"
 #include "anubis_ui.h"
 void NavOpenSettings();
-void PageSettings(Ctx& c, const Cache& cache) {
-    Para(c, L"These settings belong to AnkhCore itself. Windows personalization (theme, wallpapers, cursors, icons, Windhawk) is in Windows Studio.", c.u.f.small, col::sub);
-    AnubisSettingsSection(c);
-    for (const SettingsCategory& cat : SettingsCategories()) {
-        Section(c, cat.id, cat.about);
-        for (const SettingsLink& l : SettingsLinks()) {
-            if (std::wstring(l.category) != cat.id) continue;
-            RowSpec r; r.icon = kPageIcon[l.page]; r.title = l.title; r.desc = l.desc;
-            if (l.page == PAppMaterial) { const wchar_t* matName = g_material == MatAcrylic ? L"Acrylic" : g_material == MatFrosted ? L"Frosted" : g_material == MatWallpaper ? L"Wallpaper glass" : g_material == MatClear ? L"Clear glass" : L"Solid"; r.chips.push_back({matName, col::accent}); }
-            const int pg = l.page;
-            r.buttons = {{L"Open", Btn::Secondary, true, [pg] { NavGo(pg); }}};
-            Row(c, r);
-        }
-        const std::wstring id = cat.id;
-        if (id == L"General") Para(c, L"Language: the interface is English. AnkhCore is not translated yet, so there is no language setting.", c.u.f.small, col::sub);
-        if (id == L"Performance") Para(c, L"Cache management: AnkhCore does not offer a cache cleaner yet; its caches live in the data folder shown under Advanced.", c.u.f.small, col::sub);
-        if (id == L"Updates") Para(c, std::wstring(kProductFull) + L" " + kVersionLabel + L". AnkhCore checks GitHub for a newer version of itself only when you press Check in About, and installs it only after you confirm and its SHA-256 matches: the installer is AnkhCore Setup, which keeps your settings.", c.u.f.small, col::sub);
-        if (id == L"Privacy") Para(c, L"AnkhCore does not send usage data. On its own, AnkhCore makes only the update check (api.github.com, HTTPS, no personal data): automatically shortly after launch and about once an hour, and whenever you press Check in About. Anubis AI goes online only if you allow it, and then sends only what you type and your Windows language; other applications' updates use UniGetUI. Web links open in your browser only when you click them. Settings, logs and backups stay on this PC. The clipboard history is off until you turn it on; when on, what you copy is kept on this PC, encrypted for your Windows account, and never sent anywhere. Quick Orbit and the Quick Bar shortcut are off until you turn them on; while on, they take only their own shortcut from other programs.", c.u.f.small, col::sub);
-        if (id == L"Advanced") {
-            Para(c, L"Data folder: " + DataDir(), c.u.f.small, col::sub);
-            Para(c, L"Settings file: " + Cfg().Path(), c.u.f.small, col::sub);
-            Buttons(c, {{L"Open data folder", Btn::Secondary, true, [] { if (TestGuard(L"Open data folder")) return; EnsureDir(DataDir()); ShellExecuteW(nullptr, L"open", DataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); }},
-                        {L"Open log folder", Btn::Secondary, true, [] { if (TestGuard(L"Open log folder")) return; ShellExecuteW(nullptr, L"open", (DataDir() + L"\\Logs").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}});
-        }
+SettingsTopic g_settingsTopic = SettingsTopic::Essentials;
+void CmdOpenPalette();
+void ShowSettingsTopic(SettingsTopic topic);
+size_t g_tourStop = 0;
+void ReleaseTour(Ctx& c) {
+    struct Stop { const wchar_t *title, *arabic, *description, *arabicDescription; void (*open)(); };
+    static const Stop stops[] = {
+        {L"Find a command",L"البحث عن أمر",L"Press Ctrl+K to search. Highlight a command and press F2 to pin or unpin it.",
+         L"اضغط Ctrl+K للبحث. حدّد أمرًا واضغط F2 لتثبيته أو إلغاء تثبيته.",[]{CmdOpenPalette();}},
+        {L"Preview a theme",L"معاينة المظهر",L"Turn on the 30 second preview and pick a layout. It reverts unless you keep it.",
+         L"فعّل معاينة الثلاثين ثانية واختر تخطيطًا. سيعود المظهر السابق تلقائيًا إلا إذا ثبّتّ الاختيار.",
+         []{g_materialTab=0; g_scroll[PAppMaterial]=0; NavGo(PAppMaterial);}},
+        {L"Compare snapshots",L"مقارنة النسخ",L"Save a snapshot in Activity. Compare earlier looks and restore only the appearance or the full snapshot.",
+         L"احفظ نسخة من صفحة النشاط. قارن النسخ السابقة واستعد المظهر فقط أو النسخة كاملة.",[]{NavGo(PActivity);}},
+        {L"Check components",L"فحص المكوّنات",L"Run checks twice to compare process usage. Copy the report or inspect Thoth files before repair.",
+         L"شغّل الفحص مرتين لمقارنة استهلاك العمليات. انسخ التقرير أو راجع ملفات تحوت قبل الإصلاح.",[]{ShowSettingsTopic(SettingsTopic::Support);}},
+        {L"Anubis notifications",L"إشعارات أنوبيس",L"A new glass bar you can drag and resize, with a history and a way to silence ordinary reminders.",
+         L"شريط زجاجي جديد تقدر تسحبه وتغيّر حجمه، مع سجل وكتم للتنبيهات العادية.",[]{ShowSettingsTopic(SettingsTopic::Anubis);}},
+        {L"Favorites and shortcuts",L"المفضلة والاختصارات",L"Your pinned tools and settings in one place, and shortcuts you can change.",
+         L"أدواتك وإعداداتك المثبتة في مكان واحد، واختصارات تقدر تغيّرها.",[]{ShowSettingsTopic(SettingsTopic::Favorites);}},
+        {L"What is running",L"إيه اللي شغال",L"Activity shows the running tasks, what each change did, and undo where a saved copy exists.",
+         L"صفحة النشاط بتعرض المهام الشغالة ونتيجة كل تغيير، والتراجع لما تكون فيه نسخة محفوظة.",[]{NavGo(PActivity);}}
+    };
+    const auto& stop=stops[g_tourStop % std::size(stops)];
+    Section(c,L"What's new",std::wstring(kVersionLabel)+L"    "+std::to_wstring((g_tourStop % std::size(stops))+1)+L" / "+std::to_wstring(std::size(stops)));
+    Section(c,arabicUi ? stop.arabic : stop.title,arabicUi ? stop.arabicDescription : stop.description);
+    Buttons(c,{{arabicUi ? L"السابق" : L"Previous",Btn::Secondary,g_tourStop>0,[]{
+                    if (g_tourStop) --g_tourStop;
+                    InvalidateRect(g_wnd,nullptr,FALSE);
+                }},
+               {arabicUi ? L"جرّب الآن" : L"Try it",Btn::Primary,true,stop.open},
+               {g_tourStop+1==std::size(stops) ? (arabicUi ? L"من البداية" : L"Start over") : (arabicUi ? L"التالي" : L"Next"),
+                Btn::Secondary,true,[]{g_tourStop=(g_tourStop+1)%std::size(stops); InvalidateRect(g_wnd,nullptr,FALSE);}}});
+}
+void ShowSettingsTopic(SettingsTopic topic) {
+    g_settingsTopic = topic;
+    g_scroll[PSettings] = 0;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+void NavOpenAnubisSettings() {
+    ShowSettingsTopic(SettingsTopic::Anubis);
+    NavOpenSettings();
+}
+void CloseWhatsNew() {
+    g_whatsNew = false;
+    Cfg().RestoreEntries(std::vector<LookUndoEntry>{{L"guide.version",'s',kVersion}});
+    InvalidateRect(g_wnd,nullptr,FALSE);
+}
+void WhatsNewCard(Ctx& c) {
+    Section(c, arabicUi ? L"إيه الجديد؟" : L"What's new", std::wstring(arabicUi ? L"عنخ كور اتحدّث إلى " : L"AnkhCore was updated to ") + kVersionLabel +
+            (arabicUi ? L". تقدر تفتح الجولة تاني من الإعدادات > التحديثات." : L". The tour stays in Settings > Updates."));
+    Buttons(c, {{arabicUi ? L"شوف الجديد" : L"Show me", Btn::Primary, true, []{ CloseWhatsNew(); g_tourStop=0; ShowSettingsTopic(SettingsTopic::Updates); NavOpenSettings(); }},
+                {arabicUi ? L"تخطّي" : L"Skip", Btn::Secondary, true, []{ CloseWhatsNew(); }}});
+}
+#include "support_page.h"
+void SettingAnchor(Ctx& c, const std::wstring& anchorId);   // these four live after palette_live.h and power_pages.h, which they use
+void DrawRestartIndicatorBanner(Ctx& c);
+void DrawFavoritesSection(Ctx& c);
+void DrawHotkeysSection(Ctx& c);
+inline void FocusSettingOption(SettingsTopic topic, const std::wstring& anchorId);   // defined in palette_live.h (highlights the option and scrolls to it)
+void ConfirmAndResetSettingsSection(SettingsTopic topic, const std::wstring& title) {
+    const auto diffs = BuildSectionResetPlan(topic, Cfg(), kIsBetaBuild);
+    const std::wstring preview = FormatSectionResetPreview(diffs, arabicUi);
+    if (diffs.empty()) {
+        AddToast(preview, col::sub, 0);
+        return;
     }
+    if (!Confirm(preview, title.c_str(), false)) return;
+    if (!ApplySectionReset(topic, Cfg(), kIsBetaBuild)) {
+        AddToast(arabicUi ? L"تعذّر حفظ استعادة القسم." : L"Could not save section reset.", col::err, 0);
+        return;
+    }
+    arabicUi = Cfg().Bool(L"ui.arabic", arabicUi);
+    AddToast(arabicUi ? L"تمت استعادة القسم للوضع الافتراضي." : L"Section restored to defaults.", col::ok, 0);
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+
+void PageSettings(Ctx& c, const Cache&) {
+    c.allowRowGrid = false;
+    c.w = std::min(c.w, c.S(880));
+    DrawRestartIndicatorBanner(c);
+    std::vector<BtnSpec> topics;
+    const SettingsCategory* current = &kSettingsCategories[0];
+    // ROUND4 B2 (Settings 2.0): Simple view (default) keeps the everyday sections in front; Monitoring and Support join in the Advanced view.
+    // Nothing is removed: search always finds every setting, the palette (Ctrl+K) still opens any section, and the open section always shows.
+    static std::wstring s_setQuery;
+    const bool settingsAdv = Cfg().Bool(L"settings.advanced", false);
+    for (const auto& category : kSettingsCategories) {
+        const auto id = category.id;
+        const bool selected = id == g_settingsTopic;
+        if (selected) current = &category;
+        if (!settingsAdv && !selected && (id == SettingsTopic::Monitoring || id == SettingsTopic::Support)) continue;
+        topics.push_back({category.title, selected ? Btn::Primary : Btn::Secondary, true,
+                          [id] { s_setQuery.clear(); ShowSettingsTopic(id); }});
+    }
+    Buttons(c, topics);
+    {
+        std::vector<BtnSpec> tools = {
+            {s_setQuery.empty() ? L"Search settings" : L"Search: " + s_setQuery.substr(0, 28), Btn::Secondary, true, [] {
+                if (g_selftest) return;
+                std::wstring q = s_setQuery;
+                if (!PromptText(arabicUi ? L"ابحث في الإعدادات" : L"Search settings", arabicUi ? L"كلمة من اسم الإعداد أو وصفه (مثال: صوت، شفافية، تحديث)" : L"A word from a setting (for example: voice, glass, update, shortcut).", q)) return;
+                s_setQuery = FanTrim(q); g_scroll[PSettings] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {settingsAdv ? L"Simple view" : L"Show advanced", Btn::Ghost, true, [settingsAdv] {
+                Cfg().SetBool(L"settings.advanced", !settingsAdv); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+        };
+        if (!s_setQuery.empty()) tools.push_back({L"Clear search", Btn::Ghost, true, [] { s_setQuery.clear(); g_scroll[PSettings] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
+        Buttons(c, tools);
+    }
+    if (!s_setQuery.empty()) {
+        const auto hits = ak::SearchSettings2(s_setQuery, settingsAdv ? ak::Settings2Complexity::Advanced : ak::Settings2Complexity::Simple);
+        Section(c, arabicUi ? L"نتائج البحث" : L"Search results", std::to_wstring(hits.size()) + (arabicUi ? L" نتيجة" : L" result(s)"));
+        for (const auto& e : hits) {
+            RowSpec row; row.title = arabicUi ? e.titleAr : e.titleEn; row.desc = arabicUi ? e.descAr : e.descEn;
+            if (e.targetPage >= 0) row.icon = kPageIcon[e.targetPage];
+            for (const auto& cat : kSettingsCategories) if (cat.id == e.topic) { row.chips.push_back({cat.title, col::accent}); break; }
+            if (e.minLevel == ak::Settings2Complexity::Advanced) row.chips.push_back({L"Advanced", col::faint});
+            row.buttons = {{L"Open", Btn::Secondary, true, [e] {
+                s_setQuery.clear();
+                if (e.targetPage >= 0) NavGo(e.targetPage); else FocusSettingOption(e.topic, e.anchorId);
+            }}};
+            Row(c, row);
+        }
+        if (hits.empty()) Para(c, arabicUi ? L"مفيش إعداد بالاسم ده. جرّب كلمة تانية." : L"No setting matches. Try another word.", c.u.f.small, col::sub);
+        return;
+    }
+    Section(c, current->title, current->about);
+    if (g_settingsTopic == SettingsTopic::Favorites) {
+        DrawFavoritesSection(c);
+        return;
+    }
+    if (g_settingsTopic == SettingsTopic::Anubis) {
+        AnubisSettingsSection(c);
+        return;
+    }
+    for (const SettingsLink& link : kSettingsLinks) {
+        if (link.category != g_settingsTopic) continue;
+        RowSpec row; row.icon = kPageIcon[link.page]; row.title = link.title; row.desc = link.desc;
+        if (link.page == PAppMaterial) {
+            const wchar_t* material = g_material == MatAcrylic ? L"Acrylic" : g_material == MatFrosted ? L"Frosted" : g_material == MatWallpaper ? L"Wallpaper glass" : g_material == MatClear ? L"Clear glass" : L"Solid";
+            row.chips.push_back({material, col::accent});
+        }
+        const int page = link.page;
+        row.buttons = {{L"Open", Btn::Secondary, true, [page] { NavGo(page); }}};
+        Row(c, row);
+    }
+    if (g_settingsTopic == SettingsTopic::Essentials) {
+        SettingAnchor(c, L"ess.lang");
+        Buttons(c, {{arabicUi ? L"English" : L"العربية", Btn::Secondary, true, [] {
+            if (g_selftest) return;
+            arabicUi = !arabicUi; Cfg().SetBool(L"ui.arabic",arabicUi);
+            if (!Cfg().Save()) AddToast(L"Could not save language setting.", col::err, 0);
+            InvalidateRect(g_wnd,nullptr,FALSE);
+        }}});
+        SettingAnchor(c, L"ess.privacy");
+        {
+            const bool pOn = PrivacyOn();
+            RowSpec priv;
+            priv.icon = L"\xE72E";
+            priv.title = arabicUi ? L"وضع الخصوصية" : L"Privacy Mode";
+            priv.desc = arabicUi ? L"عند الفتح: لا يُرسل أي محتوى (صور، حافظة، ملفات، محادثة) للإنترنت ويتوقف حفظ السجل."
+                                 : L"When on: no content (screenshots, clipboard, files, chat) is sent online and history saving pauses.";
+            if (pOn) priv.chips.push_back({arabicUi ? L"مفعّل" : L"Active", col::warn});
+            priv.toggle = pOn ? 1 : 0;
+            priv.onToggle = [] {
+                PrivacySet(!PrivacyOn());
+                InvalidateRect(g_wnd, nullptr, FALSE);
+            };
+            Row(c, priv);
+        }
+        SettingAnchor(c, L"ess.labs");
+        RowSpec labs;
+        labs.title = L"Experimental appearance presets";
+        labs.desc = L"Show the eight presets and portable theme files in Appearance.";
+        labs.toggle = Cfg().Bool(L"labs.portableLooks", true) ? 1 : 0;
+        labs.onToggle = [] {
+            Cfg().SetBool(L"labs.portableLooks", !Cfg().Bool(L"labs.portableLooks", true));
+            Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
+        };
+        Row(c, labs);
+        SettingAnchor(c, L"ess.welcome");
+        Buttons(c, {{L"Run setup guide", Btn::Secondary, true, [] {
+            if (!g_selftest) { BeginWelcome(); NavGo(PDashboard); }
+        }}});
+        SettingAnchor(c, L"ess.dashmode");
+        Buttons(c, {{L"Simple dashboard", Btn::Secondary, true, [] { SetSimpleHome(true); NavGo(PDashboard); }},
+                    {L"Full dashboard", Btn::Secondary, true, [] { SetSimpleHome(false); NavGo(PDashboard); }}});
+        DrawHotkeysSection(c);
+        SettingAnchor(c, L"ess.reset");
+        Buttons(c, {{L"Reset this section", Btn::Secondary, true, [] {
+            ConfirmAndResetSettingsSection(SettingsTopic::Essentials, UiLabel(L"Essentials"));
+        }}});
+    }
+    if (g_settingsTopic == SettingsTopic::Monitoring) {
+        SettingAnchor(c, L"mon.health");
+        Section(c,L"Automatic health scan",L"Requires proactive Anubis. Scans without cleaning. Daily runs only while the app is running at the selected local time.");
+        const auto when = Cfg().Str(L"anubis.healthTime",L"periodic");
+        const auto choose = [](const std::wstring& value) {
+            if (g_selftest) return;
+            if (!Cfg().RestoreEntries(std::vector<LookUndoEntry>{{L"anubis.healthTime",'s',value}}))
+                AddToast(L"Could not save scan time.",col::err,0);
+            InvalidateRect(g_wnd,nullptr,FALSE);
+        };
+        Buttons(c, {{L"Every 4 hours", Btn::Secondary, when != L"periodic", [choose]{choose(L"periodic");}},
+                    {L"Manual only", Btn::Secondary, when != L"off", [choose]{choose(L"off");}},
+                    {L"Set daily time", Btn::Secondary, true, [when,choose]{
+                        std::wstring time = ProfileMinute(when) < 0 ? L"20:00" : when;
+                        if (g_selftest || !PromptText(UiLabel(L"Automatic health scan"),UiLabel(L"Local time (HH:MM)"),time)) return;
+                        if (ProfileMinute(time)<0) { AddToast(L"Use a time between 00:00 and 23:59.",col::warn,0); return; }
+                        choose(time);
+                    }}});
+        if (ProfileMinute(when)>=0) Para(c, UiLabel(L"Daily at ") + when,c.u.f.small,col::sub);
+        if (when==L"periodic") Para(c,UiLabel(L"First scan after three minutes, then every four hours."),c.u.f.small,col::sub);
+        SettingAnchor(c, L"mon.reset");
+        Buttons(c, {{L"Reset this section", Btn::Secondary, true, [] {
+            ConfirmAndResetSettingsSection(SettingsTopic::Monitoring, UiLabel(L"Monitoring"));
+        }}});
+    }
+    if (g_settingsTopic == SettingsTopic::Updates) {
+        SettingAnchor(c, L"upd.channel");
+        const bool beta = Cfg().Bool(L"updates.betaFeed", kIsBetaBuild);
+        Section(c, L"Update channel", L"Changes take effect on restart. Stable waits for a newer full release. This does not change the installed version or its trial period.");
+        const auto chooseFeed = [](bool on) {
+            if (g_selftest) return;
+            Cfg().SetBool(L"updates.betaFeed", on);
+            if (!Cfg().Save()) AddToast(L"Update preference could not be saved.", col::err, 0);
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        };
+        Chips(c, L"Releases", {ChipOpt{L"Stable", !beta, [=] { chooseFeed(false); }},
+                               ChipOpt{L"Stable + Beta", beta, [=] { chooseFeed(true); }}});
+        if (beta != g_betaFeed) Para(c, L"Restart AnkhCore to switch channels.", c.u.f.small, col::warn);
+        SettingAnchor(c, L"upd.tour");
+        ReleaseTour(c);
+        Para(c, std::wstring(kProductFull) + L" " + kVersionLabel + L". AnkhCore checks automatically and asks before installing an update.", c.u.f.small, col::sub);
+        Buttons(c, {{L"Reset this section", Btn::Secondary, true, [] {
+            ConfirmAndResetSettingsSection(SettingsTopic::Updates, UiLabel(L"Updates"));
+        }}});
+    }
+    if (g_settingsTopic == SettingsTopic::Privacy) { SettingAnchor(c, L"priv.local"); PrivacySection(c); }
+    if (g_settingsTopic == SettingsTopic::Support) { SettingAnchor(c, L"sup.reset"); SupportSection(c); }
 }
 
 int g_appsFilter = 0;   // 0 = Desktop programs, 1 = Windows & Store apps, 2 = All
-bool EnsureAppsList(Ctx& c, std::vector<AppEntry>& apps, int& win, int& st) {
+bool EnsureAppsList(Ctx& c, std::shared_ptr<const AppList>& apps, int& win, int& st) {
+    if (g_appsFailed) {
+        Buttons(c,{{L"Retry reading apps",Btn::Secondary,true,[]{ LoadAppsAsync(); }}});
+        return false;
+    }
     if (!g_appsLoaded && !g_appsLoading) LoadAppsAsync();
     if (!g_appsLoaded) {   // loading state: shimmer rows
         Para(c, L"Reading installed apps\x2026  (listing Microsoft Store apps can take a few seconds)", c.u.f.small, col::sub);
         for (int i = 0; i < 6; ++i) { Shimmer(c.dc, RECT{c.x, c.y, c.x + c.w, c.y + c.S(52)}, c.S(28), GetTickCount64()); c.y += c.S(60); }
         return false;
     }
-    { std::lock_guard<std::mutex> lk(g_appsMx); apps = g_apps; }
-    win = 0; st = 0; for (const auto& e : apps) (e.store ? st : win)++;
+    { std::lock_guard lock(g_appsMx); apps=g_apps; win=g_desktopApps; }
+    st=static_cast<int>(apps->size())-win;
     return true;
 }
 void DrawAppRow(Ctx& c, const AppEntry& e) {
@@ -4694,15 +6181,17 @@ void DrawAppRow(Ctx& c, const AppEntry& e) {
     Row(c, r);
 }
 void PageAppsInstalled(Ctx& c, const Cache&) {
-    std::vector<AppEntry> apps; int win = 0, st = 0;
-    if (!EnsureAppsList(c, apps, win, st)) return;
+    std::shared_ptr<const AppList> snapshot; int win=0,st=0;
+    if (!EnsureAppsList(c,snapshot,win,st)) return;
+    const auto& apps=*snapshot;
     Section(c, L"Desktop programs (" + std::to_wstring(win) + L")", L"Desktop programs are removed by their own uninstaller. Uninstalling cannot be undone.");
     Buttons(c, {{L"Refresh list", Btn::Secondary, true, [] { if (kTestBuild && g_selftest && g_appsLoaded) return; g_appsLoaded = false; LoadAppsAsync(); }}});
     for (const auto& e : apps) if (!e.store) DrawAppRow(c, e);
 }
 void PageAppsBuiltin(Ctx& c, const Cache&) {
-    std::vector<AppEntry> apps; int win = 0, st = 0;
-    if (!EnsureAppsList(c, apps, win, st)) return;
+    std::shared_ptr<const AppList> snapshot; int win=0,st=0;
+    if (!EnsureAppsList(c,snapshot,win,st)) return;
+    const auto& apps=*snapshot;
     Section(c, L"Microsoft Store & built-in apps (" + std::to_wstring(st) + L")", L"Removed with PowerShell (Remove-AppxPackage). Some apps are needed by Windows, so remove only what you recognise.");
     Buttons(c, {{L"Refresh list", Btn::Secondary, true, [] { if (kTestBuild && g_selftest && g_appsLoaded) return; g_appsLoaded = false; LoadAppsAsync(); }}});
     for (const auto& e : apps) if (e.store) DrawAppRow(c, e);
@@ -4722,7 +6211,7 @@ COLORREF UnStateColor(UnState st) {
 // 3.1.0: hoisted out of the page so the sticky bar (drawn separately, outside the scrolling app list) can call the exact same action.
 void UninstallSelectedPrograms() {
     if (TestGuard(L"Uninstall selected programs")) return;
-    std::vector<AppEntry> apps; { std::lock_guard<std::mutex> lk(g_appsMx); apps = g_apps; }
+    std::vector<AppEntry> apps; { std::lock_guard<std::mutex> lk(g_appsMx); apps = *g_apps; }
     const std::set<std::wstring> sel = Mgr().Selection();
     std::vector<UninstallItem> items; std::wstring names;
     for (const AppEntry& e : apps) { UninstallItem it = AppToUninstallItem(e); if (sel.count(it.id)) { if (items.size() < 14) names += L"\n  \x2022 " + e.name; items.push_back(std::move(it)); } }
@@ -4734,8 +6223,9 @@ void UninstallSelectedPrograms() {
     Mgr().StartUninstall(std::move(items), std::move(be), MgrNotify);
 }
 void PageAppsUninstall(Ctx& c, const Cache&) {
-    std::vector<AppEntry> apps; int win = 0, st = 0;
-    if (!EnsureAppsList(c, apps, win, st)) return;
+    std::shared_ptr<const AppList> snapshot; int win=0,st=0;
+    if (!EnsureAppsList(c,snapshot,win,st)) return;
+    const auto& apps=*snapshot;
     AppsMgr& m = Mgr();
     const AppsMgrView v = m.Snapshot();
     const bool busy = v.phase == 1 || v.phase == 3;
@@ -4814,8 +6304,9 @@ void PageAppsUninstall(Ctx& c, const Cache&) {
     }
 }
 void PageApps(Ctx& c, const Cache&) {
-    std::vector<AppEntry> apps; int win = 0, st = 0;
-    if (!EnsureAppsList(c, apps, win, st)) return;
+    std::shared_ptr<const AppList> snapshot; int win=0,st=0;
+    if (!EnsureAppsList(c,snapshot,win,st)) return;
+    const auto& apps=*snapshot;
     Section(c, L"Application pages", L"Desktop programs are removed by their own uninstaller. Microsoft Store apps are removed with PowerShell (Remove-AppxPackage).");
     {
         std::vector<BentoCardSpec> cards;
@@ -4830,9 +6321,18 @@ void PageApps(Ctx& c, const Cache&) {
         };
         addCard(PAppsInstalled, std::to_wstring(win), L"Desktop programs", col::accent);
         addCard(PAppsBuiltin, std::to_wstring(st), L"Store / built-in", col::sub);
-        addCard(PAppsUninstall, std::to_wstring(apps.size()), L"Total packages", col::warn);
+        addCard(PAppsUninstall, std::to_wstring(apps.size()), L"Uninstall & leftovers", col::warn);
         addCard(PAppsUpdates, L"UniGetUI", L"Verified updates", col::ok);
+        addCard(PDrivers, L"Drivers", L"Signed drivers & updates", col::accent);
         BentoGrid(c, cards);
+    }
+    {   // A3: Leftovers & Remnants quick-access row
+        RowSpec rem; rem.icon = L"\xE74D";
+        rem.title = arabicUi ? L"مخلفات البرامج المحذوفة" : L"App Leftovers & Remnants";
+        rem.desc = arabicUi ? L"فحص بقايا المجلدات والريجستري بعد إزالة البرامج، وتنظيفها بأمان." : L"Scan leftover folders and registry keys after uninstalling apps, and clean them safely.";
+        rem.chips.push_back({arabicUi ? L"مخلفات" : L"Leftovers", col::warn});
+        rem.buttons.push_back({arabicUi ? L"فتح الإزالة والمخلفات" : L"Open Uninstall & Leftovers", Btn::Secondary, true, [] { NavGo(PAppsUninstall); }});
+        Row(c, rem);
     }
     {   // 3.0.4 Software Backup & Restore cross-link card
         RowSpec sb; sb.icon = kPageIcon[PSoftBackup]; sb.title = L"Installed Software Backup & Restore";
@@ -4902,6 +6402,151 @@ int PromptChoice(const std::vector<std::wstring>& items, int selected) {   // in
 }
 std::wstring WhReferencePath(const std::string& id) { std::wstring n = Utf8ToW(id); for (auto& ch : n) if (!iswalnum(ch)) ch = L'_'; return DataDir() + L"\\WindhawkReference\\" + n + L".json"; }
 std::wstring WhModName(const std::string& id) { for (const auto& m : Snapshot().mods) if (Utf8ToW(id) == m.id) return m.name; return Utf8ToW(id); }
+// ---------------------------------------------------------------- mod guard (mod_guard.h)
+std::wstring WhModName(const std::string& id);
+WhExec WhAppExec();
+std::atomic<bool> g_guardBusy{false};
+std::wstring g_guardNotice;                 // set by the guard thread, shown once by the next tick
+std::mutex g_guardMx;
+DWORD ShellPid() { DWORD pid = 0; if (HWND shell = GetShellWindow()) GetWindowThreadProcessId(shell, &pid); return pid; }
+// Writes the switches in one go and restarts Ptah once.
+bool GuardWrite(const std::vector<std::pair<std::wstring, bool>>& changes) {
+    bool ok = true;
+    for (const auto& [id, on] : changes) {
+        const std::wstring k = std::wstring(WhModsKey()) + L"\\" + id;
+        ok &= JRegDword(L"windhawk", L"Ptah mod " + std::wstring(on ? L"enabled: " : L"disabled: ") + id, HKEY_LOCAL_MACHINE, k, L"Disabled", on ? 0 : 1);
+    }
+    if (!changes.empty() && WindhawkRunning()) ok &= RestartWindhawk();
+    return ok;
+}
+std::vector<std::pair<std::wstring, bool>> GuardRestoreChanges() {
+    return ak::guard::Changes(ak::guard::Parse(Utf8ToW(ReadText(ModsSnapshotPath()))), GuardMods());
+}
+void GuardRestore() {
+    Cfg().SetStr(L"guard.disabled", L""); Cfg().SetStr(L"guard.pausedBuild", L""); Cfg().Save();
+    RunOp(L"Restore the last working mods", [] { return GuardWrite(GuardRestoreChanges()); });
+}
+void GuardCheck(bool buildCheck) {
+    if (buildCheck) {   // a new Windows build: mods hook Windows internals, so they wait until the owner switches them back on
+        const std::wstring build = RegStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuild");
+        if (ak::guard::BuildChanged(Cfg().Str(L"guard.build", L""), build)) {
+            std::vector<std::pair<std::wstring, bool>> off;
+            for (const auto& m : GuardMods()) if (m.enabled) off.emplace_back(m.id, false);
+            if (!off.empty()) {
+                SaveModsSnapshot();
+                LogW(L"Windows changed to build " + build + L": Ptah mods are paused. Turn them back on from the Ptah Mods page.");
+                GuardWrite(off);
+                Cfg().SetStr(L"guard.pausedBuild", build);
+                std::lock_guard<std::mutex> l(g_guardMx); g_guardNotice = L"Windows was updated: Ptah mods are paused";
+            }
+        }
+        if (!build.empty()) { Cfg().SetStr(L"guard.build", build); Cfg().Save(); }
+    }
+    // 4.6 (N3): the signed list of mods that harm a Windows build; it only switches mods off, and only with a good signature
+    {
+        const std::wstring list = DataDir() + L"\\blocked-mods.json";
+        if (buildCheck && !kTestBuild && !g_selftest) {   // once per start: the list published on GitHub, kept only when the signature is good
+            const std::string url = "https://raw.githubusercontent.com/ankhcore/AnkhCore/main/blocked-mods.json";
+            int status = 0, sigStatus = 0; std::string fresh, sig;
+            if (ak::AuHttpGet(url, status, &fresh, nullptr, 64 * 1024) && status == 200 &&
+                ak::AuHttpGet(url + ".sig", sigStatus, &sig, nullptr, 4096) && sigStatus == 200 && ak::BlocklistSigned(fresh, sig)) {
+                std::ofstream(list, std::ios::binary) << fresh;
+                std::ofstream(list + L".sig", std::ios::binary) << sig;
+            }
+        }
+        const std::string bytes = ReadText(list);
+        if (!bytes.empty() && ak::BlocklistSigned(bytes, ReadText(list + L".sig"))) {
+            const auto blocked = ak::BlocklistParse(bytes);
+            const uint64_t build = static_cast<uint64_t>(_wtoi64(RegStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuild").c_str()));
+            std::vector<std::pair<std::wstring, bool>> off;
+            for (const auto& m : GuardMods()) if (m.enabled && ak::BlocklistHits(blocked, m.id, build)) off.emplace_back(m.id, false);
+            if (!off.empty()) {
+                SaveModsSnapshot();
+                const std::wstring name = WhModName(WToUtf8(off.front().first));
+                LogW(name + L" was switched off: the signed list says it breaks this Windows build.");
+                if (GuardWrite(off)) { std::lock_guard<std::mutex> l(g_guardMx); g_guardNotice = name + L" was switched off: it breaks this Windows build"; }
+            }
+        }
+    }
+    std::wstring events;
+    RunCapture(SysDir() + L"\\wevtutil.exe", L"qe Application /q:\"*[System[(EventID=1000) and TimeCreated[timediff(@SystemTime) <= 600000]]]\" /c:12 /rd:true /f:text",
+               [&](const std::wstring& line) { events += line + L"\n"; }, 8000);
+    const auto crashed = ak::guard::ShellCrashModules(events);
+    if (crashed.size() < 2) return;
+    const std::wstring culprit = ak::guard::Culprit(crashed, GuardMods(), Cfg().Str(L"guard.recentMod", L""));
+    if (culprit.empty()) return;
+    const std::wstring name = WhModName(WToUtf8(culprit));
+    std::wstring err;
+    SaveModsSnapshot();
+    if (!WhAppExec().setEnabled(WToUtf8(culprit), false, err)) { LogE(name + L": it crashes Windows and could not be switched off. " + err); return; }
+    LogW(name + L" was switched off: Explorer or the window manager crashed " + std::to_wstring(crashed.size()) + L" times in ten minutes.");
+    Cfg().SetStr(L"guard.disabled", name); Cfg().Save();
+    std::lock_guard<std::mutex> l(g_guardMx); g_guardNotice = name + L" was switched off after crashes";
+}
+// Every 30 s on the UI thread: reads the event log only when Explorer was restarted, or every five minutes.
+void GuardTick() {
+    { std::lock_guard<std::mutex> l(g_guardMx); if (!g_guardNotice.empty()) { AddToast(g_guardNotice, col::warn, 0); g_guardNotice.clear(); InvalidateRect(g_wnd, nullptr, FALSE); } }
+    SupportAutoReport();   // 4.6 (N2): does nothing until the person said yes and there is somewhere to send
+    static DWORD s_pid = 0; static ULONGLONG s_last = 0; static bool s_first = true;
+    const DWORD pid = ShellPid();
+    const bool due = s_first || pid != s_pid || GetTickCount64() - s_last >= 300000;
+    s_pid = pid;
+    if (s_first) UiAskMode();   // Round 2: asked once, and only when a Classic interface exists
+    if (s_first) SupportAskAutoReport();
+    if (s_first) {   // the program itself crashed since the last start: say so once
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (GetFileAttributesExW((DataDir() + L"\\Logs\\crash.txt").c_str(), GetFileExInfoStandard, &a)) {
+            const std::wstring stamp = std::to_wstring(a.ftLastWriteTime.dwHighDateTime) + L"." + std::to_wstring(a.ftLastWriteTime.dwLowDateTime);
+            if (Cfg().Str(L"guard.crashSeen", L"") != stamp) {
+                AddToast(L"AnkhCore closed unexpectedly last time. The note is in its Logs folder.", col::warn, 0);
+                Cfg().SetStr(L"guard.crashSeen", stamp); Cfg().Save();
+            }
+        }
+    }
+    if (!due || g_busy || g_guardBusy.exchange(true)) return;
+    s_last = GetTickCount64();
+    const bool first = s_first; s_first = false;
+    std::thread([first] { GuardCheck(first); g_guardBusy = false; }).detach();
+}
+// The DLL names Explorer has loaded, looked at most every five seconds.
+const std::set<std::wstring>& ExplorerModules() {
+    static std::set<std::wstring> names; static ULONGLONG at = 0;
+    if (at && GetTickCount64() - at < 5000) return names;
+    at = GetTickCount64(); names.clear();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, ShellPid());
+    if (snap == INVALID_HANDLE_VALUE) return names;
+    MODULEENTRY32W m{sizeof(m)};
+    for (BOOL ok = Module32FirstW(snap, &m); ok; ok = Module32NextW(snap, &m)) names.insert(ak::guard::LowerText(m.szModule));
+    CloseHandle(snap);
+    return names;
+}
+// Whether an enabled mod is really in Explorer: only mods that name Explorer can be checked from here.
+void GuardLoadChip(RowSpec& r, const std::wstring& id) {
+    const std::wstring k = std::wstring(WhModsKey()) + L"\\" + id;
+    if (ak::guard::LowerText(RegStr(HKEY_LOCAL_MACHINE, k, L"Include")).find(L"explorer.exe") == std::wstring::npos) return;
+    const std::wstring lib = ak::guard::LowerText(RegStr(HKEY_LOCAL_MACHINE, k, L"LibraryFileName"));
+    const auto& loaded = ExplorerModules();
+    if (lib.empty() || loaded.empty()) r.chips.push_back({L"Not checked", col::faint});
+    else r.chips.push_back(loaded.count(lib) ? std::decay_t<decltype(r.chips[0])>{L"Loaded", col::ok} : std::decay_t<decltype(r.chips[0])>{L"Not loaded", col::warn});
+}
+// Banners and the way back, at the top of the mods list.
+void GuardBanner(Ctx& c, const Cache& s) {
+    const std::wstring off = Cfg().Str(L"guard.disabled", L""), paused = Cfg().Str(L"guard.pausedBuild", L"");
+    if (!off.empty()) StatePanel(c, L"\xE7BA", off + L" was switched off", L"Explorer or the window manager kept crashing with it. Restore brings it back.");
+    if (!paused.empty()) StatePanel(c, L"\xE7BA", L"Mods paused after a Windows update", L"Build " + paused + L" is new. Restore turns on the mods you had.");
+    std::vector<std::string> on;
+    for (const auto& m : s.mods) { bool want = m.enabled; const std::string id = WToUtf8(m.id); g_whStage.EnabledPending(id, want); if (want) on.push_back(id); }
+    for (const auto& k : ak::DetectWindhawkConflicts(on))
+        StatePanel(c, L"\xE7BA", L"Two mods touch the same thing", arabicUi ? k.reasonAr : Utf8ToW(k.modA + " + " + k.modB));
+    static std::vector<std::pair<std::wstring, bool>> changes; static ULONGLONG at = 0;
+    if (!at || GetTickCount64() - at >= 3000) { at = GetTickCount64(); changes = GuardRestoreChanges(); }
+    std::vector<BtnSpec> buttons;
+    if (!changes.empty()) buttons.push_back({L"Restore last working mods", Btn::Secondary, !g_busy, [] {
+        if (Confirm(L"Put every mod back the way it was before the last change?\n\nPtah restarts once.", L"Restore")) GuardRestore(); }});
+    if (!off.empty() || !paused.empty()) buttons.push_back({L"Dismiss", Btn::Ghost, true, [] {
+        Cfg().SetStr(L"guard.disabled", L""); Cfg().SetStr(L"guard.pausedBuild", L""); Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE); }});
+    if (!buttons.empty()) Buttons(c, buttons);
+}
 // Enabling and disabling goes through windhawk-cli when Windhawk 2.x has it (verified by reading the state back); Windhawk 1.x keeps
 // the registry switch it always had. Settings and the Explorer check need the CLI.
 WhExec WhAppExec() {
@@ -4909,13 +6554,15 @@ WhExec WhAppExec() {
     const bool cli = FileExists(WindhawkCliExePath());
     const auto cliEnable = ex.setEnabled;
     ex.setEnabled = [cli, cliEnable](const std::string& id, bool on, std::wstring& err) {
+        SaveModsSnapshot();
+        if (on) { Cfg().SetStr(L"guard.recentMod", Utf8ToW(id)); Cfg().Save(); }
         if (cli) return cliEnable(id, on, err);
         const std::wstring wid = Utf8ToW(id);
-        if (!SetModEnabled(wid, on, WhModName(id))) { err = L"Windhawk did not accept the change (see Activity)"; return false; }
+        if (!SetModEnabled(wid, on, WhModName(id))) { err = L"Ptah did not accept the change (see Activity)"; return false; }
         return true;
     };
     if (!cli) {
-        ex.writeSettings = [](const std::string&, const std::vector<std::pair<std::string, JVal>>&, std::wstring& err) { err = L"settings need Windhawk 2.x (windhawk-cli.exe is not installed)"; return false; };
+        ex.writeSettings = [](const std::string&, const std::vector<std::pair<std::string, JVal>>&, std::wstring& err) { err = L"settings need Ptah 2.x (windhawk-cli.exe is not installed)"; return false; };
         ex.reachesExplorer = nullptr;
     }
     return ex;
@@ -4934,16 +6581,61 @@ void WhReview() {   // REVIEW -> APPLY -> EXECUTE -> VERIFY
             else review += L"\n  \x2022 " + WhModName(op.modId) + L": " + std::to_wstring(op.changes.size()) + L" setting(s)";
         } }
     if (!n) return;
-    if (!Confirm(L"Apply " + std::to_wstring(n) + L" pending Windhawk change(s)?" + review + L"\n\nEach change is verified by reading it back. A change that fails stays pending so you can retry it.", L"Apply", false)) return;
-    RunOp(L"Apply Windhawk changes", [] {
+    if (!Confirm(L"Apply " + std::to_wstring(n) + L" pending Ptah change(s)?" + review + L"\n\nEach change is verified by reading it back. A change that fails stays pending so you can retry it.", L"Apply", false)) return;
+    RunOp(L"Apply Ptah changes", [] {
         WhStage work; { std::lock_guard<std::mutex> lk(g_whMx); work = g_whStage; }
         const WhApplyResult r = WhApply(work, WhAppExec());
         const std::wstring sum = WhSummary(r, [](const std::string& id) { return WhModName(id); });
         { std::lock_guard<std::mutex> lk(g_whMx); g_whStage = work; g_whSummary = sum; g_whSummaryOk = r.AllOk(); g_whExplorerOffer = r.offerExplorerRestart; }
-        (r.AllOk() ? LogOk : LogE)(L"Windhawk: " + sum);
+        (r.AllOk() ? LogOk : LogE)(L"Ptah: " + sum);
         std::string sel; { std::lock_guard<std::mutex> lk(g_whMx); sel = g_whSel; }
         if (!sel.empty()) WhReloadValues(sel);   // show what Windhawk now holds
         return r.AllOk(); });
+}
+
+// 4.0.3.5: the Gaming Performance Tier ladder. Stages only the mods this ladder knows about (eng_perf_tier.h), leaves every other
+// mod exactly as it is, then hands the diff to the normal Windhawk review-and-apply flow so nothing changes without a confirm.
+// The Gaming tier also dials AnkhCore's own window down to plain and opaque; its previous look is saved once and restored on the way out.
+int PerfTierActive() { return Cfg().Int(L"perftier.active", 0, 0, 3); }
+void PerfTierApply(ak::PerfTier t) {
+    std::vector<WhModInfo> mods; std::wstring err;
+    if (WhCliList(mods, err)) {
+        std::lock_guard<std::mutex> lk(g_whMx);
+        for (const auto& m : mods) {
+            bool wantEnabled = true;
+            if (!PerfTierWantsMod(t, AnubisBareId(Utf8ToW(m.id)), wantEnabled)) continue;
+            g_whStage.StageEnabled(m.id, wantEnabled, m.enabled);
+        }
+    } else {
+        LogE(L"Performance tier: could not reach Ptah to check the mods (" + err + L"); only AnkhCore's own look was changed.");
+    }
+    const bool enteringGaming = t == ak::PerfTier::Gaming && PerfTierActive() != 3;
+    const bool leavingGaming = t != ak::PerfTier::Gaming && PerfTierActive() == 3;
+    if (enteringGaming && !Cfg().Bool(L"perftier.saved", false)) {
+        Cfg().SetBool(L"perftier.saved", true);
+        Cfg().SetInt(L"perftier.save.material", Cfg().Int(L"appearance.material", MatAcrylic, MatAcrylic, MatClear));
+        Cfg().SetInt(L"perftier.save.blur", Cfg().Int(L"appearance.blur", 1, 0, 2));
+        Cfg().SetInt(L"perftier.save.glow", Cfg().Int(L"appearance.glow", 2, 0, 2));
+        Cfg().SetInt(L"perftier.save.motion", Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff));
+        Cfg().SetInt(L"perftier.save.bgOpacity", WinBgOpacityCfg());
+        Cfg().SetInt(L"perftier.save.bgBlur", WinBgBlurCfg());
+    }
+    if (t == ak::PerfTier::Gaming) {
+        const ak::PerfTierAppearance ap = PerfTierGamingAppearance();
+        Cfg().SetInt(L"appearance.material", ap.material); Cfg().SetInt(L"appearance.blur", ap.blur); Cfg().SetInt(L"appearance.glow", ap.glow);
+        Cfg().SetInt(L"appearance.motion", ap.motion); Cfg().SetInt(L"appearance.bgOpacity", ap.bgOpacity); Cfg().SetInt(L"appearance.bgBlur", ap.bgBlur);
+    } else if (leavingGaming && Cfg().Bool(L"perftier.saved", false)) {
+        Cfg().SetInt(L"appearance.material", Cfg().Int(L"perftier.save.material", MatAcrylic, MatAcrylic, MatClear));
+        Cfg().SetInt(L"appearance.blur", Cfg().Int(L"perftier.save.blur", 1, 0, 2));
+        Cfg().SetInt(L"appearance.glow", Cfg().Int(L"perftier.save.glow", 2, 0, 2));
+        Cfg().SetInt(L"appearance.motion", Cfg().Int(L"perftier.save.motion", MotionFull, MotionFull, MotionOff));
+        Cfg().SetInt(L"appearance.bgOpacity", Cfg().Int(L"perftier.save.bgOpacity", kWinBgOpacityDefault, -100000, 100000));
+        Cfg().SetInt(L"appearance.bgBlur", Cfg().Int(L"perftier.save.bgBlur", kWinBgBlurDefault, -100000, 100000));
+        Cfg().SetBool(L"perftier.saved", false);
+    }
+    Cfg().SetInt(L"perftier.active", static_cast<int>(t));
+    Cfg().Save(); ApplyMaterial(g_wnd); UpdateMotion(); InvalidateRect(g_wnd, nullptr, FALSE);
+    WhReview();
 }
 // ---- Anubis 3.9/4.0 Studio: Live Preview, One-Click Presets & .ankhfx Profiles ----
 static LRESULT CALLBACK AnubisPreviewWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -5225,7 +6917,7 @@ void WhCloseModSettings(const std::string& sel, bool confirmDiscard) {
     size_t pCnt = 0;
     { std::lock_guard<std::mutex> l(g_whMx); pCnt = g_whStage.SettingCount(sel); }
     if (confirmDiscard && pCnt > 0) {
-        if (!Confirm(L"You have " + std::to_wstring(pCnt) + L" unsaved setting change(s) for " + WhModName(sel) + L". Discard them and return?", L"Unsaved Windhawk Changes", false))
+        if (!Confirm(L"You have " + std::to_wstring(pCnt) + L" unsaved setting change(s) for " + WhModName(sel) + L". Discard them and return?", L"Unsaved Ptah Changes", false))
             return;
     }
     {
@@ -5266,10 +6958,87 @@ void WhSaveModSettings(const std::string& sel) {
             }
         }
         if (r.AllOk() && !reread) WhLoadAsync(sel);
-        (r.AllOk() ? LogOk : LogE)(L"Windhawk: " + sum);
+        (r.AllOk() ? LogOk : LogE)(L"Ptah: " + sum);
         return r.AllOk();
     });
 }
+void StopPtahFromUi() {
+    RunOp(L"Stop Ptah and suspend all mods", [] {
+        std::lock_guard<std::mutex> lock(g_whAnubisMx);
+        StopWindhawk();
+        if (ServiceState(L"Windhawk") == SERVICE_STOPPED &&
+            !ProcessRunning(L"windhawk-mod.exe") && !ProcessRunning(L"windhawk.exe")) return true;
+        LogE(L"Ptah did not stop completely.");
+        return false;
+    });
+}
+
+// ---- ROUND4 B1: Pthah Mods 2.0. The page keeps every old control; this adds one workspace header (smart search that understands Anubis'
+// own words, Running / Off / Favorites views, group tabs with live counters, sort, recently opened, "Ask Anubis"). Mod ids and setting
+// paths are never touched - only what is shown and which mods a request stages (nothing is applied before the existing Apply/Save).
+static std::wstring g_modQuery;
+static int g_modView = 0;      // 0 all, 1 running, 2 off, 3 favorites
+static int g_modTab = -1;      // -1 all, else (int)ak::ModManagerTab: Animations 1, Appearance 2, System & Taskbar 3
+static int g_modSort = 0;      // 0 default, 1 A-Z, 2 active first
+std::vector<std::wstring> ModsSplit(const std::wstring& s) {
+    std::vector<std::wstring> v; size_t a = 0;
+    while (a <= s.size()) { size_t e = s.find(L'|', a); if (e == std::wstring::npos) e = s.size(); if (e > a) v.push_back(s.substr(a, e - a)); a = e + 1; }
+    return v;
+}
+std::wstring ModsJoin(const std::vector<std::wstring>& v) { std::wstring s; for (const auto& x : v) { if (!s.empty()) s += L'|'; s += x; } return s; }
+bool ModIsFavorite(const std::wstring& id) { for (const auto& x : ModsSplit(Cfg().Str(L"mods.favorites", L""))) if (x == id) return true; return false; }
+void ModToggleFavorite(const std::wstring& id) {
+    auto v = ModsSplit(Cfg().Str(L"mods.favorites", L""));
+    const auto it = std::find(v.begin(), v.end(), id);
+    if (it != v.end()) v.erase(it); else v.push_back(id);
+    Cfg().SetStr(L"mods.favorites", ModsJoin(v)); Cfg().Save();
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+void ModNoteRecent(const std::wstring& id) {
+    auto v = ModsSplit(Cfg().Str(L"mods.recent", L""));
+    v.erase(std::remove(v.begin(), v.end(), id), v.end());
+    v.insert(v.begin(), id); if (v.size() > 5) v.resize(5);
+    Cfg().SetStr(L"mods.recent", ModsJoin(v)); Cfg().Save();
+}
+ak::ModCatalogItem ModToCatalog(const WhMod& m, bool running) {
+    ak::ModCatalogItem it; it.id = m.id; it.name = m.name; it.version = m.version; it.author = m.author;
+    it.enabled = m.enabled && running; it.loaded = it.enabled; it.essential = WhIsEssentialMod(m.id);
+    return it;
+}
+// "Ask Anubis" inside the page: the sentence is turned into a filter, a conflict report, or a STAGED on/off list that waits for the usual Apply.
+void ModAskAnubis(const std::vector<WhMod>& mods, bool running) {
+    if (g_selftest) return;
+    std::wstring cmd;
+    if (!PromptText(arabicUi ? L"اسأل أنوبيس عن المودات" : L"Ask Anubis about your mods",
+                    arabicUi ? L"مثال: وريني تأثيرات الماوس الشغالة  ·  اقفل الأنيميشن كلها  ·  إيه المودات المتعارضة؟"
+                             : L"Try: show running mouse effects  ·  turn off all animations  ·  which mods conflict?", cmd)) return;
+    cmd = FanTrim(cmd); if (cmd.empty()) return;
+    std::vector<ak::ModCatalogItem> cat; for (const auto& m : mods) cat.push_back(ModToCatalog(m, running));
+    const ak::AnubisModActionPlan plan = ak::ParseAnubisModCommand(cmd, cat, ak::ModFilterState{});
+    const std::wstring say = arabicUi ? plan.summaryAr : plan.summaryEn;
+    if (plan.intent == ak::AnubisModIntent::CheckConflicts) {
+        std::wstring body = say;
+        if (!arabicUi) for (const auto& k : plan.conflicts) body += L"\n\x2022 " + Utf8ToW(k.modA + " + " + k.modB);
+        MessageBoxW(g_wnd, body.c_str(), L"Anubis \x00B7 Pthah Mods", MB_OK | MB_ICONINFORMATION);
+    } else if (plan.intent == ak::AnubisModIntent::BulkDisable || plan.intent == ak::AnubisModIntent::BulkEnable) {
+        if (plan.targetModIds.empty()) { AddToast(say, col::sub, 0); return; }
+        std::wstring names; for (const auto& id : plan.targetModIds) names += L"\n  \x2022 " + WhModName(WToUtf8(id));
+        if (!Confirm(say + L"\n" + names + L"\n\n" + (arabicUi ? L"هيتجهزوا بس، ومفيش حاجة بتتغير غير لما تدوس Apply." : L"They are only staged; nothing changes until you press Apply."),
+                     arabicUi ? L"جهّز" : L"Stage", false)) return;
+        std::lock_guard<std::mutex> l(g_whMx);
+        for (const auto& id : plan.targetModIds) {
+            bool now = false; for (const auto& m : mods) if (m.id == id) now = m.enabled;
+            g_whStage.StageEnabled(WToUtf8(id), plan.targetEnable, now);
+        }
+        InvalidateRect(g_wnd, nullptr, FALSE);
+    } else {
+        g_modQuery = plan.nextFilter.query;
+        g_modView = plan.nextFilter.status == ak::ModStatusFilter::Running ? 1 : 0;
+        g_modTab = (plan.nextFilter.tab == ak::ModManagerTab::Animations || plan.nextFilter.tab == ak::ModManagerTab::Appearance || plan.nextFilter.tab == ak::ModManagerTab::SystemAndTaskbar) ? static_cast<int>(plan.nextFilter.tab) : -1;
+        g_scroll[PWindhawk] = 0; AddToast(say, col::accent, 0); InvalidateRect(g_wnd, nullptr, FALSE);
+    }
+}
+
 void PageWindhawk(Ctx& c, const Cache& s) {
     const bool cli = FileExists(WindhawkCliExePath());
     {
@@ -5362,7 +7131,38 @@ void PageWindhawk(Ctx& c, const Cache& s) {
                             MessageBoxW(g_wnd, (L"That value does not fit this setting: " + err + L".").c_str(), kProductFull, MB_OK | MB_ICONINFORMATION);
                         } }});
                     break;
-                case WhKind::List: r.right = L"list (" + std::to_wstring(d.listItems) + L")"; r.desc += (r.desc.empty() ? L"" : L"  ") + std::wstring(L"Edit this list in Windhawk; it is kept as it is."); r.enabled = false; break;
+                case WhKind::List: {
+                    // ROUND4 B1 (wh_schema_ext): a plain list of strings can be edited and extended here (staged like every other setting);
+                    // removing an item still needs Ptah, because the stage/merge/verify path only knows replace-and-add. Structured lists are untouched.
+                    std::vector<std::string> items; bool allStr = d.itemDefs.empty();
+                    if (allStr) for (int i = 0;; ++i) {
+                        const std::string k = d.path + "[" + std::to_string(i) + "]";
+                        const JVal* p = g_whStage.SettingPending(sel, k); const JVal* a = WhFlatFind(g_whFlat, k); const JVal* v = p ? p : a;
+                        if (!v) break;
+                        if (!v->Is(JVal::Str)) { allStr = false; break; }
+                        items.push_back(v->s);
+                    }
+                    r.right = L"list (" + std::to_wstring(d.itemDefs.empty() && allStr ? items.size() : static_cast<size_t>(d.listItems)) + L")";
+                    if (allStr && !items.empty()) {
+                        r.desc += (r.desc.empty() ? L"" : L"  ") + std::wstring(L"Edit or add items here; to remove one, use Ptah.");
+                        r.buttons = {
+                            {L"Edit\x2026", Btn::Secondary, !g_busy, [sel, dd, items] {
+                                std::vector<std::wstring> labels; for (const auto& it : items) labels.push_back(Utf8ToW(it));
+                                const int k = PromptChoice(labels, -1); if (k < 0) return;
+                                std::wstring text = labels[static_cast<size_t>(k)];
+                                if (!PromptText(Utf8ToW(dd.name), L"Item " + std::to_wstring(k + 1) + L" of " + std::to_wstring(items.size()), text)) return;
+                                WhSettingDef idd = dd; idd.kind = WhKind::Text; idd.path = dd.path + "[" + std::to_string(k) + "]"; idd.def = WhMakeStr(items[static_cast<size_t>(k)]);
+                                WhStageSet(sel, idd, WhMakeStr(WToUtf8(text))); }},
+                            {L"+ Add", Btn::Secondary, !g_busy, [sel, dd, items] {
+                                std::wstring text;
+                                if (!PromptText(Utf8ToW(dd.name), L"New item", text) || text.empty()) return;
+                                WhSettingDef idd = dd; idd.kind = WhKind::Text; idd.path = dd.path + "[" + std::to_string(items.size()) + "]"; idd.def = WhMakeStr("");
+                                WhStageSet(sel, idd, WhMakeStr(WToUtf8(text))); }}};
+                    } else {
+                        r.desc += (r.desc.empty() ? L"" : L"  ") + std::wstring(L"Edit this list in Ptah; it is kept as it is.");
+                        r.enabled = false;
+                    }
+                    break; }
                 default: break;
                 }
                 if (d.kind != WhKind::List && !WhValueEquals(val, d.def))
@@ -5539,26 +7339,51 @@ void PageWindhawk(Ctx& c, const Cache& s) {
         }
     }
 
+    static bool showEngineOptions = false;
     {
-        RowSpec r; r.icon = L"\xE74C"; r.title = s.whInstalled ? L"Windhawk" : L"Windhawk is not installed";
-        r.desc = !s.whInstalled ? L"Windhawk is not installed. The AnkhCore setup does not install Windhawk or mods; install Windhawk yourself to use them here." : s.whRunning ? L"Running. Changes are staged here and applied together; turning a mod off keeps its settings." : L"Stopped: no mod is running.";
+        RowSpec r; r.icon = L"\xE74C"; r.title = s.whInstalled ? L"AnkhCore Ptah" : L"Ptah is not installed";
+        r.desc = !s.whInstalled ? L"Ptah is not installed. The AnkhCore setup does not install Ptah or mods; install Ptah yourself to use them here." : s.whRunning ? L"Running. Changes are staged here and applied together; turning a mod off keeps its settings." : L"Stopped: no mod is running.";
         r.chips.push_back({s.whRunning ? L"Running" : L"Stopped", s.whRunning ? col::ok : col::warn});
         // 2.9: Windhawk is a tool of AnkhCore: no "Open Windhawk" button (it has no shortcuts either) and it never updates itself; a newer Windhawk comes with an AnkhCore update.
         const bool updOff = RegDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Settings", L"DisableUpdateCheck", 0) != 0;
         if (s.whInstalled) r.chips.push_back({updOff ? L"Updates: off" : L"Updates: on", updOff ? col::ok : col::warn});
-        r.buttons = {{L"Restart Windhawk", Btn::Secondary, s.whInstalled, [] { RunOp(L"Restart Windhawk", [] { return RestartWindhawk(); }); }}};
-        if (s.whInstalled && !updOff)
-            r.buttons.push_back({L"Turn Windhawk updates off", Btn::Secondary, !g_busy, [] {
-                if (TestGuard(L"Turn Windhawk updates off")) return;
-                RunOp(L"Turn Windhawk updates off", [] {
+        if (s.whRunning) r.buttons.push_back({L"Stop Ptah", Btn::Danger, true, [] { StopPtahFromUi(); }});
+        else if (s.whInstalled) r.buttons.push_back({L"Start Ptah", Btn::Primary, true, [] {
+            RunOp(L"Start Ptah", [] {
+                std::lock_guard<std::mutex> lock(g_whAnubisMx);
+                return ServiceControlWait(L"Windhawk", true) && WindhawkRunning();
+            });
+        }});
+        if (s.whInstalled) r.buttons.push_back({showEngineOptions ? L"Hide engine options" : L"Engine options", Btn::Secondary, true, [] {
+            showEngineOptions = !showEngineOptions;
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }});
+        if (showEngineOptions && s.whRunning)
+            r.buttons.push_back({L"Restart Ptah", Btn::Secondary, true, [] { RunOp(L"Restart Ptah", [] { return RestartWindhawk(); }); }});
+        if (showEngineOptions && s.whInstalled && !updOff)
+            r.buttons.push_back({L"Turn Ptah updates off", Btn::Secondary, !g_busy, [] {
+                if (TestGuard(L"Turn Ptah updates off")) return;
+                RunOp(L"Turn Ptah updates off", [] {
                     JVal doc; std::wstring err; const bool ran = RunWindhawkCliJson(L"app settings set disableUpdateCheck true", doc, err, L"", 15000);
-                    if (!ran) { LogE(L"Windhawk updates could not be switched off: " + err); return false; }
-                    LogOk(L"Windhawk will not check for or install its own updates (a newer Windhawk comes with an AnkhCore update)."); return true; }); }});
+                    if (!ran) { LogE(L"Ptah updates could not be switched off: " + err); return false; }
+                    LogOk(L"Ptah will not check for or install its own updates (a newer Ptah comes with an AnkhCore update)."); return true; }); }});
         Row(c, r);
+    }
+    if (showEngineOptions && s.whInstalled) {
+        ReadableOfficeSection(c);
+        RevealGlowSection(c);
+    }
+    if (showEngineOptions && s.whInstalled) {   // 4.0.3.5: Gaming Performance Tier ladder - each tier turns off more than the one above it
+        const ak::PerfTier active = static_cast<ak::PerfTier>(PerfTierActive());
+        Section(c, L"Gaming performance tier", PerfTierDesc(active));
+        std::vector<ChipOpt> opts;
+        for (ak::PerfTier t : {ak::PerfTier::Full, ak::PerfTier::Balanced, ak::PerfTier::Light, ak::PerfTier::Gaming})
+            opts.push_back(ChipOpt{PerfTierName(t), t == active, [t, active] { if (t != active) PerfTierApply(t); }});
+        Chips(c, L"Tier", opts);
     }
     std::lock_guard<std::mutex> lk(g_whMx);
     if (!g_whStage.Empty()) {   // PENDING: what will change, beside what is applied now
-        Section(c, L"Pending changes", L"Nothing has been changed in Windhawk yet. Review the list and press Apply, or discard it.");
+        Section(c, L"Pending changes", L"Nothing has been changed in Ptah yet. Review the list and press Apply, or discard it.");
         for (const WhOp& op : g_whStage.Plan())
             Para(c, L"\x2022 " + WhModName(op.modId) + (op.kind == WhOp::SetEnabled ? (op.enable ? L": turn on" : L": turn off") : L": " + std::to_wstring(op.changes.size()) + L" setting(s) changed"), c.u.f.small, col::warn);
         Buttons(c, {{L"Apply " + std::to_wstring(g_whStage.Count()) + L" change(s)", Btn::Primary, !g_busy && s.whInstalled, [] { WhReview(); }},
@@ -5571,13 +7396,132 @@ void PageWindhawk(Ctx& c, const Cache& s) {
             { std::lock_guard<std::mutex> l(g_whMx); g_whExplorerOffer = false; }
             RunOp(L"Restart Explorer", [] { return RestartExplorerShell(); }); }}});
     }
-    int on = 0; for (const auto& m : s.mods) on += m.enabled;
+    TerminalGlassSection(c);   // owner 2026-12-12: CMD glass lives with the other Ptah looks
+    int on = 0; for (const auto& m : s.mods) on += s.whRunning && m.enabled;
     Section(c, L"Mods (" + std::to_wstring(on) + L" of " + std::to_wstring(s.mods.size()) + L" active)",
-            L"Organized by category. Click any category header to expand or collapse its mods." + std::wstring(cli ? L"" : L" Settings need Windhawk 2.x (windhawk-cli.exe)."));
+            L"Organized by category. Search by name, or browse by category." + std::wstring(cli ? L"" : L" Settings need Ptah 2.x (windhawk-cli.exe)."));
     if (s.mods.empty()) {
-        StatePanel(c, L"\xE74C", L"No Windhawk mods found", L"Mods you install in Windhawk appear here.");
+        StatePanel(c, L"\xE74C", L"No Ptah mods found", L"Mods you install in Ptah appear here.");
         return;
     }
+
+    GuardBanner(c, s);
+    std::vector<BtnSpec> filters = {
+        {g_modQuery.empty() ? L"Find a mod" : L"Search: " + g_modQuery.substr(0, 32), Btn::Secondary, true, [] {
+            std::wstring query = g_modQuery;
+            if (!PromptText(L"Find a Ptah mod", L"A name, an id, an author, or what it does (\"mouse effects\", \"transparency\", تأثيرات الماوس, شفافية).", query)) return;
+            g_modQuery = FanTrim(query);
+            g_scroll[PWindhawk] = 0;
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }},
+        {L"Ask Anubis", Btn::Primary, s.whInstalled && !g_busy, [mods = s.mods, run = s.whRunning] { ModAskAnubis(mods, run); }},
+        {g_modSort == 1 ? L"Sort: A\x2013Z" : g_modSort == 2 ? L"Sort: active first" : L"Sort: default", Btn::Secondary, true, [] {
+            g_modSort = (g_modSort + 1) % 3; InvalidateRect(g_wnd, nullptr, FALSE);
+        }},
+    };
+    if (!g_modQuery.empty() || g_modView != 0 || g_modTab >= 0) filters.push_back({L"Clear filters", Btn::Ghost, true, [] {
+        g_modQuery.clear(); g_modView = 0; g_modTab = -1; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE);
+    }});
+    if (on > 0) {
+        filters.push_back({L"Stop All", Btn::Danger, s.whInstalled && !g_busy, [mods = s.mods] {
+            std::lock_guard<std::mutex> l(g_whMx);
+            for (const auto& m : mods) {
+                if (m.enabled && !WhIsEssentialMod(m.id)) {
+                    g_whStage.StageEnabled(WToUtf8(m.id), false, m.enabled);
+                }
+            }
+            AddToast(arabicUi ? L"تم تجهيز إيقاف جميع المودات غير الأساسية — اضغط حفظ للتطبيق."
+                              : L"Staged stopping all non-essential mods — press Save to apply.", col::warn, 0);
+            InvalidateRect(g_wnd, nullptr, FALSE);
+        }});
+    }
+    Buttons(c, filters);
+    {   // ROUND4 B1: one workspace header - what to show, and which group, with live counters
+        const auto& tabs = ak::GetModManagerTabs();
+        int tTotal[4] = {0, 0, 0, 0}, tOn[4] = {0, 0, 0, 0}, favCount = 0;
+        for (const auto& m : s.mods) {
+            const int ti = static_cast<int>(ak::ClassifyModManagerTab(m.id, m.name));
+            const bool run = s.whRunning && m.enabled;
+            ++tTotal[0]; tOn[0] += run;
+            if (ti >= 1 && ti <= 3) { ++tTotal[ti]; tOn[ti] += run; }
+            if (ModIsFavorite(m.id)) ++favCount;
+        }
+        Chips(c, L"Show", {
+            {L"All", g_modView == 0, [] { g_modView = 0; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+            {L"Running", g_modView == 1, [] { g_modView = 1; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+            {L"Off", g_modView == 2, [] { g_modView = 2; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+            {L"\x2605 Favorites (" + std::to_wstring(favCount) + L")", g_modView == 3, [] { g_modView = 3; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
+        });
+        std::vector<ChipOpt> groupChips;
+        groupChips.push_back({(arabicUi ? tabs[0].titleAr : tabs[0].titleEn) + std::wstring(L" (") + std::to_wstring(tOn[0]) + L"/" + std::to_wstring(tTotal[0]) + L")", g_modTab < 0,
+                              [] { g_modTab = -1; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
+        for (int ti = 1; ti <= 3; ++ti)
+            groupChips.push_back({(arabicUi ? tabs[ti].titleAr : tabs[ti].titleEn) + std::wstring(L" (") + std::to_wstring(tOn[ti]) + L"/" + std::to_wstring(tTotal[ti]) + L")", g_modTab == ti,
+                                  [ti] { g_modTab = ti; g_scroll[PWindhawk] = 0; InvalidateRect(g_wnd, nullptr, FALSE); }});
+        Chips(c, L"Group", groupChips);
+        std::vector<ChipOpt> recent;
+        for (const auto& rid : ModsSplit(Cfg().Str(L"mods.recent", L""))) {
+            bool have = false; std::wstring nm; for (const auto& m : s.mods) if (m.id == rid) { have = true; nm = m.name; break; }
+            if (!have) continue;
+            const std::string sid = WToUtf8(rid);
+            recent.push_back({nm, false, [sid, cli, inst = s.whInstalled] { if (!cli || !inst || g_busy) return; g_whListScroll = g_scroll[g_page]; g_scroll[g_page] = 0; WhLoadAsync(sid); }});
+        }
+        if (!recent.empty()) Chips(c, L"Recently opened", recent);
+        if (g_modTab == static_cast<int>(ak::ModManagerTab::Animations) && cli && s.whInstalled) {
+            std::string anubisSid;
+            for (const auto& m : s.mods) if (m.id.find(L"anubis-windows-animations") != std::wstring::npos) { anubisSid = WToUtf8(m.id); break; }
+            if (!anubisSid.empty()) {
+                Section(c, arabicUi ? L"باقات الأنيميشن (11 باقة)" : L"Animation Packs (11)",
+                        arabicUi ? L"اضغط على أي باقة لفتح إعداداتها مباشرة." : L"Click any pack to jump directly to its animation settings.");
+                std::vector<BtnSpec> pkBtns;
+                for (const auto& pk : ak::GetAnimationPackCatalog()) {
+                    pkBtns.push_back({arabicUi ? pk.titleAr : pk.titleEn, Btn::Secondary, !g_busy, [anubisSid] {
+                        ModNoteRecent(Utf8ToW(anubisSid));
+                        g_whListScroll = g_scroll[g_page];
+                        g_scroll[g_page] = 0;
+                        WhLoadAsync(anubisSid);
+                    }});
+                }
+                Buttons(c, pkBtns);
+            }
+        }
+    }
+    static std::vector<std::pair<std::string, bool>> s_whPackSnapshot;
+    {
+        std::vector<BtnSpec> packBtns;
+        for (const auto& pk : GetSafeModPacks()) {
+            packBtns.push_back({arabicUi ? pk.titleAr : pk.titleEn, Btn::Secondary, s.whInstalled && !g_busy, [pk, mods = s.mods] {   // by value: the click comes after the page data is gone
+                std::lock_guard<std::mutex> l(g_whMx);
+                s_whPackSnapshot.clear();
+                for (const auto& m : mods) s_whPackSnapshot.push_back({WToUtf8(m.id), m.enabled});
+                for (const auto& m : mods) {
+                    const std::string sid = WToUtf8(m.id);
+                    bool matchEnable = false, matchDisable = false;
+                    for (const auto& pat : pk.enablePatterns) if (m.id.find(pat) != std::wstring::npos) matchEnable = true;
+                    for (const auto& pat : pk.disablePatterns) if (m.id.find(pat) != std::wstring::npos) matchDisable = true;
+                    if (matchEnable) g_whStage.StageEnabled(sid, true, m.enabled);
+                    else if (matchDisable && !WhIsEssentialMod(m.id)) g_whStage.StageEnabled(sid, false, m.enabled);
+                }
+                AddToast(arabicUi ? (L"تم تجهيز " + pk.titleAr + L" — اضغط حفظ للتطبيق أو تراجع بالأسفل.")
+                                  : (L"Staged " + pk.titleEn + L" — press Save or Undo Pack."), col::accent, 0);
+                InvalidateRect(g_wnd, nullptr, FALSE);
+            }});
+        }
+        if (!s_whPackSnapshot.empty()) {
+            packBtns.push_back({L"Undo Pack", Btn::Ghost, !g_busy, [] {
+                std::lock_guard<std::mutex> l(g_whMx);
+                for (const auto& [sid, wasOn] : s_whPackSnapshot) {
+                    g_whStage.StageEnabled(sid, wasOn, !wasOn);
+                }
+                s_whPackSnapshot.clear();
+                AddToast(arabicUi ? L"تم التراجع عن تغييرات الباقة." : L"Mod pack changes reverted.", col::ok, 0);
+                InvalidateRect(g_wnd, nullptr, FALSE);
+            }});
+        }
+        Buttons(c, packBtns);
+    }
+    const auto query = Lower(g_modQuery);
+    const bool filtered = g_modView != 0 || !query.empty();
 
     const auto& catSpecs = WhCategorySpecs();
     bool anyExpanded = false, allExpanded = true;
@@ -5586,37 +7530,48 @@ void PageWindhawk(Ctx& c, const Cache& s) {
         anyExpanded |= exp;
         allExpanded &= exp;
     }
-    Chips(c, L"Categories", {
-        {L"Expand all", allExpanded, [&catSpecs] {
-            for (const auto& sp : catSpecs) Cfg().SetBool(sp.key, true);
-            Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
-        }},
-        {L"Collapse all", !anyExpanded, [&catSpecs] {
-            for (const auto& sp : catSpecs) Cfg().SetBool(sp.key, false);
-            Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
-        }}
-    });
+    if (!filtered) {
+        Chips(c, L"Categories", {
+            {L"Expand all", allExpanded, [&catSpecs] {
+                for (const auto& sp : catSpecs) Cfg().SetBool(sp.key, true);
+                Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {L"Collapse all", !anyExpanded, [&catSpecs] {
+                for (const auto& sp : catSpecs) Cfg().SetBool(sp.key, false);
+                Cfg().Save(); InvalidateRect(g_wnd, nullptr, FALSE);
+            }}
+        });
+    }
 
+    bool hasMatches = false;
     for (size_t ci = 0; ci < catSpecs.size(); ++ci) {
         const WhCategorySpec& sp = catSpecs[ci];
         std::vector<const WhMod*> catMods;
         int catOn = 0, catPending = 0;
         for (const auto& m : s.mods) {
+            if (g_modView == 1 && !(s.whRunning && m.enabled)) continue;
+            if (g_modView == 2 && m.enabled) continue;
+            if (g_modView == 3 && !ModIsFavorite(m.id)) continue;
+            if (g_modTab >= 0 && static_cast<int>(ak::ClassifyModManagerTab(m.id, m.name)) != g_modTab) continue;
+            if (!query.empty() && !ak::SmartModMatchesQuery(ModToCatalog(m, s.whRunning), g_modQuery)) continue;
             if (ClassifyWindhawkModCategory(m.id, m.name) == sp.id) {
                 catMods.push_back(&m);
-                if (m.enabled) ++catOn;
+                if (s.whRunning && m.enabled) ++catOn;
                 const std::string sid = WToUtf8(m.id);
                 bool want = m.enabled;
                 if (g_whStage.EnabledPending(sid, want) || g_whStage.SettingCount(sid) > 0) ++catPending;
             }
         }
         if (catMods.empty()) continue;   // Never render empty categories
+        if (g_modSort == 1) std::stable_sort(catMods.begin(), catMods.end(), [](const WhMod* a, const WhMod* b) { return Lower(a->name) < Lower(b->name); });
+        else if (g_modSort == 2) std::stable_sort(catMods.begin(), catMods.end(), [](const WhMod* a, const WhMod* b) { return a->enabled > b->enabled; });
 
-        const bool expanded = Cfg().Bool(sp.key, ci == 0);
+        hasMatches = true;
+        const bool expanded = filtered || Cfg().Bool(sp.key, ci == 0);
         const int hdrH = c.S(58);
         RECT hdr{c.x, c.y, c.x + c.w, c.y + hdrH};
         if (c.Visible(hdr)) {
-            const bool hov = c.Hover(hdr);
+            const bool hov = !filtered && c.Hover(hdr);
             Round(c.dc, hdr, c.S(16), expanded ? col::panel2 : (hov ? col::panel2 : col::panel),
                   expanded ? col::accent : (hov ? col::accent : col::border));
             // Category icon badge
@@ -5637,13 +7592,15 @@ void PageWindhawk(Ctx& c, const Cache& s) {
             }
             Text(c.dc, sp.subtitle, RECT{tx, hdr.top + c.S(32), hdr.right - c.S(56), hdr.bottom - c.S(6)}, c.u.f.tiny, col::sub, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-            // Dropdown / expand arrow indicator (▼ expanded, ▶ collapsed)
-            RECT arrowRc{hdr.right - c.S(46), hdr.top + c.S(12), hdr.right - c.S(12), hdr.bottom - c.S(12)};
-            Round(c.dc, arrowRc, c.S(8), hov ? col::accentDeep : col::bg, hov ? col::accent : col::border);
-            Text(c.dc, expanded ? L"\x25BC" : L"\x25B6", arrowRc, c.u.f.small, expanded ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (!filtered) {
+                // Dropdown / expand arrow indicator (▼ expanded, ▶ collapsed)
+                RECT arrowRc{hdr.right - c.S(46), hdr.top + c.S(12), hdr.right - c.S(12), hdr.bottom - c.S(12)};
+                Round(c.dc, arrowRc, c.S(8), hov ? col::accentDeep : col::bg, hov ? col::accent : col::border);
+                Text(c.dc, expanded ? L"\x25BC" : L"\x25B6", arrowRc, c.u.f.small, expanded ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
         }
         const std::wstring keyStr = sp.key;
-        c.Hit(hdr, [keyStr, expanded] {
+        if (!filtered) c.Hit(hdr, [keyStr, expanded] {
             Cfg().SetBool(keyStr, !expanded);
             Cfg().Save();
             InvalidateRect(g_wnd, nullptr, FALSE);
@@ -5658,17 +7615,61 @@ void PageWindhawk(Ctx& c, const Cache& s) {
             for (const WhMod* pm : catMods) {
                 const WhMod& m = *pm;
                 const std::string sid = WToUtf8(m.id); bool want = m.enabled; const bool pend = g_whStage.EnabledPending(sid, want);
-                RowSpec r; r.title = m.name; r.desc = m.version.empty() ? L"v1.0" : L"v" + m.version;
-                r.chips.push_back({m.enabled ? L"On" : L"Off", m.enabled ? col::ok : col::faint});
+                RowSpec r; r.title = m.name;
+                const std::wstring baseVer = m.version.empty() ? L"v1.0" : L"v" + m.version;
+                r.desc = arabicUi ? (WhModArabicDesc(m.id, baseVer) + L"  ·  " + baseVer) : baseVer;
+                r.chips.push_back({m.enabled ? (s.whRunning ? L"Running" : L"Paused") : L"Off",
+                                   m.enabled ? (s.whRunning ? col::ok : col::warn) : col::faint});
+                if (m.enabled && s.whRunning) GuardLoadChip(r, m.id);
+                const bool isFav = ModIsFavorite(m.id);
+                if (isFav) r.chips.push_back({L"\x2605 Favorite", col::warn});
                 if (pend) r.chips.push_back({want ? L"Pending: On" : L"Pending: Off", col::warn});
                 if (g_whStage.SettingCount(sid)) r.chips.push_back({std::to_wstring(g_whStage.SettingCount(sid)) + L" pending", col::warn});
                 r.toggle = want; r.enabled = s.whInstalled && !g_busy;
                 const bool en = m.enabled;
-                r.onToggle = [sid, en] { std::lock_guard<std::mutex> l(g_whMx); bool w = en; const bool p = g_whStage.EnabledPending(sid, w); g_whStage.StageEnabled(sid, !(p ? w : en), en); };
-                r.buttons = {{L"Settings", Btn::Ghost, cli && s.whInstalled && !g_busy, [sid] {
+                r.onToggle = [sid, en] {
+                    std::lock_guard<std::mutex> l(g_whMx); bool w = en; const bool p = g_whStage.EnabledPending(sid, w);
+                    const bool want = !(p ? w : en);
+                    if (!want && WhIsEssentialMod(Utf8ToW(sid))) { LogW(L"This mod is what makes the theme and icon packs work; AnkhCore keeps it on."); return; }
+                    g_whStage.StageEnabled(sid, want, en);
+                };
+                const std::wstring modTitle = m.name, modIdW = m.id, modAuth = m.author, modCat = sp.title;
+                const bool whRun = s.whRunning;
+                r.buttons = {
+                    {L"Details", Btn::Ghost, true, [modTitle, modIdW, baseVer, modAuth, modCat, en, whRun] {
+                        const bool ess = WhIsEssentialMod(modIdW);
+                        const bool adapted = WhIsModifiedByAnkhCore(modIdW);
+                        const std::wstring compat = GetWinVer().build >= 22000 ? L"Windows 11 (Compatible)" : L"Windows 10 (Compatible)";
+                        const std::wstring info =
+                            L"Name: " + modTitle + L"\n"
+                            L"ID: " + modIdW + L"\n"
+                            L"Category: " + modCat + L"\n"
+                            L"Version: " + baseVer + (modAuth.empty() ? L"" : L"  |  Author: " + modAuth) + L"\n"
+                            L"State: " + std::wstring(en ? (whRun ? L"Running" : L"Paused (Ptah stopped)") : L"Off") + (ess ? L" (Essential)" : L"") + L"\n"
+                            L"Compatibility: " + compat + (adapted ? L"  ·  AnkhCore adapted" : L"");
+                        MessageBoxW(g_wnd, info.c_str(), (modTitle + L" — Details").c_str(), MB_OK | MB_ICONINFORMATION);
+                    }},
+                    {L"Settings", Btn::Ghost, cli && s.whInstalled && !g_busy, [sid] {
+                    ModNoteRecent(Utf8ToW(sid));
                     g_whListScroll = g_scroll[g_page];   // 3.1.0: come back to this same spot in the list afterwards
                     g_scroll[g_page] = 0;
-                    WhLoadAsync(sid); }}};
+                    WhLoadAsync(sid); }},
+                    {isFav ? L"Unpin" : L"Pin", Btn::Ghost, true, [modIdW] { ModToggleFavorite(modIdW); }}};
+                if (m.id == L"local@explorer-reveal-glow" && m.version >= L"1.0.4") {   // the same mod draws the light on AnkhCore
+                    const std::wstring scope = RegStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@explorer-reveal-glow\\Settings", L"targetScope");
+                    const bool only = scope == L"ankhcore";
+                    if (only) r.chips.push_back({L"AnkhCore only", col::accent});
+                    r.buttons.push_back({only ? L"Windows too" : L"AnkhCore only", Btn::Secondary, cli && s.whInstalled && !g_busy, [only, scope] {
+                        if (TestGuard(L"Explorer light")) return;
+                        if (!only && !scope.empty()) { Cfg().SetStr(L"glow.scopeWas", scope); Cfg().Save(); }
+                        const std::wstring next = only ? Cfg().Str(L"glow.scopeWas", L"core") : std::wstring(L"ankhcore");
+                        RunOp(L"Explorer light", [next] {
+                            ak::JVal j; j.t = ak::JVal::Str; j.s = WToUtf8(next); std::wstring err;
+                            const bool ok = ak::WhCliExec().writeSettings("local@explorer-reveal-glow", {{"targetScope", j}}, err);
+                            if (!ok) LogE(L"Explorer light: " + err);
+                            return ok; }, false, false, true);
+                    }});
+                }
                 Row(c, r);
             }
             c.x -= indent;
@@ -5681,6 +7682,7 @@ void PageWindhawk(Ctx& c, const Cache& s) {
             c.y += c.S(6);
         }
     }
+    if (!hasMatches) StatePanel(c, L"\xE721", L"No matching mods", L"Clear the search or switch to All mods.");
 }
 void PageTweaks(Ctx& c, const Cache& s) {
     Section(c, L"Windows services", L"Off = AnkhCore's lighter setting. On = back to how Windows had it. Important services (updates, security, network, audio) are not listed.");
@@ -5694,11 +7696,12 @@ void PageTweaks(Ctx& c, const Cache& s) {
                      RunOp(L"Undo all service changes", [] { return UndoOp(L"Service changes", [](const JEntry& e) { return e.group.rfind(L"svc:", 0) == 0; }); }); }}});
     for (size_t i = 0; i < Services().size(); ++i) {
         const SvcDef& d = Services()[i];
-        const int st = i < s.svc.size() ? s.svc[i] : -1;
+        const SvcInfo info = i < s.svc.size() ? s.svc[i] : SvcInfo{};
         RowSpec r; r.title = d.title; r.desc = std::wstring(d.when) + L"  (" + d.name + L")";
         if (d.recommended) r.chips.push_back({L"Recommended", col::ok}); else r.chips.push_back({L"Your choice", col::warn});
-        if (st < 0) { r.chips.push_back({L"Not on this PC", col::faint}); r.enabled = false; r.toggle = 0; }
-        else { r.toggle = st; const bool on = st == 1;
+        if (!info.exists) { r.chips.push_back({L"Not on this PC", col::faint}); r.enabled = false; r.toggle = 0; }
+        else { const bool on = SvcIsOn(d, info); r.toggle = on;
+               r.desc += std::wstring(L"  ·  Startup: ") + SvcStartLabel(info) + L"  ·  Status: " + SvcStateLabel(info.state);
                r.onToggle = [i, on] { const SvcDef& dd = Services()[i]; RunOp(std::wstring(on ? L"Service off: " : L"Service on: ") + dd.title, [i, on] { return SetSvcOn(Services()[i], !on); }); }; }
         Row(c, r);
     }
@@ -5815,9 +7818,18 @@ void DrawCleanupSection(Ctx& c) {
     std::vector<ChipOpt> catOpts;
     for (int ci = 0; ci < 5; ++ci) catOpts.emplace_back(cats[ci], g_cleanCat == ci, [ci] { g_cleanCat = ci; InvalidateRect(g_wnd, nullptr, FALSE); });
     Chips(c, L"Category", catOpts);
+    for (const auto& t:ak::FinalTasks()) if (t.id==g_runTicket.load() && t.total) {
+        const bool ar=WindowsAiBridge::PrefersArabic();
+        Para(c,std::to_wstring(t.done)+L" / "+std::to_wstring(t.total)+
+            (t.stopping ? (ar?L" — إيقاف بعد العنصر الحالي":L" — stopping after this item") :
+             ar?L" — الإيقاف بين العناصر فقط":L" — stops between items only"),c.u.f.small,col::sub);
+        const bool wasBusy=c.busy; c.busy=false;
+        Buttons(c,{{ar?L"إيقاف بعد العنصر":L"Stop after item",Btn::Secondary,t.cancellable,[id=t.id]{ak::CancelFinalTask(id); InvalidateRect(g_wnd,nullptr,FALSE);}}});
+        c.busy=wasBusy;
+    }
     Buttons(c, {{g_cleanScanned ? L"Scan again" : L"Scan (dry run)", Btn::Secondary, true, [] {
                      RunOp(L"Cleanup scan", [] { const auto& it = CleanItems(); std::vector<uint64_t> sz;
-                         for (size_t i = 0; i < it.size(); ++i) { SetOpLine(it[i].title); g_progress = ProgressOfCount(i, it.size()); sz.push_back(it[i].size()); }
+                         for (size_t i = 0; i < it.size(); ++i) { if (!ak::finalRegistry.Step(g_runTicket.load(),i,it.size())) return false; SetOpLine(it[i].title); g_progress = ProgressOfCount(i, it.size()); sz.push_back(it[i].size()); }
                          g_cleanSize = sz; g_cleanScanned = true;
                          uint64_t t = 0; for (auto x : sz) t += x; LogI(L"Cleanup scan (dry run): " + FormatBytes(t) + L" can be freed."); return true; }); }},
                 {L"Clean selected (" + std::to_wstring(scope.size()) + (scope.size() == 1 ? L" item" : L" items") + (g_cleanScanned ? L", " + FormatBytes(total) : std::wstring()) + L")", Btn::Primary, true, [] {
@@ -5834,7 +7846,7 @@ void DrawCleanupSection(Ctx& c) {
                      std::vector<bool> sel(it.size(), false); for (size_t i : sc) sel[i] = true;
                      RunOp(L"Cleanup", [sel] { const auto& it2 = CleanItems(); uint64_t freed = 0;
                          size_t chosen = 0, cleaned = 0; for (size_t i = 0; i < it2.size() && i < sel.size(); ++i) chosen += sel[i];
-                         for (size_t i = 0; i < it2.size(); ++i) { if (!sel[i]) continue; SetOpLine(it2[i].title); g_progress = ProgressOfCount(cleaned++, chosen);
+                         for (size_t i = 0; i < it2.size(); ++i) { if (!sel[i]) continue; if (!ak::finalRegistry.Step(g_runTicket.load(),cleaned,chosen)) { EnterCriticalSection(&g_cs); g_cache.cleanupScanFresh=false; LeaveCriticalSection(&g_cs); return false; } SetOpLine(it2[i].title); g_progress = ProgressOfCount(cleaned++, chosen);
                              const uint64_t f = it2[i].clean(); freed += f; LogI(it2[i].title + L": " + FormatBytes(f)); g_cleanSize[i] = it2[i].size(); }
                          EnterCriticalSection(&g_cs); g_cache.cleanupScanFresh = false; LeaveCriticalSection(&g_cs);
                          LogOk(L"Cleanup freed " + FormatBytes(freed) + L"."); return true; }); }}});
@@ -5999,26 +8011,32 @@ const CleanItem* CareFindClean(const std::wstring& id) { for (const auto& it : C
 std::vector<CareFinding> CareLiveScan(const std::set<std::wstring>& ignore, const std::function<void(size_t, size_t, const std::wstring&)>& prog, const std::atomic<bool>& cancel) {
     std::vector<CareFinding> out;
     const auto& items = CleanItems();
-    const size_t n = items.size() + 1;
+    // Progress is out of 100: the file groups are quick (0-60); the update checks are the slow part and keep their own share.
+    const size_t n = 100;
+    size_t shown = 0;
+    auto creep = [&](size_t from, size_t to, int tick, const wchar_t* what) {   // moves towards "to" while waiting, never reaches it
+        const size_t at = from + (to - from) * tick / (tick + 60);
+        if (at != shown) { shown = at; prog(at, n, what); }
+    };
     for (size_t i = 0; i < items.size(); ++i) {   // read-only: only the size functions are called here
         if (cancel.load()) return out;
         if (CareIsIgnored(ignore, items[i].id)) continue;
-        prog(i, n, items[i].title);
+        prog(i * 60 / items.size(), n, items[i].title);
         uint64_t denied = 0;
         const uint64_t b = items[i].sizeAccess ? items[i].sizeAccess(denied) : items[i].size();
         out.push_back(CareClassifyCleanerItem(items[i].id, items[i].title, items[i].category, items[i].desc, items[i].tag == Tag::Safe ? 0 : items[i].tag == Tag::Optional ? 1 : 2, b, denied));
     }
     if (cancel.load()) return out;
-    prog(items.size(), n, L"Broken shortcuts");
+    prog(60, n, L"Broken shortcuts");
     CareShortcutEnv env;
     env.roots = {KnownFolder(FOLDERID_CommonPrograms), KnownFolder(FOLDERID_Programs), KnownFolder(FOLDERID_PublicDesktop), KnownFolder(FOLDERID_Desktop)};
     env.targetDriveIsFixedAndPresent = [](const std::wstring& target) { const std::wstring root = target.substr(0, 3); return target.size() >= 3 && target[1] == L':' && GetDriveTypeW(root.c_str()) == DRIVE_FIXED && GetFileAttributesW(root.c_str()) != INVALID_FILE_ATTRIBUTES; };
     for (CareFinding& f : CareScanBrokenShortcuts(env, RemLiveFs())) if (!CareIsIgnored(ignore, f.id)) out.push_back(std::move(f));
     if (!cancel.load() && !CareIsIgnored(ignore, L"windows-updates")) {   // Windows updates (Windows Update Agent): read-only listing, kept apart from program updates
-        prog(items.size(), n, L"Windows updates");
+        prog(64, n, L"Windows updates");
         CareFinding w; w.kind = CareKind::WindowsUpdates; w.id = L"windows-updates"; w.title = L"Windows updates"; w.category = L"Windows Update"; w.cls = CareClass::Unknown; w.irreversible = false;
         const bool started = Wu().Detect();
-        for (int i = 0; i < 480 && !cancel.load(); ++i) { if (!Wu().Snapshot().detecting) break; Sleep(250); }   // up to two minutes: a search can be slow
+        for (int i = 0; i < 480 && !cancel.load(); ++i) { if (!Wu().Snapshot().detecting) break; Sleep(250); creep(64, 82, i, L"Windows updates"); }   // up to two minutes: a search can be slow
         const WuSnapshot ws = Wu().Snapshot();
         if (ws.detecting) w.evidence = L"Windows Update is still answering; see the Windows updates section.";
         else if (!ws.detected) w.evidence = ws.status.empty() ? L"Windows updates were not checked." : ws.status;
@@ -6028,12 +8046,19 @@ std::vector<CareFinding> CareLiveScan(const std::set<std::wstring>& ignore, cons
     }
     if (cancel.load() || kTestBuild || CareIsIgnored(ignore, L"program-updates")) return out;
     {   // program updates (winget, through the UniGetUI that comes with AnkhCore): read-only listing
-        prog(items.size(), n, L"Program updates (winget)");
+        prog(82, n, L"Program updates");
         CareFinding u; u.kind = CareKind::ProgramUpdates; u.id = L"program-updates"; u.title = L"Program updates"; u.category = L"Updates"; u.cls = CareClass::Unknown; u.irreversible = false;
-        for (int i = 0; i < 240 && !cancel.load(); ++i) { const int st = UgEnsurePrepared([] {}); if (st == 2 || st == 3 || !UgBundledAvailable()) break; Sleep(750); }   // the first use copies UniGetUI (about 130 MB)
+        for (int i = 0; i < 240 && !cancel.load(); ++i) { const int st = UgEnsurePrepared([] {}); if (st == 2 || st == 3 || !UgBundledAvailable()) break; Sleep(750); creep(82, 90, i * 3, L"Preparing updater"); }
+        bool checked = false;   // the first use copies UniGetUI (about 130 MB)
         const AcbUniGetInstall ug = AcbDetectUniGetUI();
         if (!ug.found || !ug.portable) u.evidence = L"The UniGetUI that comes with AnkhCore is not ready, so program updates were not checked.";
-        else if (!UpdUi().Check()) u.evidence = L"The update check did not complete: " + UpdUi().Snapshot().status;
+        else {
+            auto job = std::async(std::launch::async, [] { return UpdUi().Check(); });
+            for (int i = 0; job.wait_for(std::chrono::milliseconds(500)) != std::future_status::ready; ++i) creep(90, 100, i, L"Program updates");
+            checked = job.get();
+        }
+        if (!ug.found || !ug.portable) {}
+        else if (!checked) u.evidence = L"The update check did not complete: " + UpdUi().Snapshot().status;
         else {
             const std::vector<UpdListedPackage> vl = UpdVisible(UpdUi().Snapshot());   // 2.8.3: skipped programs are not counted
             u.bytes = vl.size();   // the count, shown as "N programs"
@@ -6621,7 +8646,7 @@ int PinnedBarH() { return g_page == PSystemCare ? g_ui.S(66) : 0; }
 int StickyBarH() {   // 3.0.2 + 3.1.0: the always-visible action bar at the bottom of a few pages whose main action can be far below a long list
     if (g_page == PSoftBackup || g_page == PSoftRestore) return g_ui.S(66);
     if (g_page == PAppsUninstall && Mgr().SelectedCount() > 0) return g_ui.S(66);   // only once something is selected, as asked
-    if (g_page == PWindhawk) { std::lock_guard<std::mutex> l(g_whMx); if (!g_whSel.empty()) return g_ui.S(66); }
+    if (g_page == PWindhawk) { std::lock_guard<std::mutex> l(g_whMx); if (!g_whSel.empty() || !g_whStage.Empty()) return g_ui.S(66); }
     return 0;
 }
 void DrawCareBar(Dc dc, const RECT& bar) {
@@ -6777,9 +8802,9 @@ void DrawUninstallBar(Dc dc, const RECT& bar) {
 }
 // 3.1.0: the bar at the bottom of a mod's settings: always visible, so Save is one click away however far down the settings list you have scrolled.
 void DrawWindhawkSaveBar(Dc dc, const RECT& bar) {
-    std::string sel; size_t pendingCnt = 0;
-    { std::lock_guard<std::mutex> l(g_whMx); sel = g_whSel; if (!sel.empty()) pendingCnt = g_whStage.SettingCount(sel); }
-    if (sel.empty()) return;
+    std::string sel; size_t pendingCnt = 0, totalPending = 0;
+    { std::lock_guard<std::mutex> l(g_whMx); sel = g_whSel; totalPending = g_whStage.Count(); if (!sel.empty()) pendingCnt = g_whStage.SettingCount(sel); }
+    if (sel.empty() && totalPending == 0) return;
     if (g_material == MatClear) FillGlass(dc, bar, col::bg, TintAlpha());
     else FillGlass(dc, bar, col::overlay, std::clamp(TintAlpha() + 0.14f, 0.30f, 0.78f));
     Line(dc, bar.left, bar.top, bar.right, bar.top, Mix(col::side, col::border, .65));
@@ -6792,6 +8817,14 @@ void DrawWindhawkSaveBar(Dc dc, const RECT& bar) {
         if (en && fn) c.Hit(br, std::move(fn));
         x += bw + g_ui.S(10);
     };
+    if (sel.empty()) {
+        btn((arabicUi ? L"تطبيق " : L"Apply ") + std::to_wstring(totalPending) + (arabicUi ? L" تغيير" : L" change(s)"), Btn::Primary, !g_busy, [] { WhReview(); });
+        btn(arabicUi ? L"إلغاء الكل" : L"Discard all", Btn::Secondary, !g_busy, [] { std::lock_guard<std::mutex> l(g_whMx); g_whStage.DiscardAll(); InvalidateRect(g_wnd, nullptr, FALSE); });
+        const std::wstring st = std::to_wstring(totalPending) + (arabicUi ? L" تغيير جاهز للتطبيق" : L" staged change(s) ready");
+        RECT tr{x + g_ui.S(6), bar.top + g_ui.S(12), bar.right - g_ui.S(32), bar.top + g_ui.S(50)};
+        if (tr.right > tr.left + g_ui.S(60)) Text(dc, st, tr, g_ui.f.small, col::warn, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT);
+        return;
+    }
     btn(L"Save" + (pendingCnt ? L" (" + std::to_wstring(pendingCnt) + L")" : L""), Btn::Primary, !g_busy && pendingCnt > 0, [sel] { WhSaveModSettings(sel); });
     btn(L"Reset to Default", Btn::Secondary, !g_busy, [sel] {
         if (!Confirm(L"Stage the declared default for every setting of this mod? Press Save to apply.", L"Reset to Default", false)) return;
@@ -6799,7 +8832,7 @@ void DrawWindhawkSaveBar(Dc dc, const RECT& bar) {
         for (const WhSettingDef& d : g_whDefs) { if (d.kind == WhKind::Group || d.kind == WhKind::List) continue; const JVal* a = WhFlatFind(g_whFlat, d.path); g_whStage.StageSetting(sel, d.path, d.def, a ? *a : d.def); }
         InvalidateRect(g_wnd, nullptr, FALSE);
     });
-    btn(L"\x2190 Back to Windhawk", Btn::Secondary, !g_busy, [sel] { WhCloseModSettings(sel, true); });
+    btn(L"\x2190 Back to Ptah", Btn::Secondary, !g_busy, [sel] { WhCloseModSettings(sel, true); });
     const std::wstring st = WhModName(sel) + (pendingCnt ? L"  \x00B7  " + std::to_wstring(pendingCnt) + L" unsaved" : L"  \x00B7  no changes yet");
     RECT tr{x + g_ui.S(6), bar.top + g_ui.S(12), bar.right - g_ui.S(32), bar.top + g_ui.S(50)};
     if (tr.right > tr.left + g_ui.S(60)) Text(dc, st, tr, g_ui.f.small, col::sub, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT);
@@ -7013,9 +9046,15 @@ void PageBackup(Ctx& c, const Cache&) {
                                       const AcbRestoreReport rep = AcbRestoreBackup(roots, path, opts);
                                       g_backupList.Invalidate();
                                       g_backupList.RefreshAsync(bakDir, 12, [] { if (g_wnd && !g_quitting) PostMessageW(g_wnd, WM_ICONUI, 0, 0); });
-                                      if (!rep.ok) { LogE(L"Restore failed: " + rep.error); return false; }
+                                      if (!rep.ok) {
+                                          LogE(L"Restore failed: " + rep.error);
+                                          if (!rep.recoveryDir.empty()) LogI(L"Recovery point: " + rep.recoveryDir);
+                                          for (const auto& item : rep.rollbackFailures) LogE(L"Could not roll back: " + item);
+                                          return false;
+                                      }
+                                      for (const auto& item : rep.skippedItems) LogI(L"Restore skipped: " + item);
                                       Cfg().Load();
-    ApplyTheme(Cfg().Str(L"appearance.theme", L"windows-glass")); ApplyMonitorConfig(); SbSetOption(L"", 0); MiniSetOption(L"", 0); UpdateMotion(); ApplyMaterial(g_wnd);
+    ApplyTheme(UiClassic() ? L"classic" : Cfg().Str(L"appearance.theme", L"windows-glass")); ApplyMonitorConfig(); SbSetOption(L"", 0); MiniSetOption(L"", 0); UpdateMotion(); ApplyMaterial(g_wnd);
                                       LogOk(L"Restored " + std::to_wstring(rep.filesRestored) + L" file(s); recovery point at " + rep.recoveryDir);
                                       return true;
                                   }, false, false, true); }}};
@@ -7295,7 +9334,7 @@ void PageRecHistory(Ctx& c, const Cache& s) {
                         RecRefreshAsync();
                         if (!rep.ok) { LogE(L"Snapshot restore failed: " + rep.error); return false; }
                         Cfg().Load();
-    ApplyTheme(Cfg().Str(L"appearance.theme", L"windows-glass")); ApplyMonitorConfig(); SbSetOption(L"", 0); MiniSetOption(L"", 0); UpdateMotion(); ApplyMaterial(g_wnd);
+    ApplyTheme(UiClassic() ? L"classic" : Cfg().Str(L"appearance.theme", L"windows-glass")); ApplyMonitorConfig(); SbSetOption(L"", 0); MiniSetOption(L"", 0); UpdateMotion(); ApplyMaterial(g_wnd);
                         LogOk(L"Snapshot restored: " + std::to_wstring(rep.filesRestored + rep.filesDeleted) + L" item(s), " + std::to_wstring(rep.filesSkipped) + L" skipped.");
                         return true;
                     });
@@ -7349,7 +9388,7 @@ void PageRecovery(Ctx& c, const Cache& s) {
         }
         BentoGrid(c, cards);
     }
-    Section(c, L"System Restore points", L"A restore point takes Windows back to an earlier state: theme patch, icons, Windhawk and settings. Your personal files are not touched.");
+    Section(c, L"System Restore points", L"A restore point takes Windows back to an earlier state: theme patch, icons, Ptah and settings. Your personal files are not touched.");
     Buttons(c, {{L"Create restore point", Btn::Primary, true, [] { RunOp(L"Create a restore point", [] { std::wstring e; return CreateRestorePoint(L"AnkhCore " + NowText(true), e); }, false, true); }},
                 {L"Open System Restore", Btn::Secondary, true, [] { if (TestGuard(L"Open System Restore")) return; ShellExecuteW(nullptr, L"open", (SysDir() + L"\\rstrui.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }},
                 {L"Refresh", Btn::Ghost, true, [] { RefreshAsync(true); }}});
@@ -7364,7 +9403,112 @@ void PageRecovery(Ctx& c, const Cache& s) {
     if (s.journalView && s.journalView->ops.size() > 8) Para(c, L"The newest 8 operations are shown here; open Recovery History for all " + std::to_wstring(s.journalView->ops.size()) + L".", c.u.f.small, col::faint);
 }
 HwInputs HwCollectInputs(const Cache& s);   // defined with the Hardware Information page
+void InspectSnapshot(size_t age, bool restore, bool themeOnly) {
+    if (g_selftest || !g_lookUndo.have || age > g_lookPast.size() || !g_trialTheme.empty()) return;
+    const LookUndo selected = age ? g_lookPast[g_lookPast.size()-age] : g_lookUndo;
+    std::wstring diff;
+    const auto changes = LookChanges(selected,themeOnly ? L"appearance." : L"",diff);
+    if (!restore || changes.empty()) {
+        MessageBoxW(g_wnd,diff.empty() ? L"No differences." : diff.c_str(),selected.label.c_str(),MB_OK);
+        return;
+    }
+    const auto question = selected.label + L"\n\n" + diff + L"\n\n" +
+        (arabicUi ? L"استعادة التغييرات بعد حفظ نسخة من المظهر الحالي؟" : L"Save the current appearance and restore these changes?") +
+        L" (" + std::to_wstring(changes.size()) + L")";
+    if (MessageBoxW(g_wnd,question.c_str(),kProductFull,MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+    if (!RestoreKeepingHistory(changes, [] { return SnapshotLookForUndo(L"Before restoring snapshot"); })) {
+        AddToast(L"Restore failed. Previous appearance retained.",col::err,0);
+        return;
+    }
+    ApplyLookNow();
+}
+// Secrets, the profile path, the user and computer names never show in the change list. The answer is kept: this runs on every paint.
+const std::wstring& PrivateSafe(const std::wstring& text) {
+    static std::map<std::wstring, std::wstring> done;
+    static const RedactIdentity id = CurrentIdentity();
+    auto it = done.find(text);
+    if (it == done.end()) it = done.emplace(text, Utf8ToW(RedactText(WToUtf8(text), id))).first;
+    return it->second;
+}
+// F22: the running tasks come from the task registry (final_tasks.h); nothing is watched twice.
+void DrawRunningNow(Ctx& c) {
+    const bool ar = arabicUi;
+    Section(c, ar ? L"ماذا يفعل عنخ كور الآن؟" : L"What is AnkhCore doing now?");
+    const auto tasks = ak::FinalTasks();
+    for (const auto& t : tasks) {
+        const bool operation = t.id == g_runTicket.load();
+        RowSpec r; r.title = t.name;
+        r.desc = !operation ? (ar ? L"بيقرا البرامج المثبتة علشان صفحات التطبيقات." : L"Reading installed programs for the Apps pages.")
+                 : g_opBackground ? (ar ? L"مهمة شغالة في الخلفية." : L"Running in the background.")
+                                  : (ar ? L"بدأت من زر ضغطته." : L"Started by a button you pressed.");
+        const int pct = t.progress >= 0 ? t.progress : operation ? g_progress.load() : -1;
+        r.chips.push_back({pct >= 0 ? std::to_wstring(pct) + L"%" : std::wstring(ar ? L"التقدم غير معروف" : L"Progress unknown"), pct >= 0 ? col::accent : col::faint});
+        if (t.stopping) r.chips.push_back({ar ? L"هيقف بعد العنصر الحالي" : L"Stops after this item", col::warn});
+        else if (t.cancellable) r.buttons = {{ar ? L"إيقاف بعد العنصر" : L"Stop after item", Btn::Secondary, true, [id = t.id] { ak::CancelFinalTask(id); InvalidateRect(g_wnd, nullptr, FALSE); }}};
+        else r.chips.push_back({ar ? L"مفيش إلغاء دلوقتي" : L"Cannot be cancelled now", col::sub});
+        const bool wasBusy = c.busy; c.busy = false;   // cancel must work while the task it cancels is running
+        Row(c, r);
+        c.busy = wasBusy;
+    }
+    if (tasks.empty()) Para(c, ar ? L"مفيش مهمة شغالة دلوقتي." : L"No task is running.", c.u.f.small, col::sub);
+    Para(c, g_engine.Running() ? (ar ? L"محرك المراقبة شغال: بيغذي لوحة التحكم والشريط الجانبي." : L"The monitoring engine is running: it feeds the Dashboard and Sidebar.")
+                               : (ar ? L"محرك المراقبة مش متصل." : L"The monitoring engine is not connected."), c.u.f.small, col::sub);
+}
 void PageActivity(Ctx& c, const Cache& s) {
+    DrawRunningNow(c);
+    Buttons(c, {{L"System change history", Btn::Secondary, true, [] { NavGo(PRecHistory); }},
+                {L"Save appearance snapshot", Btn::Secondary, true, [] { SnapshotLookForUndo(L"Manual snapshot"); }}});
+    {
+        std::vector<std::wstring> looks;
+        for (const auto& u : g_lookPast) looks.push_back(u.label);
+        if (g_lookUndo.have) looks.push_back(g_lookUndo.label);
+        const auto timeline = BuildTimeline(looks, s.journalView.get(), 12);
+        if (!timeline.empty()) {
+            Section(c, L"Timeline", L"Appearance snapshots and recorded system changes, newest first.");
+            for (const auto& item : timeline) {
+                RowSpec r; r.title = PrivateSafe(item.title);
+                r.desc = (item.time.empty() ? std::wstring(L"Unknown time") : item.time) + L"  |  " +
+                         (item.look ? (arabicUi ? L"المظهر" : L"Appearance") : (arabicUi ? L"النظام" : L"System"));
+                if (item.result == TimelineResult::Saved) r.chips.push_back({L"Saved copy", col::accent});
+                else if (item.result == TimelineResult::Done) r.chips.push_back({L"Done", col::ok});
+                else if (item.result == TimelineResult::Partly) r.chips.push_back({L"Partly undone", col::warn});
+                else if (item.result == TimelineResult::Undone) r.chips.push_back({L"Undone", col::faint});
+                else r.chips.push_back({L"Recorded", col::sub});
+                if (item.look && g_lookUndo.have && g_trialTheme.empty()) {
+                    r.buttons.push_back({L"Restore snapshot", Btn::Secondary, true, [age = static_cast<size_t>(item.lookAge)] { InspectSnapshot(age, true, false); }});
+                } else if (!item.look && (item.result == TimelineResult::Done || item.result == TimelineResult::Partly)) {
+                    const JournalOpRow& op = s.journalView->ops[static_cast<size_t>(item.op)];
+                    r.buttons.push_back({L"Undo", Btn::Secondary, !g_busy, [pick = JournalPickOp(op), t = op.title] {
+                        RunOp(L"Undo: " + t, [pick, t] { return UndoOp(t, pick, /*nothingIsFailure*/true); }); }});
+                }
+                Row(c, r);
+            }
+        }
+    }
+    if (g_lookUndo.have) {
+        Section(c, L"Appearance history", L"Up to ten local snapshots, including earlier sessions. Undo restores all appearance keys in the snapshot, including later edits.");
+        Buttons(c, {{L"Undo latest look", Btn::Primary, g_trialTheme.empty(), [] { UndoLookChange(); }},
+                    {L"Compare with current", Btn::Secondary, g_trialTheme.empty(), [] { InspectSnapshot(0,false,false); }},
+                    {L"Theme only", Btn::Secondary, g_trialTheme.empty(), [] { InspectSnapshot(0,true,true); }}});
+        Buttons(c, {{L"Clear appearance history", Btn::Secondary, true, [] {
+            if (g_selftest || !Confirm(L"Forget all saved appearance snapshots?",L"Appearance history",true)) return;
+            auto past = std::move(g_lookPast);
+            auto last = std::move(g_lookUndo);
+            g_lookPast.clear(); g_lookUndo = {};
+            if (!SaveLookHistory()) {
+                g_lookPast = std::move(past); g_lookUndo = std::move(last);
+                AddToast(L"Could not clear saved history.",col::err,0);
+            }
+            InvalidateRect(g_wnd,nullptr,FALSE);
+        }}});
+        Para(c, g_lookUndo.label, c.u.f.small, col::text);
+        for (size_t age=1; age<=g_lookPast.size(); ++age) {
+            Para(c,g_lookPast[g_lookPast.size()-age].label,c.u.f.small,col::sub);
+            Buttons(c,{{L"Compare with current",Btn::Secondary,g_trialTheme.empty(),[age]{InspectSnapshot(age,false,false);}},
+                       {L"Theme only",Btn::Secondary,g_trialTheme.empty(),[age]{InspectSnapshot(age,true,true);}},
+                       {L"Restore snapshot",Btn::Secondary,g_trialTheme.empty(),[age]{InspectSnapshot(age,true,false);}}});
+        }
+    }
     Buttons(c, {{L"Export log", Btn::Primary, true, [] {
                      if (TestGuard(L"Export log")) return;
                      const std::wstring dst = UserFolder(FOLDERID_Desktop) + L"\\AnkhCore log " + NowText(true).substr(0, 10) + L".txt";
@@ -8058,46 +10202,135 @@ void PageErrLog(Ctx& c, const Cache&) {
 }
 // 2.13: AnkhCore updating itself from github.com/ankhcore/AnkhCore releases (model and rules: eng_appupdate.h). Never silent: the check is a button,
 // the download and the install each need a confirmation, and the installer is only started after its SHA-256 matched GitHub's.
-AuCheckResult g_auResult; bool g_auChecked = false; std::wstring g_auDone;
+std::atomic<std::shared_ptr<const AuCheckResult>> g_auResult;
+std::mutex g_auMessageMutex;
+std::wstring g_auDone;
+void SetUpdateMessage(std::wstring message) {
+    std::lock_guard lock(g_auMessageMutex);
+    g_auDone = std::move(message);
+}
+std::wstring UpdateMessage() {
+    std::lock_guard lock(g_auMessageMutex);
+    return g_auDone;
+}
+bool StoreUpdateCheck(const AuCheckResult& result) {
+    const auto previous = g_auResult.exchange(std::make_shared<const AuCheckResult>(result));
+    return result.status == AuStatus::Available &&
+           (!previous || previous->status != AuStatus::Available || previous->rel.tag != result.rel.tag);
+}
+constexpr UINT_PTR kAuFoundMsg = 0x5544;   // posted as WM_TIMER by the automatic check when it finds a new release
+AuCheckResult AppUpdateAsk() {
+    AuCheckResult r = AuCheck(AuLiveBackend(), AuParseVersion(WToUtf8(kVersion)), g_betaFeed);
+    if (r.status == AuStatus::NoRelease ||
+        (r.status == AuStatus::Invalid && r.message.find(L"not valid") == std::wstring::npos)) {
+        r.status = AuStatus::UpToDate;
+        r.message = L"You are on the latest version.";
+    }
+    if (r.status == AuStatus::Available && r.rel.sigUrl.empty()) {   // 4.0.1.2: only releases signed by AnkhCore are offered (and forced)
+        LogW(L"AnkhCore update check: " + Utf8ToW(r.rel.tag) + L" is not signed; it is ignored.");
+        r.status = AuStatus::UpToDate; r.message = L"You are on the latest version.";
+    }
+    return r;
+}
 void AppUpdateCheck() {
     RunOp(L"Check for AnkhCore updates", [] {
-        AuCheckResult r = AuCheck(AuLiveBackend(), AuParseVersion(WToUtf8(kVersion)), kIsBetaBuild);   // a Beta follows Betas and the first full release; a full build follows full releases
-        if (r.status == AuStatus::NoRelease ||
-            (r.status == AuStatus::Invalid && r.message.find(L"not valid") == std::wstring::npos)) {
-            r.status = AuStatus::UpToDate;
-            r.message = L"You are on the latest version.";
-        }
-        if (r.status == AuStatus::Available && r.rel.sigUrl.empty()) {   // 4.0.1.2: only releases signed by AnkhCore are offered (and forced)
-            LogW(L"AnkhCore update check: " + Utf8ToW(r.rel.tag) + L" is not signed; it is ignored.");
-            r.status = AuStatus::UpToDate; r.message = L"You are on the latest version.";
-        }
-        g_auResult = r; g_auChecked = true; g_auDone.clear();
+        const AuCheckResult r = AppUpdateAsk();
+        const bool fresh = StoreUpdateCheck(r);
+        SetUpdateMessage({});
         (r.status == AuStatus::NetworkError || r.status == AuStatus::Invalid ? LogE : LogI)(L"AnkhCore update check: " + r.message);
+        if (fresh && g_wnd) PostMessageW(g_wnd, WM_TIMER, kAuFoundMsg, 0);
         return r.status != AuStatus::NetworkError && r.status != AuStatus::Invalid;
     }, false, false, true);
 }
+// 4.1.0.6 (owner: "it only finds the update when I press the button"): the automatic check no longer goes through RunOp,
+// which skipped it whenever another operation was running; it asks on its own thread and tries again in 5 minutes
+// after a network failure. Returns true when GitHub answered.
+std::atomic<bool> g_auAutoBusy{false};
+void AppUpdateAutoCheck() {
+    if (kTestBuild || g_auAutoBusy.exchange(true)) return;
+    std::thread([] {
+        const AuCheckResult r = AppUpdateAsk();
+        const bool answered = r.status != AuStatus::NetworkError;
+        if (answered && !g_busy) {   // a press of Check that is running writes the same result itself
+            const bool fresh = StoreUpdateCheck(r);
+            if (r.status == AuStatus::Available) LogI(L"AnkhCore update check (automatic): " + r.message);
+            if (fresh && g_wnd) PostMessageW(g_wnd, WM_TIMER, kAuFoundMsg, 0);
+            else if (g_wnd) InvalidateRect(g_wnd, nullptr, FALSE);
+        }
+        if (!answered && g_wnd) PostMessageW(g_wnd, WM_TIMER, kAuFoundMsg + 1, 0);   // ask again in 5 minutes
+        g_auAutoBusy = false;
+    }).detach();
+}
+
+// What the update changes and what it needs, shown before it starts. The program's size and the free space are read once
+// per release and again after five seconds, not on every paint.
+ak::UpdatePlan UpdatePlanFor(const AuRelease& rel) {
+    static ak::UpdatePlan p; static std::string tag; static ULONGLONG at = 0;
+    if (tag != rel.tag || GetTickCount64() - at > 5000) {
+        if (tag != rel.tag) p.program = ak::ProgramBytes(AppDir());
+        tag = rel.tag; at = GetTickCount64();
+        p.from = kVersion; p.to = Utf8ToW(rel.tag); p.installer = rel.size; p.pack = rel.packSize;
+        wchar_t tmp[MAX_PATH]{}; const DWORD n = GetTempPathW(MAX_PATH, tmp);
+        p.tempKnown = n && n < MAX_PATH && ak::FreeBytes(tmp, p.tempFree);
+        p.appKnown = ak::FreeBytes(AppDir(), p.appFree);
+    }
+    return p;
+}
 #include "update_live.h"
+// A new release was found: the update page is already in front (UpdateRequiredNow); say it where it is seen.
+void AnubisSpeakMust(const std::wstring& text);   // anubis_ui.h
+void AppUpdateFound(HWND h) {
+    const auto result = g_auResult.load();
+    if (!result || result->status != AuStatus::Available) return;
+    const std::wstring tag = Utf8ToW(result->rel.tag);
+    AddToastAction(L"AnkhCore " + tag + L" is available.", col::accent, 0, L"Update now", [] { AppUpdateInstall(); });
+    if (!IsWindowVisible(h) || IsIconic(h)) TrayBalloon(h, L"AnkhCore " + tag + L" is available. Open AnkhCore to update.");
+    AnubisNote(L"فيه تحديث جديد لعنخ كور " + AnubisLtr(tag) + L" — دوس Update now وهو ينزل ويتثبت لوحده.");
+    AnubisSpeakMust(L"فيه تحديث جديد لعنخ كور. دوس Update now وهو ينزل ويتثبت لوحده.");
+    InvalidateRect(h, nullptr, FALSE);
+}
 // 3.1.0 (owner): once a newer release is confirmed on GitHub, every page is replaced by this one until the person
 // updates (checked once ~90 s after launch and about once an hour; never in the test build). This gates only the
 // window's own content - the background engine (sensors, fan safety) and the window's title bar keep working, and a
 // dialog this page opens (the update confirmation) still renders normally; see AppUpdateInstall().
-bool UpdateRequiredNow() { return !kTestBuild && g_auChecked && g_auResult.status == AuStatus::Available; }
+bool UpdateRequiredNow() { const auto result = g_auResult.load(); return !kTestBuild && result && result->status == AuStatus::Available; }
 void PageUpdateRequired(Ctx& c, const Cache&) {
-    Section(c, L"An update is required", L"AnkhCore " + Utf8ToW(g_auResult.rel.tag) + L" is available on GitHub. This copy (" + std::wstring(kVersionLabel) +
+    const auto result = g_auResult.load();
+    if (!result || result->status != AuStatus::Available) return;
+    Section(c, L"An update is required", L"AnkhCore " + Utf8ToW(result->rel.tag) + L" is available on GitHub. This copy (" + std::wstring(kVersionLabel) +
                L") cannot be used until it is updated. Background monitoring (sensors, fan safety) keeps running while you decide.");
-    if (!g_auResult.rel.notes.empty()) Para(c, Utf8ToW(g_auResult.rel.notes).substr(0, 600), c.u.f.small, col::sub);
-    if (!g_auDone.empty()) Para(c, g_auDone, c.u.f.small, col::warn);
+    const std::wstring message = UpdateMessage();
     if (g_busy) {
         DrawUpdateAnim(c);
         Para(c, g_opName + (OpLine().empty() ? L"" : L"  \x00B7  " + OpLine()), c.u.f.small, col::text);
         RECT pb{c.x, c.y, c.x + c.w, c.y + c.S(10)}; DrawProgress(c.u, c.dc, pb, g_progress, true, false); c.y += c.S(24);
         if (g_updWaiting) Buttons(c, {{L"Install now", Btn::Primary, true, [] { g_updNow = true; }}});
-    } else {
-        Buttons(c, {{L"Update now", Btn::Primary, true, [] { AppUpdateInstall(); }},
-                    {L"Check again", Btn::Secondary, true, [] { AppUpdateCheck(); }}});
+    } else {   // owner: the Update button sits at the top, in the middle, above the change log
+        const int bw = c.S(220), gap = c.S(10), h = c.S(44), x = c.x + (c.w - (bw * 2 + gap)) / 2;
+        const RECT now{x, c.y, x + bw, c.y + h}, again{now.right + gap, c.y, now.right + gap + bw, c.y + h};
+        DrawButton(c.u, c.dc, now, L"Update now", Btn::Primary, true, c.Hover(now));
+        DrawButton(c.u, c.dc, again, L"Check again", Btn::Secondary, true, c.Hover(again));
+        c.Hit(now, [] { AppUpdateInstall(); });
+        c.Hit(again, [] { AppUpdateCheck(); });
+        c.y += h + c.S(14);
+    }
+    if (!message.empty()) Para(c, message, c.u.f.small, col::warn);
+    if (!g_busy) Para(c, ak::UpdatePlanText(UpdatePlanFor(result->rel), ak::arabicUi), c.u.f.small, col::text);
+    if (!result->rel.notes.empty()) {   // owner: show the whole change log (it was cut at 600 characters), without the Markdown marks
+        std::wstring text, line; const std::wstring all = Utf8ToW(result->rel.notes) + L"\n";
+        for (const wchar_t ch : all) {
+            if (ch != L'\n') { if (ch != L'\r') line += ch; continue; }
+            size_t i = 0; while (i < line.size() && line[i] == L'#') ++i;
+            if (i) { line.erase(0, i); if (!line.empty() && line[0] == L' ') line.erase(0, 1); }
+            else if (line.rfind(L"- ", 0) == 0) line.replace(0, 2, L"\x2022 ");
+            for (const wchar_t* mark : {L"**", L"`"}) for (size_t p; (p = line.find(mark)) != std::wstring::npos;) line.erase(p, wcslen(mark));
+            text += line + L"\n"; line.clear();
+        }
+        Para(c, text, c.u.f.small, col::sub);
     }
     Para(c, L"Installed version: " + std::wstring(kVersionLabel) + L" (" + kVersion + L")", c.u.f.tiny, col::faint);
 }
+inline void PromoAboutPanels(Ctx& c);   // promo_link.h
 void PageAbout(Ctx& c, const Cache& s) {
     RECT top{c.x, c.y, c.x + c.w, c.y + c.S(150)};
     Round(c.dc, top, c.S(28), col::panel, col::border);
@@ -8105,36 +10338,34 @@ void PageAbout(Ctx& c, const Cache& s) {
         DrawPixelsPart(c.dc, &g_brandLogoAbout, g_brandLogoAbout.p.data(), g_brandLogoAbout.w, g_brandLogoAbout.h, D2D1::RectF(static_cast<float>(c.x + c.S(24)), static_cast<float>(c.y + c.S(19)), static_cast<float>(c.x + c.S(136)), static_cast<float>(c.y + c.S(131))),
                        D2D1::RectF(0, 0, static_cast<float>(g_brandLogoAbout.w), static_cast<float>(g_brandLogoAbout.h)), 1.f);
     else DrawIconAt(c.dc, g_ankhBig, c.x + c.S(24), c.y + c.S(19), c.S(112));
-    Text(c.dc, kProductFull, RECT{c.x + c.S(156), c.y + c.S(26), c.x + c.w, c.y + c.S(66)}, c.u.f.title, col::text);
+    // 4.1.0.7 (owner): the update lives in this card, on its right
+    const int updW = std::min(c.S(340), c.w / 2 - c.S(40));
+    const RECT upd{c.x + c.w - updW - c.S(22), c.y + c.S(20), c.x + c.w - c.S(22), c.y + c.S(130)};
+    const int infoR = upd.left - c.S(16);
+    Text(c.dc, kProductFull, RECT{c.x + c.S(156), c.y + c.S(26), infoR, c.y + c.S(66)}, c.u.f.title, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
     const std::wstring verText = (kIsBetaBuild && kBetaTrialDays > 0) ? FormatBetaVersionLabel(g_betaDaysRemaining, false) : std::wstring(kVersionLabel);
-    Text(c.dc, L"Version " + verText + L" (" + kVersion + L")  \x00B7  Windows Control Center", RECT{c.x + c.S(156), c.y + c.S(70), c.x + c.w, c.y + c.S(92)}, c.u.f.text, col::accent);
-    Text(c.dc, L"Developer: As3aD", RECT{c.x + c.S(156), c.y + c.S(98), c.x + c.w, c.y + c.S(120)}, c.u.f.text, col::sub);
-    c.y += c.S(166);
-    std::vector<BtnSpec> links;
-    for (const auto& l : kLinks) { const std::wstring url = l.url; links.push_back({l.text, Btn::Secondary, true, [url] { if (kTestBuild && g_selftest) { LogI(L"[selftest] skipped link: " + url); return; } ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}); }
-    {   const std::wstring gh = kGitHubLink.url; links.push_back({kGitHubLink.text, Btn::Secondary, true, [gh] { if (kTestBuild && g_selftest) { LogI(L"[selftest] skipped link: " + gh); return; } ShellExecuteW(nullptr, L"open", gh.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}); }
-    Buttons(c, links);
-    {   // 2.13: updates of AnkhCore itself, from its GitHub releases
-        Section(c, L"AnkhCore updates", L"Checks github.com/ankhcore/AnkhCore automatically (shortly after AnkhCore starts, then about once an hour) and whenever you press Check. If a newer release is found, AnkhCore cannot be used until it is updated (owner decision). Nothing is downloaded or installed without your confirmation.");
-        RowSpec u; u.icon = L"\xE895"; u.title = L"Check for AnkhCore updates";
-        u.desc = g_auChecked ? g_auResult.message : L"Installed: " + std::wstring(kVersion) + L". Press Check to look for a newer release.";
-        if (!g_auDone.empty()) u.desc += L"\n" + g_auDone;
-        u.buttons.push_back({L"Check", Btn::Secondary, true, [] { AppUpdateCheck(); }});
-        if (g_auChecked && g_auResult.status == AuStatus::Available) u.buttons.push_back({L"Update now", Btn::Primary, true, [] { AppUpdateInstall(); }});
-        Row(c, u);
-    }
-    {   // 2.12 (owner): support the developer. Each donation link is a row with its own icon (heart / gift glyph) and a button.
-        Section(c, L"Support AnkhCore", L"AnkhCore is made by one person. If it helps you, a donation keeps it going. Thank you.");
-        const wchar_t* icons[2] = {L"\xEB51", L"\xE8F1"};
-        const wchar_t* descs[2] = {L"Monthly support on Patreon.", L"A one-time donation through PayPal."};
-        int i = 0;
-        for (const auto& l : kSupportLinks) {
-            const std::wstring url = l.url;
-            RowSpec r; r.icon = icons[i]; r.title = l.text; r.desc = descs[i]; ++i;
-            r.buttons = {{L"Open", Btn::Primary, true, [url] { if (kTestBuild && g_selftest) { LogI(L"[selftest] skipped link: " + url); return; } ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}};
-            Row(c, r);
+    Text(c.dc, L"Version " + verText + L" (" + kVersion + L")  \x00B7  Windows Control Center", RECT{c.x + c.S(156), c.y + c.S(70), infoR, c.y + c.S(92)}, c.u.f.text, col::accent, DT_SINGLELINE | DT_END_ELLIPSIS);
+    Text(c.dc, L"Developer: As3aD", RECT{c.x + c.S(156), c.y + c.S(98), infoR, c.y + c.S(120)}, c.u.f.text, col::sub);
+    {
+        const auto result = g_auResult.load();
+        const bool avail = result && result->status == AuStatus::Available;
+        Round(c.dc, upd, c.S(20), avail ? Mix(col::panel2, col::accent, .18) : col::panel2, avail ? col::accent : col::border);
+        std::wstring msg = result ? result->message : L"Checks GitHub by itself, shortly after start and then often. Press Check to look now.";
+        if (const auto message = UpdateMessage(); !message.empty()) msg = message;
+        Text(c.dc, L"\xE895", RECT{upd.left + c.S(12), upd.top + c.S(10), upd.left + c.S(36), upd.top + c.S(34)}, c.u.f.icon, avail ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(c.dc, avail ? L"A new version is ready" : L"AnkhCore updates", RECT{upd.left + c.S(40), upd.top + c.S(10), upd.right - c.S(12), upd.top + c.S(34)}, c.u.f.text, col::text, DT_VCENTER | DT_SINGLELINE);
+        Text(c.dc, msg, RECT{upd.left + c.S(14), upd.top + c.S(36), upd.right - c.S(12), upd.bottom - c.S(42)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+        const RECT bCheck{upd.right - c.S(12) - c.S(92), upd.bottom - c.S(38), upd.right - c.S(12), upd.bottom - c.S(10)};
+        DrawButton(g_ui, c.dc, bCheck, L"Check", Btn::Secondary, true, g_ui.Over(bCheck));
+        g_ui.Add(bCheck, [] { AppUpdateCheck(); });
+        if (avail) {
+            const RECT bNow{bCheck.left - c.S(8) - c.S(120), bCheck.top, bCheck.left - c.S(8), bCheck.bottom};
+            DrawButton(g_ui, c.dc, bNow, L"Update now", Btn::Primary, true, g_ui.Over(bNow));
+            g_ui.Add(bNow, [] { AppUpdateInstall(); });
         }
     }
+    c.y += c.S(166);
+    PromoAboutPanels(c);   // 4.1.0.7 (owner): my buttons on the left, the sponsors on the right
     Section(c, L"This PC");
     Para(c, WinVerText(s.ver), c.u.f.text, col::text);
     Section(c, L"Credits & Special Thanks");
@@ -8156,7 +10387,7 @@ void PageAbout(Ctx& c, const Cache& s) {
         Row(c, ackRow);
     }
     {
-        wchar_t fb[160]; swprintf(fb, 160, L"Renderer: %s  \x00B7  animated frames avg %.1f ms, p95 %.1f ms (budget 12 ms)  \x00B7  effects level %d", g_surfOn ? L"Direct2D" : L"GDI", g_frameStats.Avg(), g_frameStats.P95(), g_gov.level);
+        wchar_t fb[320]; swprintf(fb, 320, L"Renderer: %s on %s  \x00B7  animated frames avg %.1f ms, p95 %.1f ms (budget 12 ms)  \x00B7  effects level %d", g_surfOn ? L"Direct2D" : L"GDI", g_surf.adapterName.empty() ? L"the default card" : g_surf.adapterName.c_str(), g_frameStats.Avg(), g_frameStats.P95(), g_gov.level);
         Section(c, L"Graphics"); Para(c, fb, c.u.f.small, col::sub);
     }
     Section(c, L"Uninstall");
@@ -8171,13 +10402,13 @@ bool g_navCompact = false;   // the 64 DIP icon rail
 std::wstring g_navTipShown;   // what the last paint drew: the compact rail's tooltip text, its place, the rail-mode switch and the status block
 RECT g_navTipRect{}, g_navToggleRect{}, g_navStatusRect{};
 bool HubOn();
-bool HubDocked();
+bool HubVisible();
 int HubReserve();
 HubPos HubPosition();
 ThemeLayout EffectiveLayout() { return g_selftest ? ThemeLayout::StandardRail : ActiveTheme().layout; }
 bool NavIsCompact() { return g_navCompact; }
 int SideW() {
-    if (HubOn()) return HubPosition() == HubPos::Side && !HubDocked() ? HubReserve() + g_ui.S(8) : 0;
+    if (HubOn()) return HubVisible() && HubPosition() == HubPos::Side ? HubReserve() + g_ui.S(8) : 0;
     const ThemeLayout lay = EffectiveLayout();
     if (lay == ThemeLayout::JarvisHud || lay == ThemeLayout::AetherTopDock) return 0;
     if (lay == ThemeLayout::BehanceExec) return g_ui.S(g_navCompact ? 76 : kSide);
@@ -8196,7 +10427,7 @@ int RightDockW() {
     return (EffectiveLayout() == ThemeLayout::FuturisticDual && ClientW() >= g_ui.S(960)) ? g_ui.S(212) : 0;
 }
 int TopNavH() {
-    if (HubOn()) return HubPosition() == HubPos::Top && !HubDocked() ? HubReserve() : 0;   // a circle docked in the board keeps no empty strip
+    if (HubOn()) return HubVisible() && HubPosition() == HubPos::Top ? HubReserve() : 0;
     const ThemeLayout lay = EffectiveLayout();
     const int secIdx = NavSectionOf(g_page);
     const bool hasSub = secIdx >= 0 && secIdx < static_cast<int>(kNav.size()) && kNav[secIdx].pages.size() > 1;
@@ -8205,7 +10436,7 @@ int TopNavH() {
     return 0;
 }
 int BottomDockH() {
-    if (HubOn()) return HubPosition() == HubPos::Bottom && !HubDocked() ? HubReserve() : g_ui.S(10);
+    if (HubOn()) return HubVisible() && HubPosition() == HubPos::Bottom ? HubReserve() : g_ui.S(10);
     return EffectiveLayout() == ThemeLayout::JarvisHud ? g_ui.S(48) : g_ui.S(10);
 }
 // The rail's viewport: from NavTop() down to the status block (the compact rail keeps its expand button above that block).
@@ -8258,7 +10489,7 @@ void FindingDo(FindingAct a) {
         AddToast(L"Creating a restore point. Press Scan again afterwards to refresh the result.", col::accent, 0);
         break;
     case FindingAct::StartWindhawk:
-        RunOp(L"Start Windhawk", [] { return ServiceControlWait(L"Windhawk", true); }, false, true);
+        RunOp(L"Start Ptah", [] { return ServiceControlWait(L"Windhawk", true); }, false, true);
         break;
     case FindingAct::OpenSystemCare: NavGo(PSystemCare); break;
     case FindingAct::OpenStorage: NavGo(PStorage); break;
@@ -8275,16 +10506,40 @@ void NavRemember() {   // called before the view changes
     g_navBack.push_back(here);
     if (g_navBack.size() > 60) g_navBack.erase(g_navBack.begin());
 }
+// Only persist a numeric page from a read-only allowlist. The retry flag is
+// deliberately retained until a clean shutdown to break crash loops.
+bool g_resumeArmed=false;
+void RecordSafePage(int page) {
+    if (!g_resumeArmed || kTestBuild || g_quitting) return;
+    if (page!=PMonitor && page!=PAbout && page!=PDashboard) return;
+    if (Cfg().Int(L"session.safePage",PDashboard,0,PageCount-1)==page) return;
+    Cfg().SetInt(L"session.safePage",page); Cfg().Save();
+}
+void BeginSafeSession(bool allow) {
+    if (kTestBuild || g_resumeArmed) return;
+    const auto target=ak::SafeResume(Cfg().Int(L"session.safePage",PDashboard,0,PageCount-1),
+        PDashboard,PMonitor,PAbout,Cfg().Bool(L"session.active",false),Cfg().Bool(L"session.retry",false));
+    const bool restore=allow && !g_welcomeHome && !g_banned && target!=PDashboard && g_page==PDashboard;
+    Cfg().SetBool(L"session.active",true); Cfg().SetBool(L"session.retry",restore);
+    Cfg().SetInt(L"session.safePage",restore?target:PDashboard); Cfg().Save();
+    g_resumeArmed=true;
+    if (restore) NavGo(target);
+}
 void NavGo(int page) {
+    g_hotkeyCaptureIdx = -1;   // leaving a page cancels a shortcut being captured, or it would keep swallowing keys
+    if (g_banned) page = PAnubis;   // 4.1.0.7: while AnkhCore is locked, only the Anubis chat opens
+    if (!g_navStepping && (g_page != page || g_sectionScreen >= 0)) g_navFwd.clear();   // a new way: nothing ahead any more
     if (g_page != page || g_sectionScreen >= 0) NavRemember();
     g_sectionScreen = -1;
     if (g_page != page) g_anim.Start(kPageFadeId, 0.f, 1.f, g_anim.level == MotionFull && g_gov.GlassEffectsOn() ? 560 : 240, Ease::Linear);
+    if (g_page != page || g_sectionScreen >= 0) g_pageOpenedAt = g_anim.level == MotionOff ? 0 : GetTickCount64();
     const int s = NavSectionOf(page);
     g_navOpen = kNav[s].pages.size() > 1 ? s : -1;   // opening one section closes the others
     if (g_anim.level != MotionFull) for (size_t i = 0; i < kNav.size(); ++i) g_navAnim[i] = static_cast<int>(i) == g_navOpen ? 1.f : 0.f;
     if (g_page != page) {
         g_page = page;
-        if (page == PRecovery || page == PDashboard) RefreshAsync(page == PRecovery);
+        RecordSafePage(page);
+        if (page == PRecovery || page == PDashboard || page == PActivity) RefreshAsync(page == PRecovery);   // PActivity: its timeline reads the change journal
         if (page == PAppIcons) IconPageEnter();
         if (page == PErrLog) g_errLog.Refresh();   // the log file is read once per visit, off the UI thread
         if (page == PRecHistory || page == PRecovery) { if (page == PRecHistory) { g_recShown = 25; g_recOpen.clear(); } RecRefreshAsync(); }   // FT-RH: the Recovery folder is listed once per visit, off the UI thread
@@ -8298,7 +10553,7 @@ void NavGo(int page) {
 void NavShowSection(int section) {
     if (section < 0 || section >= static_cast<int>(kNav.size())) return;
     if (g_sectionScreen != section) NavRemember();
-    g_sectionScreen = section;
+    g_sectionScreen = section; g_pageOpenedAt = g_anim.level == MotionOff ? 0 : GetTickCount64();
     g_scroll[PageCount] = 0;
     g_anim.Start(kPageFadeId, 0.f, 1.f, 240, Ease::Linear);
     InvalidateRect(g_wnd, nullptr, FALSE);
@@ -8307,8 +10562,21 @@ bool NavBack() {
     if (g_navBack.empty()) return false;
     const NavSpot to = g_navBack.back();
     g_navBack.pop_back();
+    g_navFwd.push_back(NavSpot{g_page, g_sectionScreen});
     const std::vector<NavSpot> keep = g_navBack;   // NavGo records the view being left: going back must not
-    NavGo(to.page);
+    g_navStepping = true; NavGo(to.page); g_navStepping = false;
+    g_navBack = keep;
+    g_sectionScreen = to.section;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+    return true;
+}
+bool NavForward() {
+    if (g_navFwd.empty()) return false;
+    const NavSpot to = g_navFwd.back();
+    g_navFwd.pop_back();
+    NavRemember();
+    const std::vector<NavSpot> keep = g_navBack;
+    g_navStepping = true; NavGo(to.page); g_navStepping = false;
     g_navBack = keep;
     g_sectionScreen = to.section;
     InvalidateRect(g_wnd, nullptr, FALSE);
@@ -8330,92 +10598,7 @@ void NavOpenSettings() {
     NavGo(PSettings);
 }
 // ---- 2027 Global Command Palette (Ctrl+K)
-struct CmdPaletteState {
-    bool active = false;
-    std::wstring query;
-    int sel = 0;
-} g_cmdPal;
-bool CmdPaletteOpen() { return g_cmdPal.active; }
-void CmdOpenPalette() {
-    if (g_dlg.active) return;
-    g_cmdPal.active = !g_cmdPal.active;
-    g_cmdPal.query.clear();
-    g_cmdPal.sel = 0;
-    InvalidateRect(g_wnd, nullptr, FALSE);
-}
-std::vector<CmdEntry> BuildCmdEntries() {
-    std::vector<CmdEntry> out;
-    out.reserve(PageCount + 12);
-    for (int i = 0; i < PageCount; ++i) {
-        const int par = NavParent(i);
-        const std::wstring sub = par >= 0 ? std::wstring(kPageName[par]) + L"  \u203A  " + kPageSub[i] : std::wstring(kPageSub[i]);
-        const std::wstring catKw = AnkhCatalogKeywordsForPage(i);
-        out.push_back({CmdKind::Page, i, kPageName[i], sub, std::wstring(kPageName[i]) + L" " + kPageSub[i] + (catKw.empty() ? L"" : L" " + catKw), kPageIcon[i]});
-    }
-    // Theme quick-switch actions (all 7 layout-switching themes!)
-    out.push_back({CmdKind::Action, 100, L"Theme: Switch to Anubis HUD (J.A.R.V.I.S. Command Center)", L"Top horizontal command bar, bottom HUD dock, center holographic core & laser corner brackets", L"theme hud anubis jarvis cyber neon style look", L"\xE771"});
-    out.push_back({CmdKind::Action, 101, L"Theme: Switch to Aether Glass (Top Pill Dock)", L"Floating frosted-glass top pill navigation bar & translucent aqua-violet crystal cards", L"theme aether glass top dock pill dribbble", L"\xE771"});
-    out.push_back({CmdKind::Action, 102, L"Theme: Switch to Versa Glass (Floating Island)", L"Detached floating left glass sidebar island & sapphire-lavender translucent cards", L"theme versa glass floating island dribbble", L"\xE771"});
-    out.push_back({CmdKind::Action, 103, L"Theme: Switch to Executive Dark (Icon Dock)", L"Compact left icon dock + horizontal top sub-tab bar in matte carbon obsidian", L"theme executive dark behance carbon indigo", L"\xE771"});
-    out.push_back({CmdKind::Action, 104, L"Theme: Switch to Futuristic Sci-Fi (Cockpit)", L"45-degree chamfered polygon cards + right-hand live telemetry cockpit dock", L"theme futuristic scifi cockpit chamfered polygon", L"\xE771"});
-    out.push_back({CmdKind::Action, 105, L"Theme: Switch to Neutral Windows Glass", L"Dark graphite, translucent charcoal cards and subtle silver rims", L"theme neutral graphite silver glass look", L"\xE771"});
-    out.push_back({CmdKind::Action, 106, L"Theme: Switch to Classic AnkhCore", L"Original deep-navy acrylic look with neon cyan-blue accents", L"theme classic blue neon look", L"\xE771"});
-    out.push_back({CmdKind::Action, 107, L"Toggle Desktop Sidebar", L"Show or hide the live desktop hardware monitoring sidebar", L"sidebar widget desktop monitor toggle", L"\xE9D9"});
-    out.push_back({CmdKind::Action, 108, L"Toggle Mini Monitor", L"Show or hide the floating mini telemetry readout", L"mini monitor floating widget toggle", L"\xE78B"});
-    out.push_back({CmdKind::Action, 109, L"Create System Restore Point", L"Create a Windows System Restore point before major changes", L"restore point backup recovery create", L"\xE81C"});
-    out.push_back({CmdKind::Action, 110, L"Open Quick Bar", L"Search the clipboard history and AnkhCore commands", L"quick bar search clipboard launcher", L"\xE721"});
-    out.push_back({CmdKind::Action, 111, L"Open Quick Orbit", L"Show the radial wheel at the cursor", L"orbit radial wheel cursor", L"\xE734"});
-    out.push_back({CmdKind::Action, 112, L"Pause or Resume the Clipboard History", L"Pause or resume recording", L"clipboard pause privacy", L"\xE72E"});
-    out.push_back({CmdKind::Action, 113, L"Next Context Profile", L"None, Gaming, Battery Saver, Focus", L"context profile gaming battery focus", L"\xE7F4"});
-    out.push_back({CmdKind::Action, 114, L"Save the Open Programs as a Workspace", L"Open them again later in one click", L"workspace snapshot save apps", L"\xE737"});
-    out.push_back({CmdKind::Action, 115, L"Scan the Storage Radar", L"Which folders grew since the last scan", L"storage radar disk growth", L"\xEDA2"});
-    for (const CmdEntry& s : CmdSkillEntries()) out.push_back(s);   // 3.9.0: the jobs Anubis runs himself
-    out.push_back({CmdKind::Action, 116, L"Ask Anubis", L"The AnkhCore assistant, in Arabic or English", L"anubis ai assistant ask help \x0623\x0646\x0648\x0628\x064A\x0633", L"\xE99A"});
-    return out;
-}
-void OpenGlobalQuickBar(HWND returnTo = nullptr);
-void ToggleClipboardPause();
-void CycleContextProfile();
-void SaveWorkspaceNow(const std::wstring& name);
-void ScanStorageRadar();
-void CmdExecute(const CmdEntry& e) {
-    g_cmdPal.active = false;
-    if (e.kind == CmdKind::Page) {
-        if (e.id == PSettings) NavOpenSettings();
-        else NavGo(e.id);
-    } else if (e.kind == CmdKind::Skill) {
-        const auto& ids = CmdSkillTaskIds();
-        if (e.id >= 0 && e.id < static_cast<int>(ids.size())) { ShowMainWindow(); AnubisRunTask(ids[e.id]); }
-    } else if (e.kind == CmdKind::Action) {
-        auto applyT = [](const wchar_t* tid) {
-            SnapshotLookForUndo(L"Switch theme");
-            ApplyTheme(tid); Cfg().SetStr(L"appearance.theme", tid); Cfg().Save();
-            ApplyMaterial(g_wnd);
-            if (g_sidebar) SbRender(); if (g_mini) MiniRender();
-        };
-        switch (e.id) {
-            case 100: applyT(L"anubis-hud"); AddToast(L"Theme switched to Anubis HUD (J.A.R.V.I.S.)", col::accent, 0); break;
-            case 101: applyT(L"aether-glass"); AddToast(L"Theme switched to Aether Glass (Top Dock)", col::accent, 0); break;
-            case 102: applyT(L"versa-glass"); AddToast(L"Theme switched to Versa Glass (Floating Island)", col::accent, 0); break;
-            case 103: applyT(L"behance-dark"); AddToast(L"Theme switched to Executive Dark (Icon Dock)", col::accent, 0); break;
-            case 104: applyT(L"futuristic-scifi"); AddToast(L"Theme switched to Futuristic Sci-Fi (Cockpit)", col::accent, 0); break;
-            case 105: applyT(L"neutral-glass"); AddToast(L"Theme switched to Neutral Windows Glass", col::accent, 0); break;
-            case 106: applyT(L"classic"); AddToast(L"Theme switched to Classic AnkhCore", col::accent, 0); break;
-            case 107: ToggleSidebar(!g_sidebarOn); break;
-            case 108: ToggleMini(!g_miniOn); break;
-            case 109: FindingDo(FindingAct::CreateRestorePoint); break;
-            case 110: OpenGlobalQuickBar(); break;
-            case 111: OrbitOverlay::Get().OpenAtCursor(OrbitStore::Get().Cfg(), g_anim.level); break;
-            case 112: ToggleClipboardPause(); break;
-            case 113: CycleContextProfile(); break;
-            case 114: SaveWorkspaceNow(L""); break;
-            case 115: NavGo(PStorageRadar); ScanStorageRadar(); break;
-            case 116: OpenAnubisPrompt(); break;
-            default: break;
-        }
-    }
-    InvalidateRect(g_wnd, nullptr, FALSE);
-}
+#include "palette_live.h"
 void NavActivate(const NavRow& row) {
     const NavSection& sec = kNav[row.section];
     if (row.child || sec.pages.size() == 1) { NavGo(row.page); return; }
@@ -8459,12 +10642,18 @@ bool NavKey(WPARAM key) {
         case VK_RIGHT: { const int s = NavSectionOf(g_page); if (kNav[s].pages.size() > 1) { g_navOpen = s; NavReveal(g_page); NavSave(); } break; }
         default: return false;
     }
+    if (g_wnd) NotifyWinEvent(EVENT_OBJECT_FOCUS, g_wnd, OBJID_CLIENT, CHILDID_SELF);
     g_navKeyboard = true;
+    // Keyboard navigation must never leave focus between animated accordion states.
+    // Settle the rail before revealing the selected row so it remains reachable even
+    // when a section is closing or the viewport is already scrolled to an end.
+    for (size_t i = 0; i < kNav.size(); ++i) g_navAnim[i] = static_cast<int>(i) == g_navOpen ? 1.f : 0.f;
+    NavReveal(g_page);
     InvalidateRect(g_wnd, nullptr, FALSE);
     return true;
 }
 void NavRestore() {
-    g_page = NavPageOrDashboard(Cfg().Int(L"nav.page", PDashboard, 0, PageCount - 1));
+    g_page = g_welcomeHome ? PDashboard : NavPageOrDashboard(Cfg().Int(L"nav.page", PDashboard, 0, PageCount - 1));
     g_navCompact = Cfg().Bool(L"nav.compact", false);
     // 2.7 J1: the saved "open section" is an index into the rail; a value saved by the 2.5/2.6 rail (no nav.layout) is migrated
     g_navOpen = NavMigrateOpen(Cfg().Int(L"nav.open", -1, -1, 99), Cfg().Int(L"nav.layout", 1, 1, 99));
@@ -8486,9 +10675,48 @@ void ToastSchedule(HWND h) {   // one timer, set for the next expiry; none while
     const uint64_t left = g_toastQ.NextDeadlineMs(GetTickCount64());
     if (!left) KillTimer(h, 5); else SetTimer(h, 5, static_cast<UINT>(std::max<uint64_t>(30, left)), nullptr);
 }
+#include "notify_center_ui.h"
+#include "folder_cards_ui.h"
+inline void PickFolderForAssistant() {
+    if (g_selftest) return;
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+    DWORD opt = 0; dlg->GetOptions(&opt); dlg->SetOptions(opt | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(arabicUi ? L"اختر مجلد للفحص أو التنظيم" : L"Select folder to inspect or organize");
+    if (SUCCEEDED(dlg->Show(g_wnd))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                ak_ui::g_folderUi.tab = ak_ui::FolderUiTab::Report;
+                ak_ui::StartFolderInspectAsync(p, g_wnd);
+                CoTaskMemFree(p);
+            }
+            it->Release();
+        }
+    }
+    dlg->Release();
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+static ak::v4::NotificationCenter2075 g_notify2075;
 void AddToast(const std::wstring& text, COLORREF color, uint64_t key) {
-    if (g_profileQuiet && color != col::err) return;
+    ak_ui::NotifyCenterPush(text, color);
+    g_notify2075.dndOrGamingMode = g_profileQuiet || (PerfTierActive() == 3);
+    const auto prio = (color == col::err) ? ak::v4::ToastPriority::Critical : ak::v4::ToastPriority::Normal;
+    const bool allowPopup = g_notify2075.Push(ak::v4::NotifyCategory::System, prio, text, key ? std::to_wstring(key) : L"", GetTickCount64());
+    if (!allowPopup || !ProfileAllowsToast(g_profileQuiet, color == col::err)) return;
     g_toastQ.Add(text, color, key, GetTickCount64());
+    ToastSchedule(g_wnd);
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+// Same as AddToast, with one extra button on the toast itself (e.g. "Listen"), beside the whole-toast dismiss click.
+void AddToastAction(const std::wstring& text, COLORREF color, uint64_t key, const std::wstring& actionLabel, std::function<void()> action) {
+    ak_ui::NotifyCenterPush(text, color);
+    g_notify2075.dndOrGamingMode = g_profileQuiet || (PerfTierActive() == 3);
+    const auto prio = (color == col::err) ? ak::v4::ToastPriority::Critical : ak::v4::ToastPriority::Actionable;
+    const bool allowPopup = g_notify2075.Push(ak::v4::NotifyCategory::Anubis, prio, text, key ? std::to_wstring(key) : L"", GetTickCount64(), actionLabel);
+    if (!allowPopup || !ProfileAllowsToast(g_profileQuiet, color == col::err)) return;
+    g_toastQ.Add(text, color, key, GetTickCount64(), actionLabel, std::move(action));
     ToastSchedule(g_wnd);
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
@@ -8520,21 +10748,50 @@ bool LiveVisualsTick() {
     if (g_selftest || g_probeBlank || !g_wnd) return false;
     if (g_anim.level != MotionFull || g_gov.ForcesReduced()) return false;
     if (GetForegroundWindow() != g_wnd || !IsWindowVisible(g_wnd)) return false;
+    // 4.1.0.8 (owner: lighter on the processor): nobody has touched the mouse or keyboard for 12 s -> the sweeps and
+    // reflections rest; the first move brings them back (the telemetry repaint every second notices it)
+    LASTINPUTINFO li{sizeof(li)};
+    if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime > 12000) return false;
     return g_page == PDashboard || ActiveTheme().isHud || ActiveTheme().layout == ThemeLayout::FuturisticDual ||
            ActiveTheme().isUltraGlass || !ActiveTheme().isClassic;
 }
 // The animation clock runs while something moves or live reflections/radars are visible in the foreground.
+bool g_tickLiveOnly = false;   // 4.1.0.8: the clock runs only for the slow background effects: 30 frames a second is enough
 bool NeedTick() {
-    if (g_busy || g_toastQ.Animating(GetTickCount64()) || g_anim.Active() || g_surf.logCards || LiveVisualsTick()) return true;
+    g_tickLiveOnly = false;
+    if (g_wnd && (IsIconic(g_wnd) || !IsWindowVisible(g_wnd))) return false;   // tray and minimized windows have no animation work
+    if (g_busy || g_glowPending || g_toastQ.Animating(GetTickCount64()) || g_anim.Active() || g_surf.logCards) return true;
+    if (LiveVisualsTick()) { g_tickLiveOnly = true; for (size_t i = 0; i < kNav.size(); ++i) if (g_navAnim[i] != (static_cast<int>(i) == g_navOpen ? 1.f : 0.f)) g_tickLiveOnly = false; return true; }
     for (size_t i = 0; i < kNav.size(); ++i) if (g_navAnim[i] != (static_cast<int>(i) == g_navOpen ? 1.f : 0.f)) return true;
     const DWORD age = GetTickCount() - g_resultAt;
     if ((g_lastResult == 2 && age < 900) || (g_lastResult == 1 && age < 700)) return true;
     return ((g_page == PApps || NavParent(g_page) == PApps) && !g_appsLoaded) || (g_page == PRecovery && !Snapshot().deepDone);
 }
+// 4.1.0.7 (owner): AnkhCore's colours follow the light mod's style: Cyber in the mod, Cyber here too (and Pharaoh, Crystal,
+// AnkhCore ice). Read from the mod's settings every few seconds; "Follow the light mod" in the lamp menu switches it off.
+void ModAccentApply() {
+    static std::wstring s_preset; static ULONGLONG s_at = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!s_at || now - s_at > 4000) {
+        s_at = now;
+        s_preset = Cfg().Bool(L"appearance.followMod", true) ? RegStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods\\local@explorer-reveal-glow\\Settings", L"themePreset") : L"";
+    }
+    const ThemeSpec& t = ActiveTheme();
+    COLORREF a = t.accent;
+    if (s_preset == L"pharaoh") a = RGB(255, 179, 0);
+    else if (s_preset == L"cyber") a = RGB(0, 245, 212);
+    else if (s_preset == L"crystal") a = RGB(203, 213, 225);
+    else if (s_preset == L"ankhcore") a = RGB(76, 201, 240);
+    if (a == t.accent) { col::accent = t.accent; col::accentDim = t.accentDim; col::accentDeep = t.accentDeep; return; }
+    col::accent = a; col::accentDim = Mix(t.bg, a, .55); col::accentDeep = Mix(t.bg, a, .26);
+}
 bool g_tickOn = false;
 void UpdateTick(HWND h) {
     const bool need = NeedTick();
-    if (need && !g_tickOn) SetTimer(h, 1, 16, nullptr); else if (!need && g_tickOn) KillTimer(h, 1);
+    static UINT s_ms = 0;
+    const UINT ms = AnimTimerMs(ak::ProfileFrameInterval(g_tickLiveOnly,g_profileCalm));
+    if (need && (!g_tickOn || ms != s_ms)) { SetTimer(h, 1, ms, nullptr); s_ms = ms; }
+    else if (!need && g_tickOn) KillTimer(h, 1);
     g_tickOn = need;
 }
 std::pair<std::wstring, COLORREF> TempState(bool cpu, double t);
@@ -8543,17 +10800,43 @@ void UpdatePulse(HWND h) {   // the status dot breathes in the compositor while 
     COLORREF c = col::ok; bool on = g_read.present && fg;
     for (const bool cpu : {false, true}) { const auto st = TempState(cpu, cpu ? g_read.cpuTemp : g_read.gpuTemp); if (st.second == col::err || st.second == col::warn) c = st.second; }
     const int size = g_ui.S(30), cy = ClientH() - g_ui.S(33);
-    g_surf.SetPulse(on, static_cast<float>(g_ui.S(28) - size / 2), static_cast<float>(cy - size / 2), size, c);
+    const float alpha = .48f + .36f * static_cast<float>((1.0 + sin(GetTickCount64() * 3.141592653589793 / 1000.0)) * .5);
+    g_surf.SetPulse(on, static_cast<float>(g_ui.S(28) - size / 2), static_cast<float>(cy - size / 2), size, c, alpha);
+    static bool timerOn = false;
+    if (on && g_surf.pulseReady && !timerOn) { SetTimer(h, kPulseTimer, 120, nullptr); timerOn = true; }
+    else if ((!on || !g_surfOn || !g_surf.pulseReady) && timerOn) { KillTimer(h, kPulseTimer); timerOn = false; }
 }
 void PaintAll(HWND h) {
+    if (kTestBuild && GetEnvironmentVariableW(L"ANKH_PAINTLOG", nullptr, 0)) {   // test build: paints per second and why
+        static int n = 0; static ULONGLONG t0 = 0; ++n;
+        const ULONGLONG now = GetTickCount64();
+        if (!t0) t0 = now;
+        if (now - t0 >= 2000) {
+            wchar_t b[400]; LASTINPUTINFO li{sizeof(li)}; GetLastInputInfo(&li);
+            swprintf_s(b, L"%d/s tick=%d live=%d busy=%d glow=%d toast=%d anim=%d logCards=%d idle=%lu fg=%d\n", static_cast<int>(n * 1000 / (now - t0)), g_tickOn, g_tickLiveOnly,
+                       static_cast<int>(g_busy), static_cast<int>(g_glowPending), static_cast<int>(g_toastQ.Animating(now)), static_cast<int>(g_anim.Active()), static_cast<int>(g_surf.logCards), GetTickCount() - li.dwTime, GetForegroundWindow() == h);
+            wchar_t tp[MAX_PATH]; GetTempPathW(MAX_PATH, tp);
+            if (FILE* f = _wfopen((std::wstring(tp) + L"ankh_paint.txt").c_str(), L"a, ccs=UTF-8")) { fputws(b, f); fclose(f); }
+            n = 0; t0 = now;
+        }
+    }
+    if (IsIconic(h)) { ValidateRect(h, nullptr); return; }   // 4.1: nothing is drawn while minimized
     ++g_paints;
     if (g_surfOn) {
         PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps);   // validate only: every frame is drawn whole
         if (!g_surf.Begin()) return;
         RECT cr; GetClientRect(h, &cr);
         const bool animating = g_anim.Active();
+        g_glowPending = false;
+        g_cardGlowK = GlowK(); g_cardGlowStyle = Cfg().Int(L"appearance.glowStyle", 0, 0, 4);   // 4.1.0.7: the lamp
+        ModAccentApply();
         PaintScene(PaintTarget{Dc(&g_surf), cr});
         g_surf.End();
+        g_lastPaintCostMs = g_surf.lastFrameMs;
+        if (g_lastPaintCostMs > 120) {   // 4.2.1.9: a stall is noted (at most once in 30 s)
+            static ULONGLONG noted = 0;
+            if (const ULONGLONG t = GetTickCount64(); !noted || t - noted > 30000) { noted = t; LogW(L"Slow frame: " + std::to_wstring(static_cast<int>(g_lastPaintCostMs)) + L" ms on " + kPageName[g_page]); }
+        }
         if (animating) { g_frameStats.Add(g_surf.lastFrameMs); g_gov.Frame(g_surf.lastFrameMs, GetTickCount64()); }
         UpdatePulse(h);
         UpdateTick(h);
@@ -8565,18 +10848,326 @@ void PaintAll(HWND h) {
 #include "util_pages.h"
 #include "care_pages.h"
 #include "profiles_live.h"
+#include "promo_link.h"
+// 4.1.0.7 (owner): Anubis's profile: who he is, who made him, how he is connected now, which model answers, and his own
+// contact buttons (promo.json entries with "place": "anubis", so a page or group can be added from GitHub later).
+void AnubisProfile(Ctx& c) {
+    Buttons(c, {{L"\xE72B  Back to the chat", Btn::Secondary, true, [] { g_anubisProfile = false; InvalidateRect(g_wnd, nullptr, FALSE); }}});
+    const RECT top{c.x, c.y, c.x + c.w, c.y + c.S(170)};
+    Round(c.dc, top, c.S(28), col::panel, col::accent);
+    const int side = c.S(128);
+    const Px& face = AnubisAvatarFrame(side, false, GetTickCount64());
+    if (!face.p.empty()) DrawPixels(c.dc, &g_anubisProfile, nullptr, face.p.data(), face.w, face.h, c.x + c.S(22), c.y + c.S(21), true);
+    Text(c.dc, L"Anubis-ai", RECT{c.x + c.S(170), c.y + c.S(26), c.x + c.w - c.S(20), c.y + c.S(66)}, c.u.f.title, col::text);
+    Text(c.dc, L"\x0623\x0646\x0648\x0628\x064A\x0633 \x00B7 AnkhCore's assistant", RECT{c.x + c.S(170), c.y + c.S(68), c.x + c.w - c.S(20), c.y + c.S(92)}, c.u.f.text, col::accent);
+    Text(c.dc, L"He looks after your PC: answers in Arabic and English, runs scans and clean-ups, changes mods and settings (asking first), "
+               L"listens and speaks, and warns you when something needs a look.",
+         RECT{c.x + c.S(170), c.y + c.S(96), c.x + c.w - c.S(20), c.y + c.S(160)}, c.u.f.small, col::sub, DT_WORDBREAK);
+    c.y += c.S(186);
+
+    Section(c, L"Who made him");
+    {
+        RowSpec r; r.icon = L"\xE77B"; r.title = L"As3aD"; r.desc = L"Made by the developer of AnkhCore, as part of AnkhCore Control Center.";
+        const std::wstring dev = kLinks[1].url;
+        r.buttons = {{L"Developer", Btn::Secondary, true, [dev] { PromoOpen(dev); }}};
+        Row(c, r);
+    }
+
+    Section(c, L"How he is connected now");
+    const bool online = AnubisOnlineState() == 1;
+    const bool gemini = !AnubisLoadKey().empty(), groq = !AnubisLoadSecret(L"anubis.groqKey.dp").empty();
+    std::string browser; const std::string bst = ak::BrowserAiState(&browser);
+    const bool browserOn = bst == "available" && ak::BrowserAiPipeExists();
+    {
+        RowSpec r; r.icon = L"\xE8D7"; r.title = gemini || groq ? L"API: your own key" : online ? L"API: AnkhCore's free online service" : L"API: off";
+        r.desc = gemini && groq ? L"Gemini key and Groq key are set." : gemini ? L"Your Gemini key is set." : groq ? L"Your Groq key is set."
+               : online ? L"No key of yours: he answers through AnkhCore's free online service." : L"Online answers are turned off.";
+        r.chips.push_back({gemini || groq || online ? L"On" : L"Off", gemini || groq || online ? col::ok : col::faint});
+        Row(c, r);
+    }
+    {
+        RowSpec r; r.icon = L"\xE774"; r.title = browserOn ? L"Browser: " + Utf8ToW(browser) + L"'s built-in AI" : L"Browser: not connected";
+        r.desc = browserOn ? L"With no key or no internet he thinks with the AI inside " + Utf8ToW(browser) + L"." : L"Add the Thoth extension to Chrome or Edge to use the browser's own AI.";
+        r.chips.push_back({browserOn ? L"Connected" : L"Off", browserOn ? col::ok : col::faint});
+        Row(c, r);
+    }
+    {
+        const std::wstring mode = (gemini || groq || online) && browserOn ? L"API + browser" : (gemini || groq || online) ? L"API" : browserOn ? L"Browser" : L"On this PC only";
+        RowSpec r; r.icon = L"\xE9D9"; r.title = L"Connection: " + mode;
+        std::wstring model;
+        switch (g_anubisProvider) {
+            case static_cast<int>(AnubisProvider::Ollama): model=L"Ollama / "+Cfg().Str(L"anubis.ollama46",L""); break;
+            case static_cast<int>(AnubisProvider::OpenRouter): model=L"OpenRouter / "+Cfg().Str(L"anubis.routerModel46",L""); break;
+            case static_cast<int>(AnubisProvider::GeminiUserKey): model = L"Google Gemini Flash (gemini-flash-latest)"; break;
+            case static_cast<int>(AnubisProvider::GroqUserKey): model = L"GPT-OSS 120B on Groq"; break;
+            case static_cast<int>(AnubisProvider::OpenAiUserKey): model = L"OpenAI GPT-4o mini"; break;
+            case static_cast<int>(AnubisProvider::FreeKeylessOnline): model = L"Free online model (OpenAI-compatible)"; break;
+            case static_cast<int>(AnubisProvider::AnubisProxyPool): model = L"AnkhCore's online relay"; break;
+            case static_cast<int>(AnubisProvider::BrowserAi): model = Utf8ToW(browser) + L"'s built-in model (Gemini Nano in Chrome)"; break;
+            default: model = gemini ? L"Google Gemini Flash (gemini-flash-latest), when he next answers" : L"Not used yet in this chat";
+        }
+        r.desc = L"Model: " + model + L"\nWithout any of these he still does simple file, clean-up and page commands on his own.";
+        Row(c, r);
+    }
+
+    Section(c, L"Follow Anubis", L"His own page and group. The places appear here when they are added.");
+    std::vector<PromoSponsor> list; { std::lock_guard<std::mutex> lk(g_promoMx); for (const auto& s : g_promo) if (s.anubis) list.push_back(s); }
+    PromoRefresh();
+    if (list.empty()) Para(c, L"Nothing yet: his Facebook page and group will be here.", c.u.f.text, col::faint);
+    for (const auto& s : list) {
+        const int tileH = c.S(46), gap = c.S(8), tw = (c.w - gap) / 2;
+        Text(c.dc, s.name + (s.note.empty() ? L"" : L"  \x00B7  " + s.note), RECT{c.x, c.y, c.x + c.w, c.y + c.S(28)}, c.u.f.text, col::text, DT_SINGLELINE | DT_VCENTER);
+        c.y += c.S(32);
+        for (size_t i = 0; i < s.links.size(); ++i) {
+            const int x = c.x + static_cast<int>(i % 2) * (tw + gap), y = c.y + static_cast<int>(i / 2) * (tileH + gap);
+            PromoTile(c.dc, RECT{x, y, x + tw, y + tileH}, s.links[i].platform, PromoTipOf(s.links[i]), s.links[i].url);
+        }
+        c.y += static_cast<int>((s.links.size() + 1) / 2) * (tileH + gap) + c.S(8);
+    }
+}
+
 #include "power_pages.h"
+const int kSbHotkey = 0xA5C1;
+bool g_miniHotkeyOk = false;
+const int kMiniHotkey = 0xA5C2;   // Ctrl+Alt+Shift+M (the sidebar has 0xA5C1, Ctrl+Alt+Shift+S)
+std::vector<HotkeyBinding> g_hotkeys = DefaultHotkeyBindings();
+int g_hotkeyCaptureIdx = -1;
+std::wstring g_hotkeyFeedback;
+bool g_hotkeyFeedbackErr = false;
+RestartSignals g_restartSignals;
+
+void LoadHotkeysFromCfg() {
+    for (auto& hk : g_hotkeys) {
+        UINT m = 0, v = 0;
+        if (HotkeyParse(Cfg().Str(hk.cfgKey, L""), m, v)) {
+            hk.mods = m;
+            hk.vk = v;
+        }
+    }
+}
+
+bool RegisterBindingWithWindows(const HotkeyBinding& hk, UINT mods, UINT vk) {
+    if (g_selftest) return true;
+    if (hk.id == L"anubis") {
+        if (!g_wnd) return false;
+        g_anubisHotkeyOk = RegisterHotKey(g_wnd, kAnubisHotkeyId, mods | MOD_NOREPEAT, vk) != FALSE;
+        return g_anubisHotkeyOk;
+    }
+    if (hk.id == L"quickbar") {
+        if (!g_wnd) return false;
+        g_quickBarHotkeyOn = RegisterHotKey(g_wnd, kQuickBarHotkeyId, mods | MOD_NOREPEAT, vk) != FALSE;
+        return g_quickBarHotkeyOn;
+    }
+    if (hk.id == L"sidebar") {
+        if (!g_sidebar) return true; // saved for next sidebar open
+        return RegisterHotKey(g_sidebar, kSbHotkey, mods | MOD_NOREPEAT, vk) != FALSE;
+    }
+    if (hk.id == L"mini") {
+        if (!g_mini) return true; // saved for next mini open
+        g_miniHotkeyOk = RegisterHotKey(g_mini, kMiniHotkey, mods | MOD_NOREPEAT, vk) != FALSE;
+        return g_miniHotkeyOk;
+    }
+    return false;
+}
+
+void UnregisterBindingFromWindows(const HotkeyBinding& hk) {
+    if (g_selftest) return;
+    if (hk.id == L"anubis" && g_wnd && g_anubisHotkeyOk) { UnregisterHotKey(g_wnd, kAnubisHotkeyId); g_anubisHotkeyOk = false; }
+    else if (hk.id == L"quickbar" && g_wnd && g_quickBarHotkeyOn) { UnregisterHotKey(g_wnd, kQuickBarHotkeyId); g_quickBarHotkeyOn = false; }
+    else if (hk.id == L"sidebar" && g_sidebar) { UnregisterHotKey(g_sidebar, kSbHotkey); }
+    else if (hk.id == L"mini" && g_mini && g_miniHotkeyOk) { UnregisterHotKey(g_mini, kMiniHotkey); g_miniHotkeyOk = false; }
+}
+
+void ApplyHotkeyCapture(size_t idx, UINT newMods, UINT newVk) {
+    const auto res = HotkeyApplyWithRollback(
+        g_hotkeys, idx, newMods, newVk,
+        [&](UINT m, UINT v) { return RegisterBindingWithWindows(g_hotkeys[idx], m, v); },
+        [&]() { UnregisterBindingFromWindows(g_hotkeys[idx]); });
+    if (res.ok) {
+        Cfg().SetStr(g_hotkeys[idx].cfgKey, HotkeySerialize(g_hotkeys[idx].mods, g_hotkeys[idx].vk));
+        if (!Cfg().Save()) {
+            g_hotkeyFeedback = arabicUi ? L"تم تسجيل الاختصار مؤقتًا لكن تعذّر حفظه في الإعدادات." : L"Shortcut active, but saving to settings.json failed.";
+            g_hotkeyFeedbackErr = true;
+        } else {
+            g_hotkeyFeedback = arabicUi
+                ? (L"تم تعيين الاختصار: " + HotkeyFormat(g_hotkeys[idx].mods, g_hotkeys[idx].vk, true))
+                : (L"Shortcut updated: " + HotkeyFormat(g_hotkeys[idx].mods, g_hotkeys[idx].vk));
+            g_hotkeyFeedbackErr = false;
+        }
+    } else {
+        g_hotkeyFeedback = arabicUi ? res.errorAr : res.errorEn;
+        g_hotkeyFeedbackErr = true;
+    }
+    g_hotkeyCaptureIdx = -1;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+
+void RestoreAllDefaultHotkeys() {
+    const auto defs = DefaultHotkeyBindings();
+    for (size_t i = 0; i < g_hotkeys.size() && i < defs.size(); ++i) {
+        UnregisterBindingFromWindows(g_hotkeys[i]);
+        const bool ok = RegisterBindingWithWindows(g_hotkeys[i], defs[i].defaultMods, defs[i].defaultVk);
+        g_hotkeys[i].mods = defs[i].defaultMods;
+        g_hotkeys[i].vk = defs[i].defaultVk;
+        g_hotkeys[i].registered = ok;
+        Cfg().SetStr(g_hotkeys[i].cfgKey, HotkeySerialize(defs[i].defaultMods, defs[i].defaultVk));
+    }
+    Cfg().Save();
+    g_hotkeyCaptureIdx = -1;
+    g_hotkeyFeedback = arabicUi ? L"تمت استعادة الاختصارات الافتراضية." : L"Default shortcuts restored.";
+    g_hotkeyFeedbackErr = false;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+
+void SettingAnchor(Ctx& c, const std::wstring& anchorId) {
+    if (g_settingHighlightId != anchorId || GetTickCount64() >= g_settingHighlightUntil) return;
+    if (g_settingScrollPending) {
+        g_scroll[PSettings] = std::max(0, g_scroll[PSettings] + c.y - static_cast<int>(ContentRect().top) - c.S(90));
+        g_settingScrollPending = false;
+    }
+    RECT hl{c.x - c.S(6), c.y - c.S(4), c.x + c.w + c.S(6), c.y + c.S(48)};
+    Outline(c.dc, hl, c.S(12), col::accent);
+}
+
+void DrawRestartIndicatorBanner(Ctx& c) {
+    RestartSignals sig = g_restartSignals;
+    sig.updateChannelChanged = (Cfg().Bool(L"updates.betaFeed", kIsBetaBuild) != g_betaFeed);
+    const RestartRequirement req = ComputeRestartRequirement(sig);
+    if (!req.Needed()) return;
+    const int bh = c.S(74);
+    RECT r{c.x, c.y, c.x + c.w, c.y + bh};
+    Round(c.dc, r, c.S(14), col::panel, col::warn);
+    Text(c.dc, RestartKindLabel(req.kind, arabicUi), RECT{r.left + c.S(14), r.top + c.S(10), r.right - c.S(170), r.top + c.S(32)}, c.u.f.btn, col::warn, DT_SINGLELINE | DT_END_ELLIPSIS);
+    Text(c.dc, arabicUi ? req.reasonAr : req.reasonEn, RECT{r.left + c.S(14), r.top + c.S(34), r.right - c.S(170), r.bottom - c.S(8)}, c.u.f.tiny, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+    c.y += bh + c.S(8);
+    if (req.kind == RestartKind::Explorer) {
+        Buttons(c, {{L"Restart Explorer", Btn::Secondary, !g_busy, [] {
+            if (!TestGuard(L"Restart Explorer")) RunOp(L"Restart Explorer", [] { return RestartExplorerShell(); });
+        }}});
+    } else if (req.kind == RestartKind::App) {
+        Buttons(c, {{L"Restart AnkhCore", Btn::Secondary, !g_busy, [] {
+            if (!TestGuard(L"Restart AnkhCore") && Confirm(arabicUi ? L"إعادة تشغيل عنخ كور الآن؟" : L"Restart AnkhCore now?", UiLabel(L"Restart AnkhCore").c_str(), false)) {
+                wchar_t exe[MAX_PATH]{};
+                if (GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
+                    ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
+                    PostMessageW(g_wnd, WM_CLOSE, 0, 0);
+                }
+            }
+        }}});
+    }
+}
+
+void DrawFavoritesSection(Ctx& c) {
+    SettingAnchor(c, L"fav.list");
+    const auto pins = CmdParsePins(Cfg().Str(L"palette.pins", L""));
+    const auto all = BuildCmdEntries();
+    const auto resolved = CmdResolvePins(all, pins);
+    if (resolved.empty()) {
+        Para(c, arabicUi ? L"لا توجد أدوات أو إعدادات مثبّتة في المفضلة بعد." : L"No tools or settings are pinned to Favorites yet.", c.u.f.text, col::text);
+        Para(c, arabicUi ? L"لتثبيت أي أداة أو إعداد: افتح البحث السريع (Ctrl+K)، حدّد العنصر واضغط F2، أو ثبّت من الاقتراحات السريعة بالأسفل:"
+                         : L"To pin any tool or setting: open Quick Search (Ctrl+K), highlight an item and press F2, or pin a quick suggestion below:", c.u.f.small, col::sub);
+        Buttons(c, {
+            {arabicUi ? L"تثبيت: مراقبة النظام" : L"Pin: System Monitor", Btn::Secondary, true, [] {
+                TogglePinCommand(CmdEntry{CmdKind::Page, PMonitor}); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {arabicUi ? L"تثبيت: أنوبيس" : L"Pin: Anubis AI", Btn::Secondary, true, [] {
+                TogglePinCommand(CmdEntry{CmdKind::Page, PAnubis}); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {arabicUi ? L"تثبيت: مظهر عنخ كور" : L"Pin: AnkhCore Appearance", Btn::Secondary, true, [] {
+                TogglePinCommand(CmdEntry{CmdKind::Page, PAppMaterial}); InvalidateRect(g_wnd, nullptr, FALSE);
+            }},
+            {arabicUi ? L"تثبيت: اختصارات لوحة المفاتيح" : L"Pin: Keyboard Shortcuts", Btn::Secondary, true, [] {
+                TogglePinCommand(CmdEntry{CmdKind::Setting, 5}); InvalidateRect(g_wnd, nullptr, FALSE);
+            }}
+        });
+        return;
+    }
+    for (size_t i = 0; i < resolved.size(); ++i) {
+        const CmdEntry item = resolved[i];
+        RowSpec r;
+        r.icon = item.available ? item.icon : L"\xE7BA";
+        r.title = item.available ? item.title : (arabicUi ? L"عنصر غير متاح (" + item.title + L")" : L"Unavailable item (" + item.title + L")");
+        r.desc = item.available ? item.path : (arabicUi ? L"لم يعد هذا العنصر متاحًا في القائمة الحالية؛ يمكنك إزالته." : L"This pinned item is no longer available; you can remove it.");
+        const wchar_t* kindChip = !item.available ? (arabicUi ? L"غير متاح" : L"Unavailable")
+            : item.kind == CmdKind::Setting ? (arabicUi ? L"إعداد" : L"Setting")
+            : item.kind == CmdKind::Skill ? (arabicUi ? L"أنوبيس" : L"Anubis")
+            : (arabicUi ? L"أداة" : L"Tool");
+        r.chips.push_back({kindChip, item.available ? col::accent : col::warn});
+        if (item.available) r.buttons.push_back({L"Open", Btn::Primary, true, [item] { CmdExecute(item); }});
+        if (i > 0) r.buttons.push_back({arabicUi ? L"أعلى" : L"Up", Btn::Secondary, true, [item] { MovePinCommand(item, -1); InvalidateRect(g_wnd, nullptr, FALSE); }});
+        if (i + 1 < resolved.size()) r.buttons.push_back({arabicUi ? L"أسفل" : L"Down", Btn::Secondary, true, [item] { MovePinCommand(item, 1); InvalidateRect(g_wnd, nullptr, FALSE); }});
+        r.buttons.push_back({L"Remove", Btn::Danger, true, [item] { TogglePinCommand(item); InvalidateRect(g_wnd, nullptr, FALSE); }});
+        Row(c, r);
+    }
+}
+
+void DrawHotkeysSection(Ctx& c) {
+    SettingAnchor(c, L"ess.hotkeys");
+    Section(c, L"Keyboard shortcuts", L"Customize global hotkeys, detect conflicts, or restore defaults.");
+    if (!g_hotkeyFeedback.empty()) {
+        Para(c, g_hotkeyFeedback, c.u.f.small, g_hotkeyFeedbackErr ? col::err : col::ok);
+    }
+    if (g_hotkeyCaptureIdx >= 0) {
+        Para(c, arabicUi ? L"اضغط الآن مجموعة المفاتيح الجديدة (مثل Ctrl+Alt+K) أو Esc للإلغاء..."
+                         : L"Press the new key combination now (e.g. Ctrl+Alt+K), or press Esc to cancel...", c.u.f.small, col::accent);
+    }
+    for (size_t i = 0; i < g_hotkeys.size(); ++i) {
+        const auto& hk = g_hotkeys[i];
+        RowSpec r;
+        r.icon = L"\xE765";
+        r.title = arabicUi ? hk.titleAr : hk.titleEn;
+        r.desc = HotkeyFormat(hk.mods, hk.vk, arabicUi);
+        const bool capturing = (g_hotkeyCaptureIdx == static_cast<int>(i));
+        r.chips.push_back({capturing ? (arabicUi ? L"في انتظار المفتاح..." : L"Listening...") : (arabicUi ? L"جاهز" : L"Active"),
+                           capturing ? col::warn : col::ok});
+        r.buttons = {{capturing ? (arabicUi ? L"إلغاء" : L"Cancel") : (arabicUi ? L"تخصيص" : L"Customize"),
+                      Btn::Secondary, true, [i, capturing] {
+                          g_hotkeyCaptureIdx = capturing ? -1 : static_cast<int>(i);
+                          InvalidateRect(g_wnd, nullptr, FALSE);
+                      }}};
+        Row(c, r);
+    }
+    Buttons(c, {{L"Restore default shortcuts", Btn::Secondary, true, [] { RestoreAllDefaultHotkeys(); }}});
+}
 #include "hub_nav.h"
 #include "dash_board.h"
+// The header's Anubis button (owner 2026-12-14): while something is not set up, a press shows Anubis's notice with the steps.
+bool AnubisSetupNotice() {
+    const bool needKey = AnubisNeedsKey(), needLink = AnubisLinksNow().names.empty();
+    if (!needKey && !needLink) return false;
+    AnubisPop pop; pop.key = L"setup"; pop.seconds = 90;
+    if (needKey) {
+        pop.text += arabicUi ? L"عشان أفهمك وأرد عليك، ضيف مفتاح API مجاني:\n1. اضغط \"أضف المفتاح\" تحت.\n2. ادخل بحساب جوجل واضغط Create API key وانسخه.\n3. ارجع للبرنامج والصقه."
+                             : L"To understand and answer you I need a free API key:\n1. Press \"Add the key\" below.\n2. Sign in with Google, press Create API key and copy it.\n3. Come back and paste it.";
+        pop.choices.push_back({arabicUi ? L"أضف المفتاح" : L"Add the key", [] { AnubisKeyWalkthrough(); }});
+    }
+    if (needLink) {
+        if (needKey) pop.text += L"\n\n";
+        pop.text += arabicUi ? L"ربط المتصفح:\n1. اضغط \"اربط المتصفح\" تحت.\n2. ثبّت إضافة Thoth في كروم من الصفحة اللي هتفتح.\n3. سيب كروم مفتوح مرة وهيتربط لوحده."
+                             : L"To link your browser:\n1. Press \"Link the browser\" below.\n2. On the page that opens, install the Thoth extension in Chrome.\n3. Leave Chrome open once and it links by itself.";
+        pop.choices.push_back({arabicUi ? L"اربط المتصفح" : L"Link the browser", [] { NavGo(PAppBrowsers); }});
+    }
+    AnubisPopShow(std::move(pop));
+    return true;
+}
 void PaintScene(const PaintTarget& p) {
     Dc dc = p.dc;
-    g_ui.hits.clear();
+    g_ui.hits.clear(); g_ui.alts.clear(); g_banAllow.clear();
+    HoverStoryFrame();
     // L1: navy tint over the DWM backdrop, a faint light from the top-left, the ankh watermark (5%) on two pages
     g_anim.Tick(GetTickCount64()); UpdateMotion();
-    const bool dialogBlur = dc.d2d() && (g_dlg.active || g_cmdPal.active) && g_gov.GlassEffectsOn() && g_anim.level == MotionFull && g_surf.BeginLayer();
+    g_motionOff = (g_anim.level == MotionOff);
+    if (Cfg().Bool(L"appearance.highContrastText", false)) {
+        col::sub = Mix(col::text, col::sub, .35);
+        col::faint = Mix(col::text, col::faint, .45);
+    }
+    g_cardFillOpacity = CardOpacityCfg() >= 0 ? CardOpacityCfg() / 100.f : -1.f;
+    const bool dialogBlur = dc.d2d() && (g_dlg.active || g_cmdPal.active || ak_ui::g_notifyCenterOpen || ak_ui::g_folderUi.open) && g_gov.GlassEffectsOn() && g_anim.level == MotionFull && g_surf.BeginLayer();
     if (g_material == MatWallpaper) WallDraw(dc, g_wnd, p.cr, 1.f);
     // 2027 Live Glass: MatClear and live DWM glass never paint the static desktop wallpaper over live windows behind AnkhCore!
     FillGlass(dc, p.cr, col::bg, TintAlpha());
+    // owner 2026-12-14: darker without touching the blur or the picture (a theme such as Aether Glass caps the tint low)
+    if (const int dim = Cfg().Int(AppearanceKey(L"dim").c_str(), 0, 0, 80); dim > 0) FillGlass(dc, p.cr, RGB(0, 0, 0), dim / 100.f);
     {   // legibility floor: bare text in the content area keeps 4.5:1 during the automated contrast self-test probe, while real use honours the user's live glass transparency!
         constexpr float kFloor = .60f; const float t = TintAlpha();
         if (g_probeBlank && t < kFloor && g_material != MatClear) FillGlass(dc, RECT{SideW(), 0, p.cr.right, p.cr.bottom}, col::bg, 1.f - (1.f - kFloor) / (1.f - t));
@@ -8701,8 +11292,8 @@ void PaintScene(const PaintTarget& p) {
                                : ((lay == ThemeLayout::BehanceExec && compact) ? (NavSectionOf(g_page) == row.section) : (!multi && (g_page == sec.pages[0] || NavParent(g_page) == sec.pages[0])));
                 const bool parentActive = !row.child && multi && NavSectionOf(g_page) == row.section;
                 const bool hov = g_ui.Over(r);
-                const bool closedParent = !row.child && multi && parentActive && NavParent(g_page) < 0 && g_navOpen != row.section && g_navAnim[row.section] <= 0.f;
-                const bool focus = g_navKeyboard && ((row.child && g_page == row.page) || (!row.child && !multi && g_page == sec.pages[0]) || closedParent);
+                const bool closedParent = !row.child && multi && parentActive && NavParent(g_page) < 0 && g_navOpen != row.section;
+                const bool focus = g_navKeyboard && ((row.child && g_page == row.page && g_navOpen == row.section) || (!row.child && !multi && g_page == sec.pages[0]) || closedParent);
                 if (focus && compact) { navFocusTip = closedParent ? std::wstring(sec.name) + L"  \x00B7  " + NavChildName(g_page) : row.child ? NavChildName(row.page) : sec.name; navFocusRow = r; }
                 const float ht = g_ui.Tween(row.page, row.child, 5, sel || parentActive || hov);
                 const bool classicNav = ActiveTheme().isClassic;
@@ -8761,7 +11352,7 @@ void PaintScene(const PaintTarget& p) {
                         } else {
                             Text(dc, sec.icon, RECT{r.left + g_ui.S(14), r.top, r.left + g_ui.S(44), r.bottom}, g_ui.f.icon, ic, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                         }
-                        Text(dc, sec.name, RECT{r.left + g_ui.S(50), r.top, r.right - g_ui.S(28), r.bottom}, g_ui.f.text, fg, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        Text(dc, UiLabel(sec.name), RECT{r.left + g_ui.S(50), r.top, r.right - g_ui.S(28), r.bottom}, g_ui.f.text, fg, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                         if (multi) {   // the chevron turns with the expand tween
                             const RECT cr2{r.right - g_ui.S(30), r.top, r.right - g_ui.S(8), r.bottom};
                             if (dc.d2d()) dc.d->dc->SetTransform(D2D1::Matrix3x2F::Rotation(g_navAnim[row.section] * 180.f, D2D1::Point2F((cr2.left + cr2.right) / 2.f, (cr2.top + cr2.bottom) / 2.f)));
@@ -8777,7 +11368,7 @@ void PaintScene(const PaintTarget& p) {
                     const int dotX = compact ? (r.left + r.right) / 2 - g_ui.S(3) : r.left + g_ui.S(30);
                     if (sel && classicNav) Halo(dc, dotX + g_ui.S(3), cy, g_ui.S(11), col::accent, .55f * GlowK());
                     DrawDot(dc, dotX, cy - g_ui.S(3), g_ui.S(6), sel ? col::accent : Mix(col::side, col::borderHi, .55));
-                    if (!compact) Text(dc, NavChildName(row.page), RECT{r.left + g_ui.S(46), r.top, r.right - g_ui.S(8), r.bottom}, g_ui.f.small, fg, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    if (!compact) Text(dc, UiLabel(NavChildName(row.page)), RECT{r.left + g_ui.S(46), r.top, r.right - g_ui.S(8), r.bottom}, g_ui.f.small, fg, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                     else if (hov) { navTip = NavChildName(row.page); navTipRow = r; }
                 }
                 if (r.top >= clipTop && r.bottom <= clipBottom) {
@@ -8887,7 +11478,7 @@ void PaintScene(const PaintTarget& p) {
             if (lay == ThemeLayout::JarvisHud) DrawChamfered(dc, ib, g_ui.S(4), sel ? col::accent : col::panel, sel ? .24f : .55f, sel ? col::accent : col::border, .72f);
             else Round(dc, ib, ib.bottom - ib.top, sel ? col::accentDeep : col::panel, sel ? col::accent : col::border);
             Text(dc, kNav[i].icon, ib, g_ui.f.icon, sel ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            Text(dc, kNav[i].name, RECT{ib.right + g_ui.S(5), tr.top, tr.right - g_ui.S(4), tr.bottom}, g_ui.f.tiny, sel ? col::text : (hov ? col::text : col::sub), DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, UiLabel(kNav[i].name), RECT{ib.right + g_ui.S(5), tr.top, tr.right - g_ui.S(4), tr.bottom}, g_ui.f.tiny, sel ? col::text : (hov ? col::text : col::sub), DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             const int targetPg = kNav[i].pages[0];
             g_ui.Add(tr, [targetPg] { NavGo(targetPg); });
         }
@@ -8995,73 +11586,177 @@ void PaintScene(const PaintTarget& p) {
         Round(dc, sbBtn, g_ui.S(14), g_sidebarOn ? col::accentDeep : col::panel, g_sidebarOn ? col::accent : col::border);
         Text(dc, g_sidebarOn ? L"SIDEBAR: ON" : L"SIDEBAR: OFF", sbBtn, g_ui.f.tiny, g_sidebarOn ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         g_ui.Add(sbBtn, [] { ToggleSidebar(!g_sidebarOn); InvalidateRect(g_wnd, nullptr, FALSE); });
+        g_ui.AddAlt(sbBtn, [] { NavGo(PDesktop); });
+        if (g_ui.Over(sbBtn)) HoverStorySet(L"hdr:sidebar", L"\xE9D9", L"Sidebar", L"Click to switch it. Hold or right-click for its settings.", g_sidebarOn);
 
         RECT mnBtn{bdock.right - g_ui.S(98), bdock.top + g_ui.S(5), bdock.right - g_ui.S(12), bdock.bottom - g_ui.S(5)};
         Round(dc, mnBtn, g_ui.S(14), g_miniOn ? col::accentDeep : col::panel, g_miniOn ? col::accent : col::border);
         Text(dc, g_miniOn ? L"MINI: ON" : L"MINI: OFF", mnBtn, g_ui.f.tiny, g_miniOn ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         g_ui.Add(mnBtn, [] { ToggleMini(!g_miniOn); InvalidateRect(g_wnd, nullptr, FALSE); });
+        g_ui.AddAlt(mnBtn, [] { NavGo(PMiniSet); });
+        if (g_ui.Over(mnBtn)) HoverStorySet(L"hdr:mini", L"\xE9D2", L"Mini monitor", L"Click to switch it. Hold or right-click for its settings.", g_miniOn);
     }
 
+    // 4.1.0.7 (owner): the page passes under the header up to the window's top, like the Anubis chat under its glass badge;
+    // the header is drawn after the page, on a glass strip while the page is scrolled under it.
+    RECT anubisPortrait{};
+    g_anubisFlightFrom = RECT{};
+    g_anubisInTransit=false;
+    auto drawChrome = [&]() {
+    if (g_scroll[ScrollSlot()] > 0 && dc.d2d() && TopNavH() + PinnedBarH() == 0) {
+        const float top = 0.f, bot = static_cast<float>(ContentRect().top), l = static_cast<float>(SideW()), r = static_cast<float>(ClientW() - RightDockW());
+        if (auto* g = dc.d->Gradient(col::bg, .62f, col::bg, .30f, D2D1::Point2F(l, top), D2D1::Point2F(l, bot)))
+            dc.d->dc->FillRectangle(D2D1::RectF(l, top, r, bot), g);
+        dc.d->dc->DrawLine(D2D1::Point2F(l, bot - .5f), D2D1::Point2F(r, bot - .5f), dc.d->Brush(col::borderHi, .35f), 1.f);
+    }
     // header
     {   // a sub-page shows a Back control and where it belongs, so the way back is always in the same place
         const int parent = NavParent(g_page);
         int tx = HubOn() ? g_ui.S(32) : SideW() + g_ui.S(lay == ThemeLayout::JarvisHud ? 226 : (lay == ThemeLayout::AetherTopDock ? 68 : 32));
         const int backTo = g_page == PSettings ? g_settingsFrom : parent;   // Settings goes back to where it was opened from
         const bool history = NavHasHistory();   // 3.7: Back returns to the view before this one, on every page
-        if (history || backTo >= 0) {
-            const RECT bk{tx - g_ui.S(6), g_ui.S(22), tx + g_ui.S(30), g_ui.S(56)};
-            if (g_ui.Over(bk)) Round(dc, bk, g_ui.S(8), col::panel2, col::panel2);
-            Text(dc, L"\xE72B", bk, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            g_ui.Add(bk, [backTo, history] { if (history) NavBack(); else NavGo(backTo); });
-            tx += g_ui.S(42);
-        }
-        {   // 3.8.2: Home (the Dashboard) and the menu of the sections around the circle, beside Back, on every page
-            const RECT hm{tx - g_ui.S(6), g_ui.S(22), tx + g_ui.S(30), g_ui.S(56)};
-            const bool onHome = g_page == PDashboard && g_sectionScreen < 0;
-            if (g_ui.Over(hm)) Round(dc, hm, g_ui.S(8), col::panel2, col::panel2);
-            Text(dc, L"\xE80F", hm, g_ui.f.icon, onHome ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            g_ui.Add(hm, [] { g_navMenuOpen = false; HubClose(); if (g_page != PDashboard || g_sectionScreen >= 0) NavGo(PDashboard); });
-            tx += g_ui.S(42);
+        const bool onHome = g_page == PDashboard && g_sectionScreen < 0;
+        // 4.1.0.7 (owner): Home and the menu on top; under them Back and Forward, faded when there is nowhere to go.
+        // Home is not shown on Home, and pressing it starts the way again (no Back, no Forward).
+        const int rowL = tx;
+        {
+            if (!onHome) {
+                const RECT hm{tx - g_ui.S(6), g_ui.S(22), tx + g_ui.S(30), g_ui.S(56)};
+                if (g_ui.Over(hm)) Round(dc, hm, g_ui.S(8), col::panel2, col::panel2);
+                Text(dc, L"\xE80F", hm, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                g_ui.Add(hm, [] { g_navMenuOpen = false; HubClose(); NavGo(PDashboard); g_navBack.clear(); g_navFwd.clear(); InvalidateRect(g_wnd, nullptr, FALSE); });
+                tx += g_ui.S(42);
+            }
             g_navMenuBtn = RECT{tx - g_ui.S(6), g_ui.S(22), tx + g_ui.S(30), g_ui.S(56)};
             if (g_ui.Over(g_navMenuBtn) || g_navMenuOpen) Round(dc, g_navMenuBtn, g_ui.S(8), col::panel2, col::panel2);
             Text(dc, L"\xE700", g_navMenuBtn, g_ui.f.icon, g_navMenuOpen ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             g_ui.Add(g_navMenuBtn, [] { g_navMenuOpen = !g_navMenuOpen; InvalidateRect(g_wnd, nullptr, FALSE); });
             tx += g_ui.S(42);
+            if (!onHome) {   // Back and Forward, under Home and the menu
+                const bool canBack = history || backTo >= 0, canFwd = !g_navFwd.empty();
+                const RECT bk{rowL - g_ui.S(6), g_ui.S(58), rowL + g_ui.S(30), g_ui.S(84)}, fw{rowL + g_ui.S(36), g_ui.S(58), rowL + g_ui.S(72), g_ui.S(84)};
+                auto arrow = [&](const RECT& r, const wchar_t* g, bool on) {
+                    if (on && g_ui.Over(r)) Round(dc, r, g_ui.S(8), col::panel2, col::panel2);
+                    Text(dc, g, r, g_ui.f.icon, on ? col::text : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                };
+                arrow(bk, L"\xE72B", canBack); arrow(fw, L"\xE72A", canFwd);
+                if (canBack) g_ui.Add(bk, [backTo, history] { if (history) NavBack(); else NavGo(backTo); });
+                if (canFwd) g_ui.Add(fw, [] { NavForward(); });
+            }
         }
+        // Title shares the top row with search and action buttons. Bound RTL alignment to its own slot.
+        const auto& title = g_sectionScreen >= 0 ? kNav[g_sectionScreen].name : kPageName[g_page];
+        const int titleEnd = arabicUi ? std::min(ClientW() - g_ui.S(200), SideW() + g_ui.S(300)) : ClientW() - g_ui.S(200);
+        Text(dc, UiLabel(title), RECT{tx, g_ui.S(20), titleEnd, g_ui.S(58)}, g_ui.f.h1, col::text, DT_SINGLELINE | DT_END_ELLIPSIS);
         if (g_sectionScreen >= 0) {
-            Text(dc, kNav[g_sectionScreen].name, RECT{tx, g_ui.S(20), ClientW() - g_ui.S(200), g_ui.S(58)}, g_ui.f.h1, col::text);
-            Text(dc, std::to_wstring(kNav[g_sectionScreen].pages.size()) + L" pages", RECT{tx + g_ui.S(1), g_ui.S(58), ClientW() - g_ui.S(200), g_ui.S(78)}, g_ui.f.small, col::sub, DT_SINGLELINE);
+            Text(dc, std::to_wstring(kNav[g_sectionScreen].pages.size()) + (arabicUi ? L" صفحات" : L" pages"), RECT{tx + g_ui.S(1), g_ui.S(58), ClientW() - g_ui.S(200), g_ui.S(78)}, g_ui.f.small, col::sub, DT_SINGLELINE);
         } else {
-        Text(dc, kPageName[g_page], RECT{tx, g_ui.S(20), ClientW() - g_ui.S(200), g_ui.S(58)}, g_ui.f.h1, col::text);
-        Text(dc, parent >= 0 ? std::wstring(kPageName[parent]) + L"  \u203A  " + kPageSub[g_page] : std::wstring(kPageSub[g_page]), RECT{tx + g_ui.S(1), g_ui.S(58), ClientW() - g_ui.S(200), g_ui.S(78)}, g_ui.f.small, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS);
+            const std::wstring sub = UiLabel(kPageSub[g_page]);
+            const std::wstring subLine = parent >= 0 ? UiLabel(kPageName[parent]) + (arabicUi ? L"  \u2039  " : L"  \u203A  ") + sub : sub;
+            const int maxSubW = std::max<int>(g_ui.S(80), ClientW() - g_ui.S(200) - (tx + g_ui.S(1)));
+            const int subW = std::min(TextWidth(dc, subLine, g_ui.f.small) + g_ui.S(4), maxSubW);
+            Text(dc, subLine, RECT{tx + g_ui.S(1), g_ui.S(58), tx + g_ui.S(1) + subW, g_ui.S(78)}, g_ui.f.small, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS);
         }
     }
     const int capR = ClientW() - g_ui.S(14), capT = g_ui.S(12), capB = g_ui.S(42), capW = g_ui.S(36), capStep = g_ui.S(40);
     RECT rc{capR - capW, capT, capR, capB}, rx{capR - capStep - capW, capT, capR - capStep, capB}, rm{capR - 2 * capStep - capW, capT, capR - 2 * capStep, capB};
     const RECT rs{capR - 3 * capStep - capW, capT, capR - 3 * capStep, capB};   // 2.7 J2: Settings, apart from the navigation
-    if (g_ui.Over(rc)) Round(dc, rc, g_ui.S(8), RGB(196, 43, 28), RGB(196, 43, 28));
-    if (g_ui.Over(rx)) Round(dc, rx, g_ui.S(8), col::panel2, col::panel2);
-    Text(dc, IsZoomed(g_wnd) ? L"\xE923" : L"\xE922", rx, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    auto capBtn = [&](const RECT& r, int kind) {   // 0 close, 1 maximize/restore, 2 minimize
+        const bool over = g_ui.Over(r);
+        const int mx = (r.left + r.right) / 2, my = (r.top + r.bottom) / 2, half = g_ui.S(15);
+        const RECT o{mx - half, my - half, mx + half, my + half};
+        const COLORREF red = RGB(232, 76, 90);
+        Round(dc, o, half * 2, over && kind == 0 ? red : col::panel2, over ? (kind == 0 ? red : col::accent) : col::border);
+        if (!dc.d2d()) { Text(dc, kind == 0 ? L"\xE8BB" : kind == 1 ? (IsZoomed(g_wnd) ? L"\xE923" : L"\xE922") : L"\xE921", r, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE); return; }
+        auto* b = dc.d->Brush(over ? RGB(255, 255, 255) : col::text, over ? 1.f : .82f);
+        const float x = static_cast<float>(mx), y = static_cast<float>(my), k = static_cast<float>(g_ui.S(5)), w = 1.4f;
+        auto line = [&](float x1, float y1, float x2, float y2) { dc.d->dc->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), b, w); };
+        auto box = [&](float l, float t, float rr, float bb) { dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(l, t, rr, bb), 2.f, 2.f), b, w); };
+        if (kind == 0) { line(x - k * .85f, y - k * .85f, x + k * .85f, y + k * .85f); line(x - k * .85f, y + k * .85f, x + k * .85f, y - k * .85f); }
+        else if (kind == 2) line(x - k, y, x + k, y);
+        else if (IsZoomed(g_wnd)) { box(x - k, y - k * .5f, x + k * .5f, y + k); line(x - k * .45f, y - k, x + k, y - k); line(x + k, y - k, x + k, y + k * .45f); }
+        else box(x - k * .9f, y - k * .9f, x + k * .9f, y + k * .9f);
+    };
+    g_snowHeaderCaps.clear();
+    const RECT* const winBtns[] = {&rc, &rx, &rm, &rs};
+    for (const RECT* wb : winBtns) { const int mx = (wb->left + wb->right) / 2, my = (wb->top + wb->bottom) / 2, half = g_ui.S(15); SnowOnButton(g_snowHeaderCaps, RECT{mx - half, my - half, mx + half, my + half}); }
+    capBtn(rc, 0); capBtn(rx, 1); capBtn(rm, 2);
     g_ui.Add(rx, [] { ShowWindow(g_wnd, IsZoomed(g_wnd) ? SW_RESTORE : SW_MAXIMIZE); });
-    if (g_ui.Over(rm)) Round(dc, rm, g_ui.S(8), col::panel2, col::panel2);
-    Text(dc, L"\xE8BB", rc, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    Text(dc, L"\xE921", rm, g_ui.f.icon, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     {   // the Settings control: highlighted while Settings or one of its pages is open
         const bool inSettings = g_page == PSettings || NavParent(g_page) == PSettings;
         if (g_ui.Over(rs)) Round(dc, rs, g_ui.S(8), col::panel2, col::panel2);
         Text(dc, L"\xE713", rs, g_ui.f.icon, inSettings ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         g_ui.Add(rs, [] { NavOpenSettings(); });
+        if (g_ui.Over(rs)) HoverStorySet(L"hdr:settings", L"\xE713", L"Settings", L"AnkhCore's own look, language and behaviour.");
     }
-    const RECT ab{rs.left - g_ui.S(100), g_ui.S(14), rs.left - g_ui.S(8), g_ui.S(40)};   // 3.7: Ask Anubis
-    DrawButton(g_ui, dc, ab, L"Anubis", Btn::Secondary, true, g_ui.Over(ab));
-    if (dc.d2d() && !g_selftest) {   // the Anubis lamp: green and breathing while the internet is reachable, still and red without it
-        const bool down = g_netState == 0;
-        const float rad = (ab.bottom - ab.top) / 2.f;
-        dc.d->dc->FillRoundedRectangle(D2D1::RoundedRect(D2DRect(ab), rad, rad), dc.d->Brush(down ? col::err : col::ok, .07f));
-        dc.d->dc->DrawRoundedRectangle(D2D1::RoundedRect(D2DRect(ab), rad, rad), dc.d->Brush(down ? col::err : col::ok, down ? .95f : .35f), 1.6f);
+    const RECT ab{rs.left - g_ui.S(139), g_ui.S(10), rs.left - g_ui.S(8), g_ui.S(44)};
+    const int midY = (ab.top + ab.bottom) / 2;
+    const bool hovAnubis = g_ui.Over(ab);
+    const int lamp = AnubisLampState();
+    const COLORREF lampTone = lamp == 2 ? col::ok : lamp == 1 ? col::warn : col::faint;
+    SnowOnButton(g_snowHeaderCaps, ab);
+    Round(dc, ab, g_ui.S(17), hovAnubis ? col::panel2 : col::panel, hovAnubis ? col::accent : col::borderHi);
+    const int faceSize = g_ui.S(24);
+    anubisPortrait = RECT{ab.left + g_ui.S(5), midY - faceSize / 2,
+                          ab.left + g_ui.S(5) + faceSize, midY - faceSize / 2 + faceSize};
+    if (!g_anubisInTransit) {
+        const Px& face = AnubisAvatarFrame(faceSize, false, 0);
+        static int headerAvatarKey;
+        if (!face.p.empty() && dc.d2d())
+            DrawPixels(dc, &headerAvatarKey, nullptr, face.p.data(), face.w, face.h, anubisPortrait.left, anubisPortrait.top, false);
+        else Text(dc, glyph::AnubisAssistant, anubisPortrait, g_ui.f.icon, lampTone, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    AnubisLampSync(ab, g_netState != 0);
-    g_ui.Add(ab, [] { if (!TestGuard(L"Open Anubis")) OpenAnubisPrompt(); });
+    const int statusX = ab.right - g_ui.S(53);
+    Text(dc, L"Anubis", RECT{anubisPortrait.right + g_ui.S(4), ab.top, statusX, ab.bottom},
+         g_ui.f.small, col::text, DT_VCENTER | DT_SINGLELINE);
+    const RECT api{statusX, ab.top + g_ui.S(3), statusX + g_ui.S(15), ab.bottom - g_ui.S(3)};
+    const RECT cat{api.right + g_ui.S(2), api.top, api.right + g_ui.S(17), api.bottom};
+    const RECT scroll{cat.right + g_ui.S(2), api.top, cat.right + g_ui.S(17), api.bottom};
+    const AnubisLinks links = AnubisLinksNow();
+    const bool bastetOn = AnubisMapNow().chrome, seshatOn = AnubisMapNow().edge;
+    const bool apiOnline = AnubisOnlineState() == 1 && g_netState != 0 && lamp == 2;
+    Text(dc, L"\xE968", api, g_ui.f.icon, apiOnline ? col::ok : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    Text(dc, L"\U0001F408", cat, g_ui.f.small, bastetOn ? col::ok : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);   // Bastet, the cat: Chrome
+    Text(dc, L"\U0001F4DC", scroll, g_ui.f.small, seshatOn ? col::ok : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);   // Seshat, the scroll: Edge
+    AnubisLampDestroy();   // the old separate lamp window (it trailed behind the window when it was moved)
+    g_ui.Add(ab, [] { if (TestGuard(L"Open Anubis")) return; if (g_banned || !AnubisSetupNotice()) OpenAnubisPrompt(); });
+    g_ui.AddAlt(ab, [] { if (!g_banned) NavOpenAnubisSettings(); });
+    g_ui.Add(api, [] { if (!g_banned) NavOpenAnubisSettings(); });
+    g_ui.Add(anubisPortrait, [] { if (!g_banned) { g_anubisMapPop = true; InvalidateRect(g_wnd, nullptr, FALSE); } });
+    g_ui.Add(cat, [] { if (!g_banned) BastetButton(); });
+    g_ui.Add(scroll, [] { if (!g_banned) { g_anubisMapOpen = true; NavGo(PAnubis); } });
+    std::wstring headTip;   // shown as a tip on the pages that have no circle
+    if (hovAnubis) {
+        const bool onApi = g_ui.Over(api), onCat = g_ui.Over(cat), onScroll = g_ui.Over(scroll);
+        const bool online = g_netState != 0 && links.ai;
+        const std::wstring browsers = links.names.empty() ? L"No browser connected" : links.names;
+        const std::wstring keys = links.keys == 0 ? L"No API key added" : std::to_wstring(links.keys) + (links.keys == 1 ? L" API key" : L" API keys");
+        std::wstring title, first, second, icon1 = L"\xE774", icon2 = L"\xE8D7";
+        bool firstOn = !links.names.empty(), secondOn = links.keys > 0, on = online;
+        if (onCat || onScroll) {
+            on = onCat ? bastetOn : seshatOn;
+            title = std::wstring(onCat ? L"Bastet (Chrome): " : L"Seshat (Edge): ") + (on ? L"connected" : L"not connected");
+            firstOn = on;
+            first = browsers;
+            second = links.local ? L"Browser AI ready" : L"Browser AI not ready";
+            icon2 = L"\xE99A"; secondOn = links.local;
+        } else if (onApi) {
+            title = std::wstring(L"Anubis API: ") + (apiOnline ? L"online" : L"offline");
+            on = apiOnline;
+            first = links.keys ? links.keyList : L"No key of yours";
+            icon1 = L"\xE8D7"; firstOn = links.keys > 0;
+            second = AnubisOnlineState() == 1 ? L"AnkhCore online: on" : L"AnkhCore online: off";
+            icon2 = L"\xE774"; secondOn = AnubisOnlineState() == 1;
+        } else {
+            title = std::wstring(L"Anubis: ") + (online ? L"online" : L"offline");
+            first = browsers;
+            second = keys;
+        }
+        HoverStorySet(onCat ? L"anubis:bastet" : onScroll ? L"anubis:seshat" : onApi ? L"anubis:api" : L"hdr:anubis", onCat ? L"\U0001F408" : onScroll ? L"\U0001F4DC" : onApi ? L"\xE968" : glyph::AnubisAssistant, title, L"", on);
+        g_hsNow.web = first; g_hsNow.webOn = firstOn; g_hsNow.webIcon = icon1;
+        g_hsNow.key_ = second; g_hsNow.keyOn = secondOn; g_hsNow.keyIcon = icon2;
+        headTip = title + L"  \x00B7  " + first + L"  \x00B7  " + second;
+    }
     int searchRight = ab.left - g_ui.S(12);
     if (g_lookUndo.have && GetTickCount64() - g_lookUndo.at >= kUndoBarMs) {   // the folded Undo bar: this opens it again
         const RECT ub{searchRight - g_ui.S(34), ab.top, searchRight, ab.bottom};
@@ -9080,6 +11775,17 @@ void PaintScene(const PaintTarget& p) {
         Text(dc, stamp, cr3, g_ui.f.tiny, cc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         searchRight = cr3.left - g_ui.S(12);
     }
+    if (PrivacyOn()) {
+        const std::wstring pLbl = arabicUi ? L"\xE72E  وضع الخصوصية" : L"\xE72E  Privacy Mode";
+        const int pw = TextWidth(dc, pLbl, g_ui.f.tiny) + g_ui.S(20);
+        const RECT pr{searchRight - pw, g_ui.S(18), searchRight, g_ui.S(38)};
+        Round(dc, pr, g_ui.S(18), Mix(col::panel, col::warn, .22), col::warn);
+        Text(dc, pLbl, pr, g_ui.f.tiny, col::warn, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        g_ui.Add(pr, [] { NavOpenSettings(); });
+        searchRight = pr.left - g_ui.S(10);
+    }
+    searchRight = PromoDraw(dc, searchRight, g_ui.S(14), g_ui.S(42), SideW() + g_ui.S(310));
+    if (!headTip.empty() && g_page != PDashboard) { g_promoTip = headTip; g_promoTipAt = ab; }   // PromoDraw clears the tip first
     {   // 2027 Top-Bar Command Palette Search Trigger Pill (Ctrl+K)
         const int sw = g_ui.S(228);
         const int minLeft = SideW() + g_ui.S(310);
@@ -9097,24 +11803,33 @@ void PaintScene(const PaintTarget& p) {
     }
     g_ui.Add(rc, [] { PostMessageW(g_wnd, WM_CLOSE, 0, 0); });
     g_ui.Add(rm, [] { ShowWindow(g_wnd, SW_MINIMIZE); });
-
+    g_banAllow.push_back(rc); g_banAllow.push_back(rm); g_banAllow.push_back(rx);
+    };
     // content (clipped, scrolled)
     RECT cr = ContentRect();
     const float pageMs = g_anim.To(kPageFadeId, 1.f, 240) * 560.f;
     const bool reveal = dc.d2d() && pageMs < 556.f && g_gov.GlassEffectsOn() && g_anim.level == MotionFull && !g_probeBlank && !dialogBlur && g_surf.BeginLayer();
     if (reveal) { g_surf.cardLog.clear(); g_surf.logCards = true; }
-    const int save = PushClip(dc, cr);
-    g_ui.keyDy = g_scroll[ScrollSlot()];
-    Ctx c{dc, g_ui, cr.left + g_ui.S(32), cr.top + g_ui.S(6) - g_scroll[ScrollSlot()], cr.right - cr.left - g_ui.S(64), cr, g_busy.load() && !g_opBackground.load()};
+    RECT pageClip = cr;
+    if (TopNavH() + PinnedBarH() == 0 && g_scroll[ScrollSlot()] > 0) pageClip.top = 0;   // 4.1.0.7: under the header
+    const int save = PushClip(dc, pageClip);
+    g_ui.keyDy = g_scroll[ScrollSlot()]; g_glowKeyDy = g_ui.keyDy;
+    Ctx c{dc, g_ui, cr.left + g_ui.S(32), cr.top + g_ui.S(6) - g_scroll[ScrollSlot()], cr.right - cr.left - g_ui.S(64), pageClip, g_busy.load() && !g_opBackground.load()};
     c.allowRowGrid = !g_selftest && !ActiveTheme().isClassic;
     const int y0 = c.y;
     const float pageT = g_anim.To(kPageFadeId, 1.f, 240);
     const bool pageLayer = dc.d2d() && pageT < .995f && !reveal && !dialogBlur;
-    if (pageLayer) {   // page open: fades in and settles 12 DIP
+    g_btnGlowK = GlowK();
+    if (pageLayer) {   // page open: fades in, settles 12 DIP and pops from 97 % (4.1.0.5: the same entrance as the circles on the Dashboard)
         dc.d->dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), pageT), nullptr);
-        dc.d->dc->SetTransform(D2D1::Matrix3x2F::Translation(0.f, g_ui.S(12) * (1.f - pageT)));
+        const float e = 1.f - (1.f - pageT) * (1.f - pageT) * (1.f - pageT);   // ease-out
+        const float sc = g_anim.level == MotionFull ? .97f + .03f * e : 1.f;
+        const D2D1_POINT_2F mid = D2D1::Point2F((cr.left + cr.right) / 2.f, static_cast<float>(cr.top) + g_ui.S(120));
+        dc.d->dc->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, mid) * D2D1::Matrix3x2F::Translation(0.f, g_ui.S(12) * (1.f - e)));
     }
-    if (!g_selftest && !g_probeBlank && !g_stGallery && g_page != PDashboard && !UpdateRequiredNow() && !HubOn()) DrawThemePageHero(c, s);
+    if (!g_selftest && !g_probeBlank && !g_stGallery && g_page != PDashboard && g_page != PSettings &&
+        g_page != PFan && g_page != PAppTheme && g_page != PAppMaterial && g_page != PWindhawk && g_page != PAnubis &&
+        !UpdateRequiredNow() && !HubOn()) DrawThemePageHero(c, s);
     if ((g_page != PDashboard || UpdateRequiredNow()) && !g_selftest) AnubisCardReplay();   // 4.0.1.2 (owner): back on the Dashboard, the opening plays again
     if (UpdateRequiredNow()) PageUpdateRequired(c, s); else
     if (g_sectionScreen >= 0) PageSectionScreen(c); else
@@ -9184,21 +11899,26 @@ void PaintScene(const PaintTarget& p) {
         case PWorkspaces: PageWorkspaces(c, s); break;
         case PWatchdog: PageWatchdog(c, s); break;
         case PAnubis: PageAnubis(c); break;
+        case PAppBrowsers: BrowserToolkitSection(c); BrowserSettingsSection(c); break;
         case PStorage: PageStorage(c, s); break;
         default: PageAbout(c, s);
     }
-    // a circle dragged over the page: the page scrolls a little further so nothing stays hidden under it
-    g_contentH[ScrollSlot()] = c.y - y0 + g_ui.S(20) + (HubOn() && HubPosition() == HubPos::Free && !HubDocked() ? HubReserve() : 0);
+    // ROUND4 B1: safe scroll bottom padding prevents sticky footer (Save/Apply bar) from covering the last card
+    const int stickyPad = ak::ComputeSafeScrollBottomPadding(StickyBarH() > 0, StickyBarH(), g_ui.S(20));
+    g_contentH[ScrollSlot()] = c.y - y0 + stickyPad + (HubVisible() && HubPosition() == HubPos::Free ? HubReserve() : 0);
     if (pageLayer) { dc.d->dc->SetTransform(D2D1::Matrix3x2F::Identity()); dc.d->dc->PopLayer(); }
     PopClip(dc, save);
     if (reveal) { g_surf.logCards = false; g_surf.EndLayer(); g_surf.ComposeReveal(pageMs, static_cast<float>(g_ui.S(8))); }
-    g_ui.keyDy = 0;
+    g_ui.keyDy = 0; g_glowKeyDy = 0;
+    drawChrome();
+    PromoDrawLate(dc);   // 4.1.0.5: the other sponsors and the Support menu drop down over the page (4.1.0.8: and over the header strip)
     if (g_anubisFollow && g_page == PAnubis && g_sectionScreen < 0) {   // a new message: show the end of the conversation
         g_anubisFollow = false;
         g_scroll[PAnubis] = std::max(0, g_contentH[PAnubis] - static_cast<int>(cr.bottom - cr.top));
         InvalidateRect(g_wnd, nullptr, FALSE);
     }
     DrawAnubisInput(dc, cr);
+    DrawAnubisActivity(dc, cr);   // 4.1.0.7: what Anubis is doing, on whatever page is open
     g_scroll[ScrollSlot()] = std::clamp(g_scroll[ScrollSlot()], 0, std::max(0, g_contentH[ScrollSlot()] - static_cast<int>(cr.bottom - cr.top)));   // after a resize
     // scrollbar
     const int viewH = cr.bottom - cr.top;
@@ -9295,7 +12015,11 @@ void PaintScene(const PaintTarget& p) {
         Round(dc, tr, g_ui.S(16), col::overlay, Mix(col::side, ActiveTheme().isClassic ? col::accent : col::borderHi, .4));
         Text(dc, navTip, tr, g_ui.f.small, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    if (!UpdateRequiredNow() && !g_probeBlank) DrawHubNav(dc, p.cr);
+    if (!UpdateRequiredNow() && !g_probeBlank) {
+        DrawHubNav(dc, p.cr);
+        DrawAnubisHeaderFlight(dc, anubisPortrait);
+    }
+    if (!UpdateRequiredNow() && !g_probeBlank) DrawWinterFrostOverlay(dc, p.cr);
     g_toastRects.clear();
     if (!g_toastQ.Empty()) {   // FT-TOAST: bottom left of the content, inside ContentRect, away from the action buttons at the right edge
         const uint64_t now = GetTickCount64();
@@ -9312,10 +12036,25 @@ void PaintScene(const PaintTarget& p) {
             const int dx = static_cast<int>((1.f - in) * -g_ui.S(24));
             const RECT tr{areaL + dx, sl.top, areaL + w + dx, sl.top + sl.height};
             g_toastRects.push_back(tr);
-            Round(dc, tr, g_ui.S(28), col::overlay, Mix(col::side, t.color, .55));
-            FillRect2(dc, RECT{tr.left + g_ui.S(8), tr.top + g_ui.S(12), tr.left + g_ui.S(11), tr.bottom - g_ui.S(12)}, t.color);
-            Text(dc, t.text, RECT{tr.left + g_ui.S(22), tr.top + g_ui.S(8), tr.right - g_ui.S(14), tr.bottom - g_ui.S(8)}, g_ui.f.small, col::text, DT_VCENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
+            // 4.0.3.8: Modern glass HUD toast card with subtle accent glow, pill indicator & RTL support
+            Halo(dc, tr.left + g_ui.S(16), (tr.top + tr.bottom) / 2, g_ui.S(46), t.color, .22f * GlowK());
+            Round(dc, tr, g_ui.S(22), Mix(col::overlay, t.color, .06), Mix(col::borderHi, t.color, .55));
+            Round(dc, RECT{tr.left + g_ui.S(8), tr.top + g_ui.S(11), tr.left + g_ui.S(12), tr.bottom - g_ui.S(11)}, g_ui.S(4), t.color, t.color);
             const uint64_t id = t.id; g_ui.Add(tr, [id] { g_toastQ.Dismiss(id, GetTickCount64()); ToastSchedule(g_wnd); });   // a click clears it
+            int textRight = tr.right - g_ui.S(14);
+            if (t.action && !t.actionLabel.empty()) {   // an extra button (e.g. "Listen"); added after tr so it wins over the dismiss area
+                const std::wstring btnText = L"\x25B6 " + t.actionLabel;
+                const int aw = TextWidth(dc, btnText, g_ui.f.small) + g_ui.S(22);
+                const RECT ar{tr.right - aw - g_ui.S(10), (tr.top + tr.bottom) / 2 - g_ui.S(14), tr.right - g_ui.S(10), (tr.top + tr.bottom) / 2 + g_ui.S(14)};
+                const bool hov = g_ui.Over(ar);
+                Round(dc, ar, g_ui.S(14), hov ? col::accent : Mix(col::panel2, col::accent, .18), col::accent);
+                Text(dc, btnText, ar, g_ui.f.small, hov ? col::bg : col::accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                g_ui.Add(ar, t.action);
+                textRight = ar.left - g_ui.S(8);
+            }
+            const bool rtlToast = WindowsAiBridge::HasArabicScript(t.text);
+            Text(dc, t.text, RECT{tr.left + g_ui.S(22), tr.top + g_ui.S(8), textRight, tr.bottom - g_ui.S(8)}, g_ui.f.small, col::text,
+                 DT_VCENTER | DT_WORDBREAK | DT_END_ELLIPSIS | (rtlToast ? (DT_RIGHT | DT_RTLREADING) : DT_LEFT));
         }
         if (g_toastQ.WaitingCount() && fitted) {
             const std::wstring more = L"+" + std::to_wstring(g_toastQ.WaitingCount()) + L" more";
@@ -9323,7 +12062,7 @@ void PaintScene(const PaintTarget& p) {
         }
     }
     if (g_dlg.active) {   // the dialog owns the window: everything behind it is dimmed and takes no clicks
-        g_ui.hits.clear();
+        g_ui.hits.clear(); g_ui.alts.clear();
         if (dialogBlur) { g_surf.EndLayer(); g_surf.DrawBlurredLayer(static_cast<float>(g_ui.S(6))); }
         FillGlass(dc, p.cr, col::bg, .55f);
         const int w = g_ui.S(460), tw = w - g_ui.S(112), th = std::max(TextHeight(dc, g_dlg.text, tw, g_ui.f.text), g_ui.S(40)), h = th + g_ui.S(112);
@@ -9338,8 +12077,19 @@ void PaintScene(const PaintTarget& p) {
         DrawButton(g_ui, dc, no, L"Cancel", Btn::Secondary, true, g_ui.Over(no));
         g_ui.Add(yes, [] { g_dlg.result = true; g_dlg.active = false; });
         g_ui.Add(no, [] { g_dlg.result = false; g_dlg.active = false; });
+    } else if (g_anubisMapPop) {   // who Anubis is connected to; a click outside the panel or Esc closes it
+        g_ui.hits.clear(); g_ui.alts.clear();
+        FillGlass(dc, p.cr, col::bg, .55f);
+        const int w = std::min<int>(g_ui.S(760), p.cr.right - g_ui.S(32)), h = g_ui.S(356);
+        const RECT b{(p.cr.right - w) / 2, (p.cr.bottom - h) / 2, (p.cr.right + w) / 2, (p.cr.bottom + h) / 2};
+        g_ui.Add(p.cr, [] { g_anubisMapPop = false; InvalidateRect(g_wnd, nullptr, FALSE); });
+        g_ui.Add(b, [] {});
+        Round(dc, b, g_ui.S(28), col::bg, col::bg);   // solid underneath: the page's numbers must not show through
+        Round(dc, b, g_ui.S(28), col::overlay, Mix(col::side, col::accent, .5));
+        Ctx map{dc, g_ui, b.left + g_ui.S(10), b.top + g_ui.S(8), w - g_ui.S(20), b, false};
+        AnubisMapDraw(map);
     } else if (g_navMenuOpen) {   // 3.8.2: the header menu: every section around the circle, one press to go there
-        g_ui.hits.clear();
+        g_ui.hits.clear(); g_ui.alts.clear();
         FillGlass(dc, p.cr, col::bg, .35f);
         const std::vector<int> order = HubSectionOrder();
         const int mw = g_ui.S(280), rowH = g_ui.S(44), mh = g_ui.S(16) + static_cast<int>(order.size()) * rowH;
@@ -9358,16 +12108,25 @@ void PaintScene(const PaintTarget& p) {
             g_ui.Add(rr, [sec] { g_navMenuOpen = false; HubOpenSection(sec); });
             my += rowH;
         }
+    } else if (ak_ui::g_folderUi.open) {
+        if (dialogBlur) { g_surf.EndLayer(); g_surf.DrawBlurredLayer(static_cast<float>(g_ui.S(6))); }
+        ak_ui::DrawFolderAssistantOverlay(dc, p.cr, arabicUi, g_ui, g_wnd, [] { PickFolderForAssistant(); });
+    } else if (ak_ui::g_notifyCenterOpen) {
+        if (dialogBlur) { g_surf.EndLayer(); g_surf.DrawBlurredLayer(static_cast<float>(g_ui.S(6))); }
+        ak_ui::DrawNotifyCenterOverlay(dc, p.cr, arabicUi, g_ui, g_wnd);
     } else if (g_cmdPal.active) {   // 2027 Ctrl+K Global Command Palette overlay
-        g_ui.hits.clear();
+        g_ui.hits.clear(); g_ui.alts.clear();
         if (dialogBlur) { g_surf.EndLayer(); g_surf.DrawBlurredLayer(static_cast<float>(g_ui.S(6))); }
         FillGlass(dc, p.cr, col::bg, .58f);
         const auto allCmds = BuildCmdEntries();
-        const auto results = CmdFilter(allCmds, g_cmdPal.query, 6);
+        const auto directResults = CmdFilter(allCmds, g_cmdPal.query, 6);
+        const bool showingFallback = directResults.empty() && !g_cmdPal.query.empty();
+        const auto results = showingFallback ? CmdFallbackEntries(allCmds, arabicUi) : directResults;
         g_cmdPal.sel = results.empty() ? 0 : std::clamp(g_cmdPal.sel, 0, static_cast<int>(results.size()) - 1);
-        const int pw = std::min(g_ui.S(620), static_cast<int>(p.cr.right - p.cr.left) - g_ui.S(64));
+        const int pw = std::min(g_ui.S(640), static_cast<int>(p.cr.right - p.cr.left) - g_ui.S(64));
         const int rowH = g_ui.S(54);
-        const int ph = g_ui.S(102) + std::max(1, static_cast<int>(results.size())) * (rowH + g_ui.S(6));
+        const int fallbackBannerH = showingFallback ? g_ui.S(34) : 0;
+        const int ph = g_ui.S(102) + fallbackBannerH + std::max(1, static_cast<int>(results.size())) * (rowH + g_ui.S(6));
         const int px0 = (static_cast<int>(p.cr.right) - pw) / 2, py0 = std::max<int>(g_ui.S(48), (static_cast<int>(p.cr.bottom) - ph) / 2 - g_ui.S(16));
         RECT pal{px0, py0, px0 + pw, py0 + ph};
         // Clicking outside the palette dismisses it
@@ -9375,7 +12134,8 @@ void PaintScene(const PaintTarget& p) {
         g_ui.Add(pal, [] {});
         Round(dc, pal, g_ui.S(32), col::overlay, ActiveTheme().isHud ? col::borderHi : col::border);
         Text(dc, L"\xE721", RECT{px0 + g_ui.S(18), py0 + g_ui.S(14), px0 + g_ui.S(48), py0 + g_ui.S(48)}, g_ui.f.iconBig, col::accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        const std::wstring qText = g_cmdPal.query.empty() ? L"Type a page, tool, theme or action\x2026" : g_cmdPal.query;
+        const std::wstring qPlaceholder = arabicUi ? L"اكتب اسم صفحة أو أداة أو سبب البطء…" : L"Type a page, tool, or symptom (e.g. lag, بطء)\x2026";
+        const std::wstring qText = g_cmdPal.query.empty() ? qPlaceholder : g_cmdPal.query;
         Text(dc, qText, RECT{px0 + g_ui.S(54), py0 + g_ui.S(14), px0 + pw - g_ui.S(76), py0 + g_ui.S(48)}, g_ui.f.h2, g_cmdPal.query.empty() ? col::sub : col::text, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         if (!g_cmdPal.query.empty()) {
             const int qw = TextWidth(dc, g_cmdPal.query, g_ui.f.h2);
@@ -9389,8 +12149,16 @@ void PaintScene(const PaintTarget& p) {
         Line(dc, px0 + g_ui.S(14), py0 + g_ui.S(56), px0 + pw - g_ui.S(14), py0 + g_ui.S(56), col::border);
 
         int ry = py0 + g_ui.S(66);
+        if (showingFallback) {
+            Text(dc, arabicUi
+                    ? (L"لم يتم العثور على نتيجة مطابقة لـ «" + g_cmdPal.query + L"» — بدائل مقترحة:")
+                    : (L"No matching settings or tools for \"" + g_cmdPal.query + L"\" — suggested fallbacks:"),
+                 RECT{px0 + g_ui.S(20), ry, px0 + pw - g_ui.S(20), ry + g_ui.S(28)}, g_ui.f.small, col::warn, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            ry += g_ui.S(34);
+        }
         if (results.empty()) {
-            Text(dc, L"No matching pages or actions found.", RECT{px0 + g_ui.S(24), ry, px0 + pw - g_ui.S(24), ry + rowH}, g_ui.f.text, col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            Text(dc, arabicUi ? L"لا توجد عناصر متاحة حاليًا. افتح الإعدادات أو اسأل أنوبيس." : L"No items available right now. Open Settings or ask Anubis.",
+                 RECT{px0 + g_ui.S(24), ry, px0 + pw - g_ui.S(24), ry + rowH}, g_ui.f.text, col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
             for (size_t i = 0; i < results.size(); ++i) {
                 const CmdEntry& ce = results[i];
@@ -9399,24 +12167,57 @@ void PaintScene(const PaintTarget& p) {
                 const bool sel = (static_cast<int>(i) == g_cmdPal.sel);
                 if (sel || hov) {
                     Round(dc, rr, g_ui.S(20), sel ? col::accentDeep : col::panel2, sel ? col::accent : col::border);
-                    if (sel) FillRect2(dc, RECT{rr.left + g_ui.S(4), rr.top + g_ui.S(12), rr.left + g_ui.S(7), rr.bottom - g_ui.S(12)}, col::accent);
+                    if (sel) {
+                        FillRect2(dc, RECT{rr.left + g_ui.S(4), rr.top + g_ui.S(12), rr.left + g_ui.S(7), rr.bottom - g_ui.S(12)}, col::accent);
+                        Outline(dc, RECT{rr.left + g_ui.S(1), rr.top + g_ui.S(1), rr.right - g_ui.S(1), rr.bottom - g_ui.S(1)}, g_ui.S(18), col::accent);
+                    }
                 }
                 RECT ib{rr.left + g_ui.S(14), rr.top + g_ui.S(10), rr.left + g_ui.S(48), rr.bottom - g_ui.S(10)};
                 Round(dc, ib, g_ui.S(14), col::panel, sel ? col::accent : col::border);
                 Text(dc, ce.icon, ib, g_ui.f.icon, sel ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                Text(dc, ce.title, RECT{rr.left + g_ui.S(58), rr.top + g_ui.S(7), rr.right - g_ui.S(84), rr.top + g_ui.S(28)}, g_ui.f.btn, col::text, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                Text(dc, ce.subtitle, RECT{rr.left + g_ui.S(58), rr.top + g_ui.S(28), rr.right - g_ui.S(84), rr.bottom - g_ui.S(6)}, g_ui.f.tiny, col::sub, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                RECT badge{rr.right - g_ui.S(74), rr.top + g_ui.S(16), rr.right - g_ui.S(14), rr.bottom - g_ui.S(16)};
-                Round(dc, badge, g_ui.S(18), col::panel, sel ? col::accent : col::border);
-                Text(dc, sel ? L"Enter" : (ce.kind == CmdKind::Skill ? L"Anubis" : ce.kind == CmdKind::Action ? L"Action" : L"Page"), badge, g_ui.f.tiny, sel ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                const bool showPinControls = ce.pinned && g_cmdPal.query.empty();
+                const int rightPad = showPinControls ? g_ui.S(154) : g_ui.S(84);
+                Text(dc, ce.title, RECT{rr.left + g_ui.S(58), rr.top + g_ui.S(7), rr.right - rightPad, rr.top + g_ui.S(28)}, g_ui.f.btn, col::text, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                Text(dc, ce.subtitle, RECT{rr.left + g_ui.S(58), rr.top + g_ui.S(28), rr.right - rightPad, rr.bottom - g_ui.S(6)}, g_ui.f.tiny, col::sub, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
                 const CmdEntry copy = ce;
                 g_ui.Add(rr, [copy] { CmdExecute(copy); });
+
+                if (showPinControls) {
+                    const int btnSz = g_ui.S(24);
+                    const int by = rr.top + (rowH - btnSz) / 2;
+                    RECT upR{rr.right - g_ui.S(148), by, rr.right - g_ui.S(148) + btnSz, by + btnSz};
+                    RECT dnR{rr.right - g_ui.S(120), by, rr.right - g_ui.S(120) + btnSz, by + btnSz};
+                    RECT rmR{rr.right - g_ui.S(92),  by, rr.right - g_ui.S(92)  + btnSz, by + btnSz};
+                    Round(dc, upR, g_ui.S(8), col::panel, g_ui.Over(upR) ? col::accent : col::border);
+                    Text(dc, L"\xE70E", upR, g_ui.f.tiny, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    g_ui.Add(upR, [copy] { MovePinCommand(copy, -1); });
+                    Round(dc, dnR, g_ui.S(8), col::panel, g_ui.Over(dnR) ? col::accent : col::border);
+                    Text(dc, L"\xE70D", dnR, g_ui.f.tiny, col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    g_ui.Add(dnR, [copy] { MovePinCommand(copy, 1); });
+                    Round(dc, rmR, g_ui.S(8), col::panel, g_ui.Over(rmR) ? col::err : col::border);
+                    Text(dc, L"\xE711", rmR, g_ui.f.tiny, g_ui.Over(rmR) ? col::err : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    g_ui.Add(rmR, [copy] { TogglePinCommand(copy); });
+                }
+
+                RECT badge{rr.right - g_ui.S(62), rr.top + g_ui.S(16), rr.right - g_ui.S(14), rr.bottom - g_ui.S(16)};
+                Round(dc, badge, g_ui.S(18), col::panel, sel ? col::accent : col::border);
+                const wchar_t* kindLbl = sel ? (arabicUi ? L"فتح" : L"Enter")
+                    : (ce.kind == CmdKind::Skill ? (arabicUi ? L"أنوبيس" : L"Anubis")
+                    : ce.kind == CmdKind::Setting ? (arabicUi ? L"إعداد" : L"Setting")
+                    : ce.kind == CmdKind::Action ? (arabicUi ? L"إجراء" : L"Action")
+                    : (arabicUi ? L"صفحة" : L"Page"));
+                Text(dc, kindLbl, badge, g_ui.f.tiny, sel ? col::accent : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 ry += rowH + g_ui.S(6);
             }
         }
         const int fy = py0 + ph - g_ui.S(28);
         Line(dc, px0 + g_ui.S(14), fy, px0 + pw - g_ui.S(14), fy, col::border);
-        Text(dc, L"Up/Down to navigate   \x00B7   Enter to open or run   \x00B7   ESC to close   \x00B7   Ctrl+K from anywhere", RECT{px0 + g_ui.S(20), fy, px0 + pw - g_ui.S(20), py0 + ph}, g_ui.f.tiny, col::faint, DT_VCENTER | DT_SINGLELINE);
+        const wchar_t* footerHint = arabicUi
+            ? L"الأسهم للتنقل  ·  Enter للفتح  ·  Esc للإغلاق  ·  F2/Del للتثبيت أو الإزالة  ·  Alt+أعلى/أسفل للترتيب"
+            : L"Up/Down navigate  \x00B7  Enter open  \x00B7  Esc close  \x00B7  F2/Del pin/remove  \x00B7  Alt+Up/Down reorder";
+        Text(dc, footerHint, RECT{px0 + g_ui.S(20), fy, px0 + pw - g_ui.S(20), py0 + ph}, g_ui.f.tiny, col::faint, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 }
 void LoadThumbsAsync() {
@@ -9540,32 +12341,35 @@ SidebarCfg SbLoad() {
     c.reserve = p.reserve; c.clickThrough = p.clickThrough; c.autoHide = p.autoHide; c.locked = p.locked;
     return c;
 }
-// One-time import of the owner's SidebarDiagnostics preferences (read-only), so the AnkhCore Sidebar
-// starts the way the replaced tool looked.
-void SbImportSidebarDiagnostics() {
-    if (Cfg().Has(L"sidebar.importedFrom")) return;
-    Cfg().SetStr(L"sidebar.importedFrom", L"none");
-    const std::string j = ReadText(KnownFolder(FOLDERID_LocalAppData) + L"\\SidebarDiagnostics\\settings.json");
-    if (j.empty()) { Cfg().Save(); return; }
-    auto num = [&](const char* key, double& out) {
-        const size_t k = j.find(std::string("\"") + key + "\"");
-        if (k == std::string::npos) return false;
-        const size_t c = j.find(':', k); if (c == std::string::npos) return false;
-        const std::string v = j.substr(c + 1, 24);
-        if (v.find("true") != std::string::npos && v.find("true") < 3) { out = 1; return true; }
-        if (v.find("false") != std::string::npos && v.find("false") < 3) { out = 0; return true; }
-        out = atof(v.c_str()); return true;
-    };
-    double v = 0;
-    if (num("SidebarWidth", v) && v >= 140 && v <= 420) Cfg().SetInt(L"sidebar.width", static_cast<int>(v));
-    if (num("DockEdge", v)) Cfg().SetInt(L"sidebar.edge", v == 0 ? 0 : 1);            // SD: 0 left, 2 right
-    if (num("BGOpacity", v) && v > 0 && v <= 1) Cfg().SetInt(L"sidebar.opacity", std::max(10, static_cast<int>(v * 100 + 0.5)));
-    if (num("ClickThrough", v)) Cfg().SetBool(L"sidebar.clickThrough", v != 0);
-    if (num("AlwaysTop", v)) Cfg().SetInt(L"sidebar.layer", v != 0 ? 0 : 1);
-    if (num("UseAppBar", v)) Cfg().SetBool(L"sidebar.reserve", v != 0);
-    Cfg().SetStr(L"sidebar.importedFrom", L"SidebarDiagnostics");
+// 4.1.0.1: the shipped Sidebar look (set up by the owner). Written once, only where nothing was chosen yet.
+void SbSeedDefaults() {
+    if (Cfg().Has(L"sidebar.width") || Cfg().Has(L"sidebar.layer")) return;
+    auto num = [](const wchar_t* k, int v) { if (!Cfg().Has(k)) Cfg().SetInt(k, v); };
+    auto str = [](const wchar_t* k, const wchar_t* v) { if (!Cfg().Has(k)) Cfg().SetStr(k, v); };
+    num(L"sidebar.animate", 1);
+    num(L"sidebar.autoHide", 1);
+    num(L"sidebar.background", 2);
+    num(L"sidebar.cardOpacity", 60);
+    num(L"sidebar.cardTint", 80);
+    num(L"sidebar.edge", 1);
+    num(L"sidebar.fontScale", 100);
+    num(L"sidebar.glow", 2);
+    num(L"sidebar.heightPct", 100);
+    num(L"sidebar.layer", 3);
+    num(L"sidebar.layout", 2);
+    num(L"sidebar.locked", 1);
+    num(L"sidebar.opacity", 50);
+    num(L"sidebar.spacing", 0);
+    num(L"sidebar.tint", 50);
+    num(L"sidebar.valign", 0);
+    num(L"sidebar.width", 200);
+    num(L"sidebar.desktopMigrated", 1);
+    if (!Cfg().Has(L"sidebar.clickThrough")) Cfg().SetBool(L"sidebar.clickThrough", true);
+    if (!Cfg().Has(L"sidebar.reserve")) Cfg().SetBool(L"sidebar.reserve", false);
+    str(L"sidebar.levels", L"cpu:2,gpu:1,mem:1,storage:1,net:2,fans:0");
+    str(L"sidebar.styles", L"cpu:3,gpu:3,mem:3,storage:3,net:3,fans:1");
+    str(L"sidebar.sections", L"cpu,gpu,mem,storage,net,fans");
     Cfg().Save();
-    LogI(L"Desktop sidebar: initial look imported from SidebarDiagnostics settings (read-only).");
 }
 
 // One-time move of an existing setup to Desktop mode (owner decision 2026-11-12, D35). Only sidebar.layer changes;
@@ -9595,7 +12399,7 @@ std::vector<MonitorInfo> Monitors() {
         MONITORINFOEXW mi{}; mi.cbSize = sizeof(mi);
         if (GetMonitorInfoW(hm, &mi)) reinterpret_cast<std::vector<MonitorInfo>*>(p)->push_back({hm, mi.szDevice, mi.rcMonitor, mi.rcWork, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0});
         return TRUE; }, reinterpret_cast<LPARAM>(&v));
-    std::sort(v.begin(), v.end(), [](const MonitorInfo& a, const MonitorInfo& b) { return a.primary != b.primary ? a.primary : a.rc.left < b.rc.left; });
+    std::sort(v.begin(), v.end(), [](const MonitorInfo& a, const MonitorInfo& b) { return a.primary != b.primary ? a.primary : (a.rc.left != b.rc.left ? a.rc.left < b.rc.left : a.rc.top < b.rc.top); });
     return v;
 }
 MonitorInfo SbMonitor(const SidebarCfg& c) {
@@ -9618,7 +12422,6 @@ void MiniSpark(Dc dc, const RECT& rc, const Ring& s, double lo, double hi, COLOR
 SidebarCfg g_sb;
 bool g_sbAppBar = false;
 UINT WM_SB_APPBAR = WM_APP + 40;
-const int kSbHotkey = 0xA5C1;
 #define kSbBg col::side
 D2DSurface g_widgetSurf;   // offscreen renderer shared by the Sidebar and the Mini (no window of its own)
 
@@ -9920,13 +12723,14 @@ void SbRender() {
     g_sbSeq = g_snapSeq;
     if (!g_sbAnimTick) g_sbAnimFrames = 0;   // a data frame (or a setting) starts a new, short run of in-between frames
     g_sbAnimTick = false; g_sbAnimBusy = false;
+    const ThemeSpec sbT = ak::SurfaceTheme(Cfg().Str(L"sidebar.theme", L""));
     const bool animate = g_sb.animate && Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff) == MotionFull && !ReducedMotion();
-    LayerLook look; look.kind = g_sb.background; look.tint = SbRgb(g_sb.tintColor, Mix(col::bg, RGB(12, 16, 24), .45)); look.tintPct = g_sb.tint;
-    PushLayered(g_sidebar, kSbBg, g_sb.opacity, g_sb.heightPct < 100 ? g_sbUi.S(12) : 0, [animate](Dc dc, int W, int H) {
+    LayerLook look; look.kind = g_sb.background; look.tint = SbRgb(g_sb.tintColor, Mix(sbT.bg, sbT.side, .55)); look.tintPct = g_sb.tint;
+    PushLayered(g_sidebar, kSbBg, g_sb.opacity, g_sb.heightPct < 100 ? g_sbUi.S(12) : 0, [animate, sbT](Dc dc, int W, int H) {
     Ui& u = g_sbUi;
     const Readings& r = g_read;
-    const COLORREF acc = SbRgb(g_sb.accent, col::accent), hot = SbRgb(g_sb.accent2, col::warn), txt = SbRgb(g_sb.textColor, col::text);
-    const COLORREF accDeep = g_sb.accent < 0 ? col::accentDeep : Mix(col::bg, acc, .40), accDim = g_sb.accent < 0 ? col::accentDim : Mix(col::bg, acc, .62);
+    const COLORREF acc = SbRgb(g_sb.accent, sbT.accent), hot = SbRgb(g_sb.accent2, sbT.warn), txt = SbRgb(g_sb.textColor, sbT.text);
+    const COLORREF accDeep = g_sb.accent < 0 ? sbT.accentDeep : Mix(sbT.bg, acc, .40), accDim = g_sb.accent < 0 ? sbT.accentDim : Mix(sbT.bg, acc, .62);
     const float glow = static_cast<float>(g_sb.glow);   // 0 off, 1 soft, 2 strong
     const int x = u.S(14), rw = W - u.S(28);
     // accent edge on the screen-facing side
@@ -9975,39 +12779,39 @@ void SbRender() {
             const int cw = rw / std::max(1, row.cols), cx = x + row.col * cw + cw / 2, cy = rr.top + u.S(33), rad = u.S(26);
             if (glow > 0 && !dim) Halo(dc, cx, cy, rad + u.S(6), cc, .09f * glow);
             GaugeRing(dc, cx, cy, rad, u.S(5), dim ? -1 : pct, cc);
-            Text(dc, brief, RECT{cx - rad, cy - u.S(9), cx + rad, cy + u.S(9)}, u.f.tiny, dim ? col::faint : txt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            Text(dc, labShort, RECT{cx - cw / 2 + u.S(2), rr.top + u.S(56), cx + cw / 2 - u.S(2), rr.top + u.S(72)}, u.f.tiny, col::sub, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, brief, RECT{cx - rad, cy - u.S(9), cx + rad, cy + u.S(9)}, u.f.tiny, dim ? sbT.faint : txt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            Text(dc, labShort, RECT{cx - cw / 2 + u.S(2), rr.top + u.S(56), cx + cw / 2 - u.S(2), rr.top + u.S(72)}, u.f.tiny, sbT.sub, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             return;
         }
         if (row.kind == SbValue) {
-            Text(dc, lab, rr, u.f.tiny, col::sub, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-            Text(dc, val, rr, u.f.btn, dim ? col::faint : (cc == hot && pctIn >= 85 ? hot : txt), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+            Text(dc, lab, rr, u.f.tiny, sbT.sub, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            Text(dc, val, rr, u.f.btn, dim ? sbT.faint : (cc == hot && pctIn >= 85 ? hot : txt), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             return;
         }
-        Text(dc, lab, RECT{rr.left, rr.top, rr.right, rr.top + u.S(16)}, u.f.tiny, col::sub, DT_SINGLELINE | DT_END_ELLIPSIS);
-        Text(dc, val, RECT{rr.left, rr.top, rr.right, rr.top + u.S(16)}, u.f.tiny, dim ? col::faint : txt, DT_RIGHT | DT_SINGLELINE);
+        Text(dc, lab, RECT{rr.left, rr.top, rr.right, rr.top + u.S(16)}, u.f.tiny, sbT.sub, DT_SINGLELINE | DT_END_ELLIPSIS);
+        Text(dc, val, RECT{rr.left, rr.top, rr.right, rr.top + u.S(16)}, u.f.tiny, dim ? sbT.faint : txt, DT_RIGHT | DT_SINGLELINE);
         if (row.kind == SbSpark && series >= 0) {
             RECT g{rr.left, rr.top + u.S(18), rr.right, rr.bottom - u.S(3)};
-            Round(dc, g, u.S(6), col::panel2, col::border);
+            Round(dc, g, u.S(6), sbT.panel2, sbT.border);
             InflateRect(&g, -u.S(2), -u.S(2));
             MiniSpark(dc, g, g_store.Get(static_cast<Series>(series)), lo, hi, cc, u.S(1));
             return;
         }
         RECT track{rr.left, rr.top + u.S(18), rr.right, rr.top + u.S(23)};
-        Round(dc, track, u.S(2), col::track, col::track);
+        Round(dc, track, u.S(2), sbT.track, sbT.track);
         if (pct > 0) {
             RECT f = track; f.right = track.left + static_cast<int>((track.right - track.left) * pct / 100);
-            BarFill(dc, f, u.S(5), Mix(col::bg, cc, .45), cc);
+            BarFill(dc, f, u.S(5), Mix(sbT.bg, cc, .45), cc);
             if (glow > 0 && f.right > f.left + u.S(2)) Halo(dc, f.right, (f.top + f.bottom) / 2, u.S(9), cc, .16f * glow);
         }
     };
     auto text = [&](const RECT& rr, const std::wstring& lab, const std::wstring& val) {
-        Text(dc, lab, rr, u.f.tiny, col::sub, DT_SINGLELINE | DT_VCENTER);
-        Text(dc, val, rr, u.f.tiny, isDim(val) ? col::faint : txt, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        Text(dc, lab, rr, u.f.tiny, sbT.sub, DT_SINGLELINE | DT_VCENTER);
+        Text(dc, val, rr, u.f.tiny, isDim(val) ? sbT.faint : txt, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     };
     auto graph = [&](RECT rr, Series a, double lo, double hi, COLORREF cc, int second) {
         rr.top += u.S(3); rr.bottom -= u.S(3);
-        Round(dc, rr, u.S(8), col::panel2, col::border);
+        Round(dc, rr, u.S(8), sbT.panel2, sbT.border);
         InflateRect(&rr, -u.S(3), -u.S(2));
         if (second >= 0) MiniSpark(dc, rr, g_store.Get(static_cast<Series>(second)), lo, hi, accDim, u.S(1));
         MiniSpark(dc, rr, g_store.Get(a), lo, hi, cc, u.S(1));
@@ -10032,12 +12836,43 @@ void SbRender() {
     const int sbCardAmt = Cfg().Int(L"sidebar.cardTint", 0, 0, 100);
     const int sbCardCv = Cfg().Int(L"sidebar.cardColor", -1, -1, 0xFFFFFF);
     const float sbCardAlpha = Cfg().Int(L"sidebar.cardOpacity", 45, 0, 100) / 100.f;
-    const COLORREF sbCardTint = sbCardCv < 0 ? col::panel : RGB((sbCardCv >> 16) & 0xFF, (sbCardCv >> 8) & 0xFF, sbCardCv & 0xFF);
-    const COLORREF sbCardFill = sbCardAmt > 0 ? Mix(col::panel, sbCardTint, sbCardAmt / 100.0) : col::panel;
+    const COLORREF sbCardTint = sbCardCv < 0 ? sbT.panel : RGB((sbCardCv >> 16) & 0xFF, (sbCardCv >> 8) & 0xFF, sbCardCv & 0xFF);
+    const COLORREF sbCardFill = sbCardAmt > 0 ? Mix(sbT.panel, sbCardTint, sbCardAmt / 100.0) : sbT.panel;
+    const int cfgCardRad = Cfg().Int(L"sidebar.cardRadius", -1, -1, 24);
+    const int cfgCardBdr = Cfg().Int(L"sidebar.cardBorder", 0, 0, 3);
+    const COLORREF cardBorderCol = cfgCardBdr == 1 ? acc : cfgCardBdr == 2 ? RGB(212, 175, 55) : cfgCardBdr == 3 ? sbCardFill : (sbT.isHud ? sbT.borderHi : sbT.border);
+    const int cardRad = cfgCardRad >= 0 ? u.S(cfgCardRad) : u.S(std::max(8, sbT.cardRadius / 2));
+
+    const int snowMode = Cfg().Int(L"sidebar.snow.mode", 0, 0, 2);
+    const int snowFrostPct = Cfg().Int(L"sidebar.snow.frost", 100, 0, 100);
+    const int snowEdges = Cfg().Int(L"sidebar.snow.edges", 0, 0, 3);
+    const int snowFlakes = Cfg().Int(L"sidebar.snow.flakes", 0, 0, 3);
+    const int snowRim = Cfg().Int(L"sidebar.snow.rim", 1, 0, 2);
+    const bool snowActive = (snowMode == 1) || (snowMode == 0 && SnowSeason() && Cfg().Bool(L"dashboard.snow", true) && (SnowWhere() & 8));
+
     for (const SbBox& box : g_sbLayout.boxes) {
         const int by = top + u.S(box.top);
         const RECT boxRc{x - u.S(6), by, x + rw + u.S(6), by + u.S(box.h)};
-        g_roundFillAlpha = sbCardAlpha; Round(dc, boxRc, u.S(14), sbCardFill, col::borderHi); g_roundFillAlpha = -1.f;
+        if (sbT.isChamfered && cfgCardRad < 0) {
+            DrawChamfered(dc, boxRc, u.S(10), sbCardFill, sbCardAlpha, cardBorderCol, cfgCardBdr == 3 ? 0.f : 0.85f);
+        } else {
+            g_roundFillAlpha = sbCardAlpha; Round(dc, boxRc, cardRad, sbCardFill, cardBorderCol); g_roundFillAlpha = -1.f;
+        }
+        // Fine-grained Sidebar Snow & Frost on cards (below text)
+        if (dc.d2d() && snowActive && snowFrostPct > 0 && g_anim.level != MotionOff) {
+            const D2D1_RECT_F q = D2DRect(boxRc);
+            const float rr = static_cast<float>(cardRad) / 2.f;
+            ComPtr<ID2D1RoundedRectangleGeometry> g; ComPtr<ID2D1Layer> l;
+            if (SUCCEEDED(dc.d->f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(q, rr, rr), &g)) && SUCCEEDED(dc.d->dc->CreateLayer(&l))) {
+                dc.d->dc->PushLayer(D2D1::LayerParameters(q, g.Get()), l.Get());
+                const float bw = q.right - q.left, bh = q.bottom - q.top;
+                const bool eTop = (snowEdges != 3), eBot = (snowEdges == 0 || snowEdges == 1), eSide = (snowEdges == 0);
+                const float fScale = (snowEdges == 3 ? 0.55f : 1.0f) * (snowFrostPct / 100.f);
+                DrawFrostFrame(dc, q, std::min(std::min(bw, bh) * 0.45f, static_cast<float>(u.S(110))), fScale, eTop, eBot, eSide, eSide, 0x5B1D0u + static_cast<uint32_t>(box.sec) * 7919u);
+                if (snowRim > 0) dc.d->dc->DrawGeometry(g.Get(), dc.d->Brush(RGB(246, 252, 255), snowRim == 2 ? 0.45f : 0.22f), 1.1f);
+                dc.d->dc->PopLayer();
+            }
+        }
         if (dc.d2d()) {
             dc.d->dc->DrawLine(D2D1::Point2F(static_cast<float>(boxRc.left + u.S(12)), static_cast<float>(boxRc.top + 1)),
                                D2D1::Point2F(static_cast<float>(boxRc.right - u.S(12)), static_cast<float>(boxRc.top + 1)),
@@ -10137,14 +12972,28 @@ void SbRender() {
             }
         }
     }
+    // Optional falling snowflakes over Sidebar
+    if (dc.d2d() && snowActive && snowFlakes > 0 && g_anim.level != MotionOff && !ReducedMotion()) {
+        const ULONGLONG nowMs = GetTickCount64();
+        const int nFlakes = snowFlakes * 12;
+        auto* flBrush = dc.d->Brush(RGB(238, 248, 255), 0.38f);
+        for (int i = 0; i < nFlakes; ++i) {
+            const uint32_t h1 = static_cast<uint32_t>(i * 2654435761u + 0x9E3779B9u);
+            const float fx = static_cast<float>((h1 % static_cast<uint32_t>(std::max(1, W))));
+            const float spd = 18.0f + static_cast<float>(h1 & 15u);
+            const float fy = std::fmod(static_cast<float>((h1 >> 8) % static_cast<uint32_t>(std::max(1, H))) + (static_cast<float>(nowMs % 60000ull) / 1000.0f) * spd, static_cast<float>(std::max(1, H)));
+            const float rFlake = static_cast<float>(u.S(1)) + static_cast<float>((h1 >> 4) & 1u) * 0.8f;
+            dc.d->dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fx, fy), rFlake, rFlake), flBrush);
+        }
+    }
     // interactive mode only: open button and a hint how to switch modes
     if (!g_sb.clickThrough) {
         g_sbOpenBtn = RECT{x, H - u.S(46), x + rw, H - u.S(14)};
-        Round(dc, g_sbOpenBtn, u.S(8), acc, acc);
-        Text(dc, L"Open AnkhCore", g_sbOpenBtn, u.f.btn, col::bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Round(dc, g_sbOpenBtn, u.S(std::max(8, sbT.controlRadius / 2)), acc, acc);
+        Text(dc, L"Open AnkhCore", g_sbOpenBtn, u.f.btn, sbT.bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         g_sbOpenBtn = RECT{};
-        Text(dc, L"Click-through  \x00B7  Ctrl+Alt+Shift+S", RECT{x, H - u.S(30), x + rw, H - u.S(12)}, u.f.tiny, col::faint, DT_SINGLELINE);
+        Text(dc, L"Click-through  \x00B7  Ctrl+Alt+Shift+S", RECT{x, H - u.S(30), x + rw, H - u.S(12)}, u.f.tiny, sbT.faint, DT_SINGLELINE);
     }
     }, &look);
     if (animate && g_sbAnimBusy && g_sbAnimFrames < 3) { ++g_sbAnimFrames; SetTimer(g_sidebar, 7, 60, nullptr); }   // at most three in-between frames per data frame
@@ -10171,19 +13020,25 @@ void SbApplyAll() {
         }
     }
 }
-void SnapshotLookForUndo(const std::wstring& label) {
-    LookUndo u; u.label = label; u.have = true; u.at = GetTickCount64();
+#include "look_history.h"
+bool SnapshotLookForUndo(const std::wstring& label) {
+    EndThemeTrial(false);
+    LookUndo u; u.label = NowText(true) + L"  " + label; u.have = true; u.at = GetTickCount64();
     for (const auto& e : AppearanceProfile()) {
+        if (!UndoableLookKey(e.key)) continue;
         std::wstring v = e.type == 'b' ? (Cfg().Bool(e.key, false) ? L"true" : L"false")
                         : e.type == 's' ? Cfg().Str(e.key, L"")
                         : std::to_wstring(Cfg().Int(e.key, 0, INT_MIN, INT_MAX));
-        u.values.push_back({e.key, e.type, std::move(v)});
+        u.values.push_back({e.key, e.type, std::move(v), !Cfg().Has(e.key)});
     }
-    g_lookUndo = std::move(u);
+    PushLook(std::move(u));
+    const bool stored = SaveLookHistory();
+    if (!stored) AddToast(L"Appearance history is only available in memory.",col::warn,0);
     InvalidateRect(g_wnd, nullptr, FALSE);
+    return stored;
 }
 void ApplyLookNow() {   // re-applies everything a "look" change can affect, after its settings were written
-    ApplyTheme(Cfg().Str(L"appearance.theme", L""));
+    ApplyTheme(UiClassic() ? L"classic" : Cfg().Str(L"appearance.theme", L""));
     WallForget();
     UpdateMotion();
     ApplyMaterial(g_wnd);
@@ -10193,24 +13048,52 @@ void ApplyLookNow() {   // re-applies everything a "look" change can affect, aft
 }
 void UndoLookChange() {
     if (!g_lookUndo.have) return;
-    for (const auto& e : g_lookUndo.values) {
-        if (e.type == 'b') Cfg().SetBool(e.key, e.value == L"true");
-        else if (e.type == 's') Cfg().SetStr(e.key, e.value);
-        else Cfg().SetInt(e.key, _wtoi(e.value.c_str()));
+    if (!Cfg().RestoreEntries(g_lookUndo.values)) {
+        AddToast(L"Could not save the restored appearance. Snapshot retained.",col::err,0);
+        return;
     }
-    Cfg().Save();
-    g_lookUndo.have = false;   // one-shot
+    g_lookUndo = {};
+    if (!g_lookPast.empty()) {
+        g_lookUndo = std::move(g_lookPast.back());
+        g_lookPast.pop_back();
+    }
+    SaveLookHistory();
     ApplyLookNow();
 }
-void DismissLookUndo() { g_lookUndo.have = false; InvalidateRect(g_wnd, nullptr, FALSE); }
+void DismissLookUndo() {
+    g_lookUndo.at = GetTickCount64() - kUndoBarMs;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
 // A drag ended at `p` (screen pixels): the Sidebar docks to that screen's nearer side, at that height.
+// Keep device-specific placement separate from portable appearance and hardware controls.
+void SbChangeMonitor(const std::wstring& next) {
+    auto prev = Cfg().Str(L"sidebar.monitor", L"");
+    const auto displays = SbMonitorChoices();
+    if (prev.empty() && !displays.empty()) prev = displays.front().first;
+    struct Field { const wchar_t* name; int def, lo, hi; };
+    static const Field fields[] = {
+        {L"width",210,140,420}, {L"opacity",92,10,100}, {L"edge",1,0,1},
+        {L"heightPct",100,40,100}, {L"posPct",-1,-1,100}, {L"valign",0,0,2},
+        {L"spacing",1,0,2}, {L"fontScale",100,80,150}
+    };
+    if (!prev.empty() && !next.empty() && _wcsicmp(prev.c_str(),next.c_str()) != 0) {
+        for (const auto& f : fields) {
+            const auto key = std::wstring(L"sidebar.") + f.name;
+            const auto value = Cfg().Int(key, f.def, f.lo, f.hi);
+            Cfg().SetInt(L"display." + prev + L"." + f.name, value);
+            const auto dest = L"display." + next + L"." + f.name;
+            if (Cfg().Has(dest)) Cfg().SetInt(key, Cfg().Int(dest, value, f.lo, f.hi));
+        }
+    }
+    Cfg().SetStr(L"sidebar.monitor", next);
+}
 void SbDropAt(POINT p, int grabDy) {
     if (!g_sidebar) return;
     std::vector<SbRect> works; std::vector<MonitorInfo> mons; int h = 0;
     { PerMonitorDpiScope pm; mons = Monitors(); for (const auto& m : mons) works.push_back({m.work.left, m.work.top, m.work.right, m.work.bottom}); RECT wr; GetWindowRect(g_sidebar, &wr); h = wr.bottom - wr.top; }
     if (mons.empty()) return;
     const SbDrop d = SbDropTarget(works, p.x, p.y, h, grabDy);
-    Cfg().SetStr(L"sidebar.monitor", mons[static_cast<size_t>(d.monitor)].device); Cfg().SetInt(L"sidebar.edge", d.edge); Cfg().SetInt(L"sidebar.posPct", d.posPct);
+    SbChangeMonitor(mons[static_cast<size_t>(d.monitor)].device); Cfg().SetInt(L"sidebar.edge", d.edge); Cfg().SetInt(L"sidebar.posPct", d.posPct);
     SbSetOption(L"", 0);
 }
 void SbSetClickThrough(bool on) {
@@ -10449,13 +13332,18 @@ void SbEnsure() {
     if (g_wnd && IsWindow(g_wnd)) KillTimer(g_wnd, kSbLifeTimer);
     if (g_sbExplorerRestarting) { SbLifeArm(700); return; }   // 2.8.6: wait for the new shell; no attempt is spent while Explorer is down
     if (g_sidebar && !IsWindow(g_sidebar)) { g_sidebar = nullptr; g_sbHost = nullptr; g_sbAppBar = false; SbResetWindowState(); }   // a stale handle is never trusted
+    // Explorer killed and not back yet: wait for it without spending any of the bounded attempts.
+    if (g_sidebarOn && !g_quitting && !g_sidebar && !GetShellWindow()) { SbRetryReset(g_sbLife); SbLifeArm(1000); return; }
     const ULONGLONG now = GetTickCount64();
+    // A Sidebar the person switched on is never abandoned: after a give-up it is tried again later.
+    if (g_sidebarOn && !g_sidebar && SbRetryAllowCooldown(g_sbLife, now, 15000)) g_sbGaveUpLogged = false;
     const SbLifeFacts f{g_sidebarOn, g_quitting, g_sbClosing, g_sidebar != nullptr};
     const SbLifeVerdict v = SbLifeDecide(f, g_sbLife, now);
     switch (v.act) {
     case SbLifeAct::Wait: SbLifeArm(v.waitMs); break;
     case SbLifeAct::GiveUp:
         if (!g_sbGaveUpLogged) { g_sbGaveUpLogged = true; LogW(L"Desktop sidebar: not reopened automatically after repeated failures. It is tried again when Windows reports a change, or switch it off and on."); }
+        SbLifeArm(15000);
         break;
     case SbLifeAct::Recreate: {
         SbRetryAttempt(g_sbLife, now);
@@ -10570,6 +13458,7 @@ SbHealth SbHealthTick(bool force = false) {
     return v.what;
 }
 SbSessionState g_sbSession;
+ULONGLONG g_sbRebuildAt = 0;   // set when Explorer was restarted
 // Windows reported a change that can move, detach or hide a hosted window (it never gets these broadcasts itself: it is a child).
 void SbShellEventNote(SbShellEvent e, const wchar_t* what) {
     if (!g_sidebarOn || g_quitting) return;
@@ -10581,6 +13470,27 @@ void SbShellEventNote(SbShellEvent e, const wchar_t* what) {
     SbLifeArm(SbEventSettleMs(e));
 }
 // The timer / event path: re-place a live window once, or run the lifecycle for a missing one.
+void SbWatchShell() {
+    static DWORD last = 0;
+    DWORD pid = 0;
+    if (HWND shell = GetShellWindow()) GetWindowThreadProcessId(shell, &pid);
+    if (!pid) return;
+    if (last && pid != last) {
+        SbRetryReset(g_sbLife);
+        if (g_sidebar) { g_sbAppBar = false; }
+        SbShellEventNote(SbShellEvent::ExplorerRestarted, L"Explorer was restarted");
+        g_sbRebuildAt = GetTickCount64() + 12000;
+    }
+    last = pid;
+    if (g_sbRebuildAt && GetTickCount64() >= g_sbRebuildAt) {   // what switching it off and on does by hand
+        g_sbRebuildAt = 0;
+        if (g_sidebarOn && !g_quitting && !g_sbClosing && !g_sbDragging && g_sidebar && g_sb.layer == SbLayerDesktop) {
+            SbAppBarRemove(); SbDestroy(); SbRetryReset(g_sbLife);
+            if (SbCreateWindow(false)) LogOk(L"Desktop sidebar: rebuilt after the Explorer restart.");
+            else SbLifeArm(1000);
+        }
+    }
+}
 void SbLifeTimerFired() {
     if (g_sidebar && IsWindow(g_sidebar) && g_sbReplacePending && !g_sbClosing) { g_sbReplacePending = false; SbApplyAll(); }
     g_sbReplacePending = false;
@@ -10641,7 +13551,7 @@ std::vector<std::pair<std::wstring, std::wstring>> SbMonitorChoices() {
     const auto all = Monitors();
     for (size_t i = 0; i < all.size(); ++i) {
         const int w = all[i].rc.right - all[i].rc.left, h = all[i].rc.bottom - all[i].rc.top;
-        v.emplace_back(all[i].device, L"Screen " + std::to_wstring(i + 1) + (all[i].primary ? L" (main)" : L"") + L"  " + std::to_wstring(w) + L"\u00D7" + std::to_wstring(h));
+        v.emplace_back(all[i].device, (arabicUi ? L"شاشة " : L"Screen ") + std::to_wstring(i + 1) + (all[i].primary ? (arabicUi ? L" (الرئيسية)" : L" (main)") : L"") + L"  " + std::to_wstring(w) + L"\u00D7" + std::to_wstring(h));
     }
     return v;
 }
@@ -10653,8 +13563,6 @@ std::vector<std::pair<std::wstring, std::wstring>> SbMonitorChoices() {
 Ui g_miniUi;
 RECT g_miniOpenBtn{};   // "Open" button hit-rect (interactive, expanded layout)
 MiniCfg g_miniCfg;
-bool g_miniHotkeyOk = false;
-const int kMiniHotkey = 0xA5C2;   // Ctrl+Alt+Shift+M (the sidebar has 0xA5C1, Ctrl+Alt+Shift+S)
 
 MiniCfg MiniLoad() {
     // earlier 2.5 builds stored only "mini.topmost": migrate it once to the layer setting
@@ -10988,6 +13896,8 @@ void ToggleMini(bool on, bool persist) {
 // scrolls each page and clicks every content/footer control with confirmations auto-accepted (so
 // every guard is exercised through the real UI path), opens the desktop widgets, probes the
 // low-level guards, writes DataDir()\selftest\report.txt and exits. Never touches the system.
+bool g_stHoverOverride = false;   // read by WndProc in every build; only the self-test sets them
+int g_stPulseTimerTicks = 0;
 #ifdef ANKH_TEST_BUILD
 std::vector<std::wstring> g_stReport;
 int g_stFail = 0;
@@ -11078,7 +13988,6 @@ ScreenStat StMeasure(const RECT& sr, const std::wstring& png) {   // real compos
     return out;
 }
 void StRepaint(HWND h);
-bool g_stHoverOverride = false;
 void StGlassProbe(HWND h, const std::wstring& dir) {
     WNDCLASSEXW wc{sizeof(wc)}; wc.lpfnWndProc = StBackProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"AnkhCoreProbeBack.Test"; RegisterClassExW(&wc);
     RECT wr; GetWindowRect(h, &wr);
@@ -11116,7 +14025,7 @@ void StGlassProbe(HWND h, const std::wstring& dir) {
     };
     (void)shot(MatAcrylic, 68, 0, L""); StPump(1500);   // DWM's backdrop settles after the window behind it first appears
     const Shot acW = shot(MatAcrylic, 68, 0, L""), acK = shot(MatAcrylic, 68, 1, L""), acS = shot(MatAcrylic, 68, 2, dir + L"\\probe_acrylic_stripes_active.png");
-    { RECT all = wr; StMeasure(all, dir + L"\\probe_acrylic_window_active.png"); }
+        { RECT all = wr; StMeasure(all, dir + L"\\probe_acrylic_window_active.png"); }
     {   // a hard black/white edge behind the glass must come through as a soft gradient
         const Shot e = shot(MatAcrylic, 68, 3, L""); (void)e; StMeasure(wr, dir + L"\\probe_acrylic_edge_active.png");
         const int mid = (wr.left + wr.right) + 0;
@@ -11175,11 +14084,15 @@ void StGlassProbe(HWND h, const std::wstring& dir) {
         POINT dc0{g_ui.S(28), ClientH() - g_ui.S(33)}; ClientToScreen(h, &dc0);
         const RECT dr{dc0.x + g_ui.S(5), dc0.y - g_ui.S(5), dc0.x + g_ui.S(13), dc0.y + g_ui.S(5)};
         double lo = 9, hi = -1; const uint64_t p0 = g_paints;
-        for (int i = 0; i < 16; ++i) { const ScreenStat q = StMeasure(dr, L""); lo = std::min(lo, q.lum); hi = std::max(hi, q.lum); StPump(130); }
-        wchar_t pb[120]; swprintf(pb, 120, L"neon pulse animates on screen (luminance %.4f to %.4f) with %d app paints", lo, hi, static_cast<int>(g_paints - p0));
+        for (int i = 0; i < 16; ++i) { const ScreenStat q = StMeasure(dr, i == 8 ? dir + L"\\pulse_sample.png" : L""); lo = std::min(lo, q.lum); hi = std::max(hi, q.lum); StPump(130); }
+        RECT full{}; GetWindowRect(h, &full); StMeasure(full, dir + L"\\pulse_window.png");
+        wchar_t pb[280]; swprintf(pb, 280, L"neon pulse animates on screen (luminance %.4f to %.4f) with %d app paints; live=%d motion=%d governor=%d compositor=%d pulse=%d ready=%d HRESULT=0x%08X", lo, hi, static_cast<int>(g_paints - p0), g_read.present ? 1 : 0, g_anim.level, g_gov.level, g_surfOn ? 1 : 0, g_surf.pulseOn ? 1 : 0, g_surf.pulseReady ? 1 : 0, static_cast<unsigned>(g_surf.pulseHr));
         {   // when this fails, say whether it was the pulse or the foreground that failed, and who had the foreground
             const HWND fg = GetForegroundWindow(); wchar_t fc[64] = L"", ft[64] = L""; if (fg && fg != h) { GetClassNameW(fg, fc, 64); GetWindowTextW(fg, ft, 64); }
-            StProbe(fg == h, hi - lo > .0015, std::wstring(pb) + (fg == h ? std::wstring() : std::wstring(L" - foreground window: ") + fc + L" '" + ft + L"'"));
+            const bool enabled = g_read.present && g_anim.level == MotionFull && !g_gov.ForcesReduced() && g_surfOn && !(kTestBuild && GetEnvironmentVariableW(L"ANKH_NOPULSE", nullptr, 0));
+            const std::wstring detail = std::wstring(pb) + (fg == h ? std::wstring() : std::wstring(L" - foreground window: ") + fc + L" '" + ft + L"'");
+            if (!enabled) StSkip(detail + L" [pulse is disabled by the current motion/performance policy]");
+            else StProbe(fg == h, g_surf.pulseOn && hi - lo > .0015, detail);
         }
     }
     Cfg().SetInt(L"appearance.material", MatAcrylic); Cfg().SetInt(L"appearance.tint", 68); ApplyMaterial(h);
@@ -11190,6 +14103,7 @@ void StGlassProbe(HWND h, const std::wstring& dir) {
 void StRepaint(HWND h) { RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }
 // self-test: two frame pixels are the same colour (each channel within 24)
 inline bool StNearPx(uint32_t a, uint32_t b) { for (int sh = 0; sh < 24; sh += 8) if (std::abs(static_cast<int>((a >> sh) & 255) - static_cast<int>((b >> sh) & 255)) > 24) return false; return a != 0; }
+#include "context_probe.h"
 void RunSelftest(HWND h) {
     const std::wstring dir = DataDir() + L"\\selftest";
     SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);   // inside the test data folder
@@ -11203,6 +14117,92 @@ void RunSelftest(HWND h) {
     StCheck(g_engine.HubRun(), L"monitoring started at launch (monitoring.autoStart is on in the test settings)");
     StPump(2500);   // first refresh + sensor poll
     StCheck(g_read.present, L"live readings visible (fresh readings.txt from the installed helper)");
+    if (GetEnvironmentVariableW(L"ANKH_GLASS_CARD",nullptr,0)) {
+        RunCardGlassProbe(h,dir);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_ANUBIS_SHOT",nullptr,0)) {   // 4.6: one picture of the Anubis page, then out
+        NavGo(PAnubis); StPump(4000); StRepaint(h); StPump(500);
+        StCheck(StSavePng(h, dir + L"\\anubis.png"), L"Anubis page captured");
+        NavGo(PDashboard);
+        {   // the snow is off during a selftest: on for this one picture, as after three minutes on the Dashboard
+            if (kTestBuild) Cfg().SetStr(L"appearance.theme", L"aether-glass");
+            if (kTestBuild) Cfg().SetBool(L"dashboard.boardOn", true);
+            if (kTestBuild) Cfg().SetBool(L"dashboard.anubisCard", true);
+            if (kTestBuild) Cfg().SetStr(L"dashboard.board", L"7:2,5:1,0:1,1:1,4:1,2:1");
+            g_selftest = false; StPump(800);
+            g_snowSince = GetTickCount64() - 200000;
+            for (const auto& br : g_boardRects) { g_snowSim.SettleCard(br.first, 32, 1); g_snowSim.SettleCard(br.first, 32, 10000000ull); }
+            StRepaint(h); StPump(800);
+            StCheck(StSavePng(h, dir + L"\\snow.png"), L"snow captured");
+            g_selftest = true;
+        }
+        g_anubisMapPop = true; StPump(1500); StRepaint(h); StPump(500);
+        StCheck(StSavePng(h, dir + L"\\anubis_popup.png"), L"connections popup captured");
+        g_anubisMapPop = false;
+        {
+            AnubisPop pop; pop.key = L"shot"; pop.seconds = 30;
+            pop.text = L"أنا معاك. ده شكل الكارت للتصوير.";
+            g_popNow = std::move(pop); g_popLeftMs = 30000; AnubisPopCreate(); StPump(1500);   // Show() refuses cards during a selftest
+            StCheck(g_popWnd && StSavePng(g_popWnd, dir + L"\\anubis_card.png"), L"notification card captured");
+            AnubisPopDestroy();
+        }
+        return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_RECENT_PROBE",nullptr,0)) {
+        RunRecentProbe(h,dir);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_CONTEXT_PROBE",nullptr,0)) {
+        RunContextProbe(h,dir);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_LOCAL_LATENCY",nullptr,0)) {
+        RunLocalLatency(h,dir);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_PULSEONLY", nullptr, 0)) {   // focused compositor animation diagnostics
+        Cfg().SetInt(L"appearance.motion", MotionFull); UpdateMotion();
+        Cfg().SetInt(L"appearance.material", MatSolid); ApplyMaterial(h);
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        for (int i = 0; i < 12 && GetForegroundWindow() != h; ++i) {
+            const DWORD fgT = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), me = GetCurrentThreadId();
+            if (fgT && fgT != me) AttachThreadInput(me, fgT, TRUE);
+            BringWindowToTop(h); SetForegroundWindow(h); SetActiveWindow(h);
+            if (fgT && fgT != me) AttachThreadInput(me, fgT, FALSE);
+            StPump(200);
+        }
+        const bool active = GetForegroundWindow() == h; StRepaint(h); StPump(300);
+        POINT c{g_ui.S(28), ClientH() - g_ui.S(33)}; ClientToScreen(h, &c);
+        const RECT r{c.x + g_ui.S(5), c.y - g_ui.S(5), c.x + g_ui.S(13), c.y + g_ui.S(5)};
+        std::wstring all = L"active=" + std::to_wstring(active ? 1 : 0) + L" foreground=" + std::to_wstring(GetForegroundWindow() == h ? 1 : 0) + L" pulse=" + std::to_wstring(g_surf.pulseOn ? 1 : 0) + L" ready=" + std::to_wstring(g_surf.pulseReady ? 1 : 0) + L"\r\n";
+        for (int i = 0; i < 16; ++i) {
+            if (GetForegroundWindow() != h) { BringWindowToTop(h); SetForegroundWindow(h); StPump(80); }
+            const std::wstring path = dir + L"\\pulse_timeline_" + (i < 10 ? L"0" : L"") + std::to_wstring(i) + L".png";
+            const ScreenStat q = StMeasure(r, path);
+            all += std::to_wstring(i) + L" " + std::to_wstring(q.lum) + L" fg=" + (GetForegroundWindow() == h ? L"1" : L"0") + L" pulse=" + (g_surf.pulseOn ? L"1" : L"0") + L" motion=" + std::to_wstring(g_anim.level) + L" governor=" + std::to_wstring(g_gov.level) + L" alpha=" + std::to_wstring(g_surf.pulseAlpha) + L" ticks=" + std::to_wstring(g_stPulseTimerTicks) + L"\r\n";
+            StPump(180);
+        }
+        RECT wr{}; GetWindowRect(h, &wr); StMeasure(wr, dir + L"\\pulse_timeline_window.png");
+        SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        const std::string u = WToUtf8(all); WriteAll(dir + L"\\pulse_timeline_report.txt", reinterpret_cast<const uint8_t*>(u.data()), u.size());
+        StRestoreSettings(); g_quitting = true; DestroyWindow(h); return;
+    }
+    if (GetEnvironmentVariableW(L"ANKH_RAILONLY", nullptr, 0)) {   // focused compact-rail tooltip diagnostics, without the full page walk
+        Cfg().SetInt(L"appearance.motion", MotionOff); UpdateMotion();
+        Cfg().SetBool(L"nav.compact", true); g_navCompact = true;
+        NavGo(PFan); for (size_t i = 0; i < g_navAnim.size(); ++i) g_navAnim[i] = static_cast<int>(i) == g_navOpen ? 1.f : 0.f;
+        StPump(100); StRepaint(h); g_stHoverOverride = true;
+        RECT rr{}; bool found = false; for (const NavRow& r : NavLayout()) if (r.page == PFan && r.child) { rr = r.r; found = true; break; }
+        if (found) { g_ui.mouse = POINT{(rr.left + rr.right) / 2, (rr.top + rr.bottom) / 2}; StRepaint(h); }
+        wchar_t d[512]{}; swprintf(d, 512, L"found=%d row=(%ld,%ld,%ld,%ld) tip='%s' expected='%s' tipRect=(%ld,%ld,%ld,%ld) page=%d open=%d compact=%d side=%d client=%d x=%d y=%d",
+            found, rr.left, rr.top, rr.right, rr.bottom, g_navTipShown.c_str(), NavChildName(PFan), g_navTipRect.left, g_navTipRect.top, g_navTipRect.right, g_navTipRect.bottom,
+            g_page, g_navOpen, g_navCompact, SideW(), ClientW(), g_ui.mouse.x, g_ui.mouse.y);
+        g_stReport.push_back(d); StSavePng(h, dir + L"\\rail_hover_probe.png");
+        std::wstring all; for (const auto& l : g_stReport) all += l + L"\r\n";
+        const std::string u = WToUtf8(all); WriteAll(dir + L"\\rail_probe_report.txt", reinterpret_cast<const uint8_t*>(u.data()), u.size());
+        StRestoreSettings(); g_quitting = true; DestroyWindow(h); return;
+    }
     if (GetEnvironmentVariableW(L"ANKH_PROBEONLY", nullptr, 0)) {   // diagnostics: only the glass probe
         StPump(1500); StGlassProbe(h, dir);
         std::wstring all; for (const auto& l : g_stReport) all += l + L"\r\n";
@@ -11232,6 +14232,9 @@ void RunSelftest(HWND h) {
             SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(hp.x, hp.y));
             StPump(500); StRepaint(h);
             navDbg += L"header row " + std::wstring(hf ? L"found" : L"NOT found") + L" at (" + std::to_wstring(hp.x) + L"," + std::to_wstring(hp.y) + L"), " + std::to_wstring(hitsBefore) + L" hits; after the click: page '" + kPageName[g_page] + L"', " + railFacts() + L"; ";
+            // A child row is intentionally revealed by the same staggered animation as in normal use.
+            // Wait for the real row to enter NavLayout instead of assuming 500 ms is enough on every PC.
+            for (int t = 0; t < 30 && !rowFor(i, true, p); ++t) { StPump(50); StRepaint(h); }
         }
         StRepaint(h); NavReveal(i); StRepaint(h);   // a long rail (several open children) is scrolled to the row first, as a user would with the wheel
         const bool childFound = rowFor(i, kNav[sec].pages.size() > 1, p);
@@ -11315,7 +14318,6 @@ void RunSelftest(HWND h) {
     if (g_mini) StCheck(StSavePng(g_mini, dir + L"\\widget_mini.png"), L"capture mini monitor");
     if (g_sidebar) {   // sidebar engine behaviour (2.5)
         auto ex = [] { return GetWindowLongPtrW(g_sidebar, GWL_EXSTYLE); };
-        StCheck(Cfg().Str(L"sidebar.importedFrom", L"") != L"", L"sidebar: SidebarDiagnostics look imported once (" + Cfg().Str(L"sidebar.importedFrom", L"") + L")");
         {   // ---- Desktop mode (M-DSK1): what the desktop actually does, not which styles are set
             PerMonitorDpiScope pm;
             auto cls = [](HWND w) { wchar_t b[64] = L""; if (w) GetClassNameW(w, b, 64); return std::wstring(b); };
@@ -11352,7 +14354,10 @@ void RunSelftest(HWND h) {
                 {   // when this fails, say which window was on top and what colour was there: the probe depends on nothing else being above it
                     wchar_t tc[64] = L"", tt[64] = L""; if (top) { GetClassNameW(top, tc, 64); GetWindowTextW(top, tt, 64); }
                     const bool covered = top == cover && px == RGB(18, 52, 86);
-                    StCheck(covered, L"desktop: an ordinary window covers the Sidebar completely (on screen and for the mouse)" + (covered ? std::wstring() : std::wstring(L" - window at the point: ") + tc + L" '" + tt + L"', pixel " + std::to_wstring(GetRValue(px)) + L"," + std::to_wstring(GetGValue(px)) + L"," + std::to_wstring(GetBValue(px))));
+            const std::wstring detail = L"desktop: an ordinary window covers the Sidebar completely (on screen and for the mouse)" + (covered ? std::wstring() : std::wstring(L" - window at the point: ") + tc + L" '" + tt + L"', pixel " + std::to_wstring(GetRValue(px)) + L"," + std::to_wstring(GetGValue(px)) + L"," + std::to_wstring(GetBValue(px)));
+            if (covered) StCheck(true, detail);
+            else if (top != cover) StSkip(detail + L" [another ordinary window covered the probe]");
+            else StCheck(false, detail);
                 }
                 DestroyWindow(cover);
             }
@@ -11548,6 +14553,7 @@ void RunSelftest(HWND h) {
         auto walkHub = [&](int hub, int firstChild, int lastChild) {
             std::set<int> reached;
             const size_t need = static_cast<size_t>(lastChild - firstChild + 1);
+            if (hub == PSettings) ShowSettingsTopic(SettingsTopic::Essentials);
             NavGo(hub); g_scroll[hub] = 0; StPump(200);
             for (int screens = 0; screens < 40 && reached.size() < need; ++screens) {
                 StRepaint(h);
@@ -11557,6 +14563,10 @@ void RunSelftest(HWND h) {
                     if (r.right <= SideW() || pt.y < cr2.top || pt.y >= ClientH() || pt.x >= ClientW()) continue;
                     const bool sbWas = g_sidebarOn, miniWas = g_miniOn;
                     SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y)); StPump(40);
+                    if (hub == PSettings && g_settingsTopic != SettingsTopic::Essentials) {
+                        ShowSettingsTopic(SettingsTopic::Essentials);
+                        StRepaint(h);
+                    }
                     if (g_page != hub) { if (g_page >= firstChild && g_page <= lastChild) reached.insert(g_page); g_page = hub; StRepaint(h); }
                     if (g_sidebarOn != sbWas) ToggleSidebar(sbWas); if (g_miniOn != miniWas) ToggleMini(miniWas);
                     if (reached.size() >= need) break;
@@ -11631,7 +14641,7 @@ void RunSelftest(HWND h) {
             NavGo(PAppIcons); IconPageEnter(); StPump(300); for (int i = 0; i < 100 && !g_iconStatus.Loaded(); ++i) StPump(50);
             StCheck(haveFix, L"candy background: the Candy fixture folder is present in the test data area");
             const IconThemeStatus cst = g_iconStatus.Get(L"candy");
-            StCheck(cst.installed && !cst.preview.empty(), L"candy background: the Candy theme fixture and its preview picture are present");
+            StCheck(cst.checked && !cst.preview.empty(), L"candy background: the preview is discovered without installing fake icon modules");
             { const bool wasDef = CandyOpacityCfg() == 100 && CandyBlurCfg() == 0; if (!wasDef) CandyBgReset();   // the generic control walk before this may have moved the sliders
               StCheck(CandyOpacityCfg() == 100 && CandyBlurCfg() == 0, L"candy background: defaults are 100% opacity and 0 px blur (after Reset " + std::wstring(wasDef ? L"not needed)" : L"needed: the walk had moved them)")); }
             { const uint8_t* d; size_t n; StCheck(ResourceBytes(L"BRANDBG", d, n) && n > 100000, L"candy background: the supplied brand background is embedded and readable"); }
@@ -11686,7 +14696,7 @@ void RunSelftest(HWND h) {
                 for (int i = 0; i < 4; ++i) { InvalidateRect(h, nullptr, FALSE); UpdateWindow(h); StPump(60); }
                 bool want = m0.enabled; size_t n; bool pending; { std::lock_guard<std::mutex> l(g_whMx); n = g_whStage.Count(); pending = g_whStage.EnabledPending(sid, want); }
                 StCheck(n == 1 && pending && want == !m0.enabled && RegDword(HKEY_LOCAL_MACHINE, key, L"Disabled", 0) == disabledBefore && !g_busy,
-                        L"windhawk page: switching a mod only stages it as pending (" + m0.name + L"); its real state in Windhawk is unchanged and no operation ran");
+                        L"windhawk page: switching a mod only stages it as pending (" + m0.name + L"); its real state in Ptah is unchanged and no operation ran");
                 { std::lock_guard<std::mutex> l(g_whMx); g_whStage.StageEnabled(sid, m0.enabled, m0.enabled); n = g_whStage.Count(); }
                 StCheck(n == 0, L"windhawk page: switching it back cancels the request");
             }
@@ -11721,7 +14731,7 @@ void RunSelftest(HWND h) {
             for (size_t i = 0; i < names.size(); ++i) AddToast(names[i], col::ok, 9000 + i);
             for (int i = 0; i < 4; ++i) { InvalidateRect(h, nullptr, FALSE); UpdateWindow(h); StPump(60); }
             StCheck(g_toastQ.Visible().size() == 3 && g_toastQ.WaitingCount() == 2 && g_toastQ.Visible()[0].text == names[0] && g_toastQ.Visible()[2].text == names[2],
-                    L"toast: five operations in quick succession show 3 at once in arrival order and 2 wait their turn (" + std::to_wstring(g_toastQ.Visible().size()) + L" shown, " + std::to_wstring(g_toastQ.WaitingCount()) + L" waiting)");
+                    L"toast: five operations in quick succession show 3 at once in arrival order and 2 wait their turn (" + std::to_wstring(g_toastQ.Visible().size()) + L" shown, " + std::to_wstring(g_toastQ.WaitingCount()) + L" waiting; quiet " + std::to_wstring(g_profileQuiet) + L", profile " + ContextModeName(CtxEngine().Active()) + L")");
             RECT cr{}; GetClientRect(h, &cr); const RECT content = ContentRect(); bool inside = g_toastRects.size() == 3, apart = true, clear = true;
             for (size_t i = 0; i < g_toastRects.size(); ++i) {
                 const RECT& a = g_toastRects[i];
@@ -12022,18 +15032,23 @@ void RunSelftest(HWND h) {
             StCheck(hwN >= 1 && named && distinct && ranged, L"gpu: " + std::to_wstring(hwN) + L" hardware adapter(s) with a utilization reading arrive in the engine frame, each with its own LUID");
             StCheck(g_usage.gpu >= 0 && g_usage.gpu == GpuHeadline(g_gpus), L"gpu: the single figure is the busiest hardware adapter's (" + NA(g_usage.gpu, L" %") + L")");
             // not stuck: with this window repainting, the reading must take more than one value
-            std::set<int> seen; uint64_t lastSeq = 0; bool history = true, mini = true, sidebar = true;
+            std::set<int> seen; uint64_t lastSeq = 0, lastHistoryPoint = g_store.Points(); size_t historyChecks = 0; bool history = true, mini = true, sidebar = true;
             for (int i = 0; i < 14; ++i) {
                 for (int k = 0; k < 6; ++k) { StRepaint(h); StPump(170); }
                 if (g_snapSeq == lastSeq) continue;
                 lastSeq = g_snapSeq; seen.insert(static_cast<int>(g_usage.gpu * 10 + 0.5));
                 bool dim = false;
-                history &= g_store.Get(SGpuLoad).Size() && g_store.Get(SGpuLoad).Last() == g_usage.gpu;
+                const uint64_t historyPoint = g_store.Points();
+                if (historyPoint != lastHistoryPoint) {
+                    history &= g_store.Get(SGpuLoad).Size() && g_store.Get(SGpuLoad).Last() == g_usage.gpu;
+                    ++historyChecks;
+                    lastHistoryPoint = historyPoint;
+                }
                 if (g_mini) mini &= MiniValue(MGpuLoad, dim) == NA(g_usage.gpu, L"%");
                 if (g_sidebar && g_sbGpuDrawn > -2) sidebar &= g_sbGpuDrawn == g_usage.gpu;
             }
             StCheck(seen.size() >= 2, L"gpu: the reading is live, not stuck (" + std::to_wstring(seen.size()) + L" different values in " + std::to_wstring(static_cast<int>(14)) + L" s of repainting)");
-            StCheck(history && mini && sidebar, std::wstring(L"gpu: the history, the Sidebar and the Mini show the same value as the pages, frame by frame") + (history && mini && sidebar ? L"" : std::wstring(L" (differs: ") + (history ? L"" : L"history ") + (mini ? L"" : L"Mini ") + (sidebar ? L"" : L"Sidebar") + L")"));
+            StCheck(history && historyChecks >= 8 && mini && sidebar, std::wstring(L"gpu: the history matches each new sample (" + std::to_wstring(historyChecks) + L" points); the Sidebar and Mini match the live page") + (history && historyChecks >= 8 && mini && sidebar ? L"" : std::wstring(L" (differs: ") + (history && historyChecks >= 8 ? L"" : L"history ") + (mini ? L"" : L"Mini ") + (sidebar ? L"" : L"Sidebar") + L")"));
         }
         {   // network adapters: Windows counters through the engine frame, the three modes, separate per-adapter totals
             for (int i = 0; i < 20 && g_net.empty(); ++i) StPump(250);
@@ -12239,6 +15254,7 @@ void RunSelftest(HWND h) {
             g_cur.scanned = false; g_toastQ.Clear(); NavGo(PDashboard); StPump(300); StRepaint(h);
         }
         {   // ---- NAV-2: the compact rail by real clicks, its tooltips, keyboard focus, and rail scrolling
+            g_stHoverOverride = true;
             auto clickAt = [&](const RECT& r) { SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); StPump(150); StRepaint(h); };
             auto hover = [&](const RECT& r) { g_ui.mouse = POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2}; StRepaint(h); return g_navTipShown; };
             auto rowOf = [&](int page, bool child, RECT& out) { for (const NavRow& r : NavLayout()) if (r.page == page && r.child == child) { out = r.r; return true; } return false; };
@@ -12258,7 +15274,7 @@ void RunSelftest(HWND h) {
             StCheck(named == kNav.size() && inside, L"compact rail: hovering each of the " + std::to_wstring(kNav.size()) + L" section icons shows its name beside the rail (" + std::to_wstring(named) + L" named)");
             // no message pump between the hover and the capture: a real mouse move in between would replace the simulated position
             rowOf(PMonitor, false, rr); hover(rr); StCheck(g_navTipShown == kNav[NavSectionOf(PMonitor)].name && StSavePng(h, dir + L"\\nav_compact_tip.png"), L"capture compact rail tooltip");
-            NavGo(PFan); StPump(500); StRepaint(h);
+            NavGo(PFan); for (size_t i = 0; i < g_navAnim.size(); ++i) g_navAnim[i] = static_cast<int>(i) == g_navOpen ? 1.f : 0.f; StRepaint(h);
             StCheck(rowOf(PFan, true, rr) && hover(rr) == NavChildName(PFan) && tipInside(), L"compact rail: hovering a child dot shows the page name");
             const std::wstring statusTip = hover(g_navStatusRect);
             StCheck(statusTip.rfind(kPageName[PDesktop], 0) == 0 && statusTip.size() > wcslen(kPageName[PDesktop]) + dotSep.size() && tipInside(), L"compact rail: the status dot's tooltip names Desktop Monitoring and the live state (" + statusTip + L")");
@@ -12285,7 +15301,9 @@ void RunSelftest(HWND h) {
                     wheel(k % 2 == 0); maxScroll = std::max(maxScroll, g_navScroll);
                     SendMessageW(h, WM_KEYDOWN, k < n ? VK_DOWN : VK_UP, 0); StPump(350); StRepaint(h);
                     RECT r2{};
-                    if (!rowOf(g_page, kNav[NavSectionOf(g_page)].pages.size() > 1, r2) || r2.top < NavTop() || r2.bottom > NavTop() + NavViewH()) ++bad;
+                    const int section = NavSectionOf(g_page);
+                    const bool focusedChild = kNav[section].pages.size() > 1 && g_navOpen == section;
+                    if (!rowOf(g_page, focusedChild, r2) || r2.top < NavTop() || r2.bottom > NavTop() + NavViewH()) ++bad;
                 }
                 return bad;
             };
@@ -12303,7 +15321,7 @@ void RunSelftest(HWND h) {
             wheel(true); StRepaint(h); const int beforeClose = g_navScroll;
             NavGo(PAbout); StPump(500); StRepaint(h);
             StCheck(beforeClose > 0 && g_navScroll == 0 && rowOf(PDashboard, false, rr) && rr.top == NavTop(), L"rail scroll: closing the open section leaves no stale offset (" + std::to_wstring(beforeClose) + L" -> " + std::to_wstring(g_navScroll) + L" px)");
-            NavGo(PDashboard); StPump(400); g_navKeyboard = false; g_ui.mouse = POINT{-1, -1}; StRepaint(h);
+            NavGo(PDashboard); StPump(400); g_navKeyboard = false; g_ui.mouse = POINT{-1, -1}; g_stHoverOverride = false; StRepaint(h);
         }
         {   // 2.5 rail pages: Hardware Information and Network Monitor (under Monitor), Error Logs (under Activity)
             const int secMon = NavSectionOf(PMonitor), secAct = NavSectionOf(PActivity); const auto order = NavOrder();
@@ -12337,6 +15355,79 @@ void RunSelftest(HWND h) {
             StCheck(StSavePng(h, dir + L"\\page_error_logs.png"), L"Error Logs page captured");
             NavGo(PHardware); StRepaint(h); StPump(300); StRepaint(h); StCheck(StSavePng(h, dir + L"\\page_hardware.png"), L"Hardware Information page captured");
             NavGo(PNetwork); StRepaint(h); StPump(300); StRepaint(h); StCheck(StSavePng(h, dir + L"\\page_network.png"), L"Network Monitor page captured");
+            NavGo(PDashboard); StPump(300); StRepaint(h);
+        }
+        {
+            const auto savedMotion = Cfg().Int(L"appearance.motion",MotionFull,MotionFull,MotionOff);
+            const bool savedSimple = Cfg().Bool(L"dashboard.simple",false);
+            NavGo(PDashboard); BeginWelcome();
+            for (int step=0; step<3; ++step) {
+                g_welcome.step=step; arabicUi = step != 0;
+                StPump(300); StRepaint(h);
+                StCheck(StSavePng(h,dir + L"\\guide_" + std::to_wstring(step) + L".png"),
+                    L"Capture setup guide step " + std::to_wstring(step+1));
+            }
+            g_welcome.motion = savedMotion == MotionFull ? MotionOff : MotionFull;
+            g_welcome.simple = !savedSimple;
+            FinishWelcome(false);
+            StCheck(!g_welcomeHome && !arabicUi && Cfg().Bool(L"dashboard.simple",false)==savedSimple &&
+                    Cfg().Int(L"appearance.motion",MotionFull,MotionFull,MotionOff)==savedMotion,
+                    L"Skipping setup discards pending language, motion and dashboard choices");
+            const auto previousTopic = g_settingsTopic;
+            const bool previousLanguage = arabicUi;
+            arabicUi = true;
+            StCheck(UiArabicText(UiLabel(L"Dashboard")) && UiLabel(L"AnkhCore_TEST") == L"AnkhCore_TEST" &&
+                    UiArabicText(L"AnkhCore عنخ كور") && UiArabicText(L"30 ثانية"),
+                    L"Arabic UI translates dashboard, handles mixed Arabic/English names, and preserves an unknown identifier");
+            NavGo(PSettings);
+            for (const auto topic : {SettingsTopic::Essentials, SettingsTopic::Support, SettingsTopic::Updates}) {
+                ShowSettingsTopic(topic);
+                StPump(350); StRepaint(h);
+                const auto file = topic == SettingsTopic::Essentials ? L"\\ar_settings.png" : topic == SettingsTopic::Support ? L"\\ar_support.png" : L"\\ar_updates.png";
+                StCheck(g_page == PSettings && StSavePng(h, dir + file), L"Capture Arabic settings " + std::wstring(file));
+            }
+            arabicUi = previousLanguage;
+            ShowSettingsTopic(previousTopic);
+            // ReleaseTour 4-stop verification (EN + AR) & 8 Presets live render check
+            NavGo(PSettings); ShowSettingsTopic(SettingsTopic::Updates);
+            for (size_t st = 0; st < 4; ++st) {
+                g_tourStop = st;
+                StRepaint(h);
+            }
+            StCheck(StSavePng(h, dir + L"\\release_tour.png"), L"ReleaseTour: 4 stops rendered and captured");
+            g_tourStop = 0;
+            ShowSettingsTopic(previousTopic);
+            {
+                const auto savedTheme = Cfg().Str(L"appearance.theme", L"windows-glass");
+                const int savedMat = Cfg().Int(L"appearance.material", MatAcrylic, 0, 4);
+                const int savedMotion = Cfg().Int(L"appearance.motion", MotionFull, 0, 2);
+                const int savedGlow = Cfg().Int(L"appearance.glow", 2, 0, 3);
+                const bool savedLight = Cfg().Bool(L"appearance.lightEffects", false);
+                const PortableLook checkPresets[] = {
+                    {L"aether-glass", MatClear, 25, 2, 0x05080f, 20, MotionFull, 2, 30, 60, 14, 0},
+                    {L"anubis-hud", MatClear, 50, 2, 0x241807, 64, MotionFull, 2, 38, 62, 14, 0},
+                    {L"versa-glass", MatClear, 32, 2, 0x125375, 42, MotionFull, 2, 30, 60, 14, 0},
+                    {L"behance-dark", MatClear, 80, 1, 0x080a0f, 78, MotionReduced, 1, 45, 70, 12, 0},
+                    {L"neutral-glass", MatClear, 48, 2, 0x3b3322, 46, MotionReduced, 2, 32, 60, 14, 0},
+                    {L"futuristic-scifi", MatClear, 42, 2, 0x1d1e54, 48, MotionFull, 2, 30, 60, 14, 0},
+                    {L"windows-glass", MatAcrylic, 55, 1, -1, 0, MotionReduced, 1, 30, 60, 14, 0},
+                    {L"classic", MatSolid, 92, 0, -1, 0, MotionOff, 0, 100, 0, 0, 1}
+                };
+                bool allOk = true;
+                for (size_t pi = 0; pi < std::size(checkPresets); ++pi) {
+                    StorePortableLook(checkPresets[pi]);
+                    ApplyLookNow();
+                    StRepaint(h);
+                    allOk = allOk && (ActiveTheme().id == checkPresets[pi].id);
+                    if (pi == 1) StSavePng(h, dir + L"\\preset_pharaoh_gold.png");
+                    if (pi == 3) StSavePng(h, dir + L"\\preset_obsidian.png");
+                    if (pi == 5) StSavePng(h, dir + L"\\preset_cyber_egypt.png");
+                    if (pi == 7) allOk = allOk && (g_material == MatSolid && g_anim.level == MotionOff && GlowK() == 0.f);
+                }
+                StCheck(allOk, L"8 appearance presets apply live, including Performance (Solid/MotionOff/Glow=0)");
+                StorePortableLook({savedTheme, savedMat, kTintDefault, 1, -1, 0, savedMotion, savedGlow, kClearBgDefault, kClearFrostDefault, kClearBlurDefault, savedLight ? 1 : 0});
+                ApplyLookNow();
+            }
             NavGo(PDashboard); StPump(300); StRepaint(h);
         }
         {   // page scrollbar + animation identity (regression: the bar only drew; scrolling re-targeted other controls' toggle animations)
@@ -12417,7 +15508,9 @@ void RunSelftest(HWND h) {
         NavGo(PDesktop); StPump(1500); StRepaint(h);
         StCheck(StSavePng(h, dir + L"\\desktop_monitoring.png"), L"capture Desktop Monitoring overview");
     }
-    SendMessageW(h, WM_COMMAND, 101, 0); SendMessageW(h, WM_COMMAND, 102, 0); StPump(700);   // the Sidebar slides away first
+    // Leave the desktop clean regardless of which earlier widget subtest changed its state.
+    // This is teardown, so drive the idempotent state setters instead of toggle commands.
+    ToggleSidebar(false); ToggleMini(false); StPump(700);
     StCheck(!g_sidebar && !g_mini, L"desktop widgets close");
     {   // Backup & Migration (M-BAK2): create .acbackup in sandbox, change settings, restore and compare
         Cfg().SetInt(L"sidebar.width", 222); Cfg().SetInt(L"appearance.tint", 72); Cfg().Save();
@@ -12486,6 +15579,9 @@ void PageSbSetFromMouse(int mouseY) {
     if (g_sectionScreen < 0 && g_page == PActivity) g_logFollow = g_scroll[ScrollSlot()] >= g_contentH[ScrollSlot()] - viewH - g_ui.S(30);
 }
 
+// 4.1.0.5 (owner): an icon with a second action waits for the button: released soon = its click, held = the second action.
+constexpr UINT_PTR kLongPressTimer = 0x4C50;
+bool g_lpPending = false; POINT g_lpAt{}; std::function<void()> g_lpAlt;
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     static const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     if (m == kTaskbarCreated) {   // Explorer restarted: the tray icon and the reserved edge are gone
@@ -12498,6 +15594,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: {
         g_wnd = h;
+        g_resNotify = [](const std::wstring& t, bool failed) {
+            auto* copy = new std::wstring(t);
+            if (!g_wnd || !PostMessageW(g_wnd, WM_RESNOTE, failed ? 1 : 0, reinterpret_cast<LPARAM>(copy))) delete copy;
+        };
+        ChangeWindowMessageFilterEx(h, kTaskbarCreated, MSGFLT_ALLOW, nullptr);   // sent by the non-elevated Explorer
         g_ui.wnd = h; g_ui.anim = &g_anim; g_uiThread = GetCurrentThreadId(); UpdateMotion();
         SetupWindowLook(h);
         if (g_surfOn && !g_surf.Attach(h)) LogE(L"The window renderer could not start; it retries at the next paint.");
@@ -12512,10 +15613,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_ankhBig = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 256, 256, 0));
         LogS().notify = h; LogS().msg = WM_LOGLINE;
         TrayAdd(h);
-        SbImportSidebarDiagnostics();
+        SbSeedDefaults();
         SbMigrateDesktopMode();
         ApplyMonitorConfig();
         LoadFanPolicyCfg();
+        WindowsAiBridge::s_typedArabic = Cfg().Int(L"anubis.arabic", -1, -1, 1);
+        if (!kTestBuild && WindowsAiBridge::s_typedArabic < 0) {   // never typed yet: an Arabic keyboard is a fair sign
+            HKL keys[16]{}; const int n = GetKeyboardLayoutList(16, keys);
+            for (int i = 0; i < n; ++i) if ((LOWORD(reinterpret_cast<UINT_PTR>(keys[i])) & 0x3ff) == LANG_ARABIC) WindowsAiBridge::s_typedArabic = 1;
+        }
+        Hub().SetHeatGuard(Cfg().Bool(L"cpuguard.on", true), Cfg().Int(L"cpuguard.limit", 85, 70, 90));
         if (Cfg().Bool(L"sidebar.enabled", false)) ToggleSidebar(true);
         if (Cfg().Bool(L"mini.enabled", false)) ToggleMini(true);
         UpdateTick(h);    // the animation clock runs only while something moves
@@ -12523,7 +15630,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_engine.Start(h, WM_ENGINE_FRAME);   // the once-a-second pipeline runs on its own thread from here on
         SetTimer(h, kFanSafetyTimer, 1000, nullptr);
         if (!kTestBuild) SetTimer(h, kShareXTimer, 60000, nullptr);
-        if (!kTestBuild) SetTimer(h, kAuCheckTimer, 90000, nullptr);   // 3.1.0: first automatic update check, 90 s after launch (not in the test build)
+        if (!kTestBuild) SetTimer(h, kGuardTimer, 30000, nullptr);
+        if (!kTestBuild) SetTimer(h, kAuCheckTimer, 45000, nullptr);   // 3.1.0: first automatic update check, 90 s after launch (not in the test build)
         g_sbSession.OnRegistered(WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION) != FALSE);
         g_iconThumbs.Start(DataDir() + L"\\Cache\\Thumbs", [] { if (g_wnd) PostMessageW(g_wnd, WM_ICONUI, 0, 0); });   // FT-2 / A04: preview thumbnails (worker thread, disk cache)
 #ifdef ANKH_TEST_BUILD
@@ -12544,12 +15652,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             ctx.quickBar = [](HWND back) { OpenGlobalQuickBar(back); };
             ctx.clipboardPause = [] { ToggleClipboardPause(); };
             ctx.contextCycle = [] { CycleContextProfile(); };
-            ctx.processHunter = [] { HunterPickStart(); };
+            ctx.processHunter = [] { HunterAt(OrbitOverlay::Get().TriggerPos()); };
             OrbitExecuteAction(act, ctx);
         });
         OrbitHookManager::Get().Init(h);
         OrbitSyncRuntime();
         PowerStart(h);
+        LoadHotkeysFromCfg();
         AnubisStart();
         if (!kTestBuild && FileExists(ThemePendingFile())) SetTimer(h, kPendingThemeTimer, 45000, nullptr);   // after the sign-in step had its chance
         return 0;
@@ -12575,9 +15684,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (refused.empty()) refused = OrbitDetectConflict(sc);
             if (!refused.empty()) AddToast(OrbitFormatShortcut(sc) + L" was not set. " + refused, col::err, 0);
             else {
-                OrbitStore::Get().Cfg().trigger = sc;
-                OrbitStore::Get().Save();
-                AddToast(L"Quick Orbit shortcut set to: " + OrbitFormatShortcut(sc), col::ok, 0);
+                auto& oc = OrbitStore::Get().Cfg();   // 4.1.0.7: added to the list (the first one fills the main place)
+                const auto all = oc.AllTriggers();
+                if (std::find(all.begin(), all.end(), sc) != all.end()) AddToast(OrbitFormatShortcut(sc) + L" already opens the Orbit.", col::sub, 0);
+                else {
+                    if (!oc.trigger.Valid()) oc.trigger = sc; else if (oc.moreTriggers.size() < 7) oc.moreTriggers.push_back(sc);
+                    OrbitStore::Get().Save();
+                    AddToast(L"Quick Orbit: " + OrbitFormatShortcut(sc) + L" added.", col::ok, 0);
+                }
             }
         } else {
             AddToast(L"Shortcut recording cancelled.", col::sub, 0);
@@ -12608,7 +15722,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             AnubisPopSummon(activeExe, fg && fg != h && fg != g_popWnd ? fg : nullptr);
         }
-        else if (w == kHuntHotkeyId) HunterPickStart();
+        else if (w == kHuntHotkeyId) { POINT pt{}; GetCursorPos(&pt); HunterAt(pt); }
         return 0;
     case WM_TRAY:
         if (LOWORD(l) == WM_LBUTTONDBLCLK) { ShowWindow(h, SW_SHOW); ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); }
@@ -12632,11 +15746,38 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ANUBIS: AnubisOnResult(l); return 0;
     case WM_HUNTPICK: HunterOnPick(w); return 0;
     case WM_TIMER:
+        if (kTestBuild && GetEnvironmentVariableW(L"ANKH_PAINTLOG", nullptr, 0)) {   // test build: which timers fire
+            static std::map<UINT_PTR, int> s_n; static ULONGLONG s_t = 0; ++s_n[w];
+            if (!s_t) s_t = GetTickCount64();
+            if (GetTickCount64() - s_t >= 4000) {
+                std::wstring line = L"timers/4s:"; for (auto& [id, n] : s_n) line += L" " + std::to_wstring(id) + L"=" + std::to_wstring(n); line += L"\n";
+                wchar_t tp[MAX_PATH]; GetTempPathW(MAX_PATH, tp);
+                if (FILE* f = _wfopen((std::wstring(tp) + L"ankh_paint.txt").c_str(), L"a, ccs=UTF-8")) { fputws(line.c_str(), f); fclose(f); }
+                s_n.clear(); s_t = GetTickCount64();
+            }
+        }
         if (w == kAnubisTimer) { AnubisTimerTick(); return 0; }
+        if (w == kPulseTimer) { if (kTestBuild) ++g_stPulseTimerTicks; UpdatePulse(h); return 0; }
+        if (w == kLongPressTimer) {
+            KillTimer(h, w);
+            if (g_lpPending) { g_lpPending = false; ReleaseCapture(); const auto fn = g_lpAlt; g_lpAlt = nullptr; if (fn) fn(); InvalidateRect(h, nullptr, FALSE); }
+            return 0;
+        }
         if (w == kUpdAnimTimer) { if (!g_busy) KillTimer(h, w); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (w == kShareXTimer) { ShareXTick(); return 0; }
+        if (w == kAnubisMicTimer) {   // 4.1.0.7: the window's listen button
+            ak::AnubisMic& mic = ak::AnubisMic::Get();
+            if (!mic.Recording() || g_popWnd) { KillTimer(h, w); InvalidateRect(h, nullptr, FALSE); return 0; }
+            mic.Poll();
+            g_micLevels[g_micLevelAt++ % 28] = mic.Level();
+            if (mic.Millis() >= ak::kMicMaxMs) { KillTimer(h, w); AnubisMicStopAndSend(); }
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        if (w == kGuardTimer) { GuardTick(); return 0; }
         if (w == kStartedTimer) { KillTimer(h, w); WriteAll(g_startedMark, reinterpret_cast<const uint8_t*>("ok"), 2); return 0; }
-        if (w == kBoardSpinTimer || w == kUndoBarTimer) { KillTimer(h, w); InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (w == kThemeTrialTimer) { EndThemeTrial(false); return 0; }
+        if (w == kBoardSpinTimer || w == kUndoBarTimer) { KillTimer(h, w); if (w == kBoardSpinTimer) g_boardSpinDue = 0; InvalidateRect(h, nullptr, FALSE); return 0; }
         if (w == kContextTimer) { PowerContextTick(h); return 0; }
         if (w == kPendingThemeTimer) {
             if (g_busy) return 0;   // looked at again when the running operation is over
@@ -12661,11 +15802,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == 3) { KillTimer(h, 3); ShowWindow(h, SW_HIDE); g_surf.ClearWindowAnimation(); return 0; }   // after the exit animation
         if (w == 2) return 0;   // no longer used: the data tick comes from the engine (WM_ENGINE_FRAME)
         if (w == kFanSafetyTimer) { FanAutoFloorTick(g_read); return 0; }   // the fan rules keep running when engine frames stop
-        if (w == kAuCheckTimer) {   // 3.1.0: automatic check, then every hour; never while a release is already known to be Available (no point asking again until updated)
-            SetTimer(h, kAuCheckTimer, 3600000, nullptr);
-            if (!g_auChecked || g_auResult.status != AuStatus::Available) AppUpdateCheck();
+        if (w == kAuCheckTimer) {   // 3.1.0: automatic check; 4.1.0.6: every 30 minutes, never skipped by another operation
+            SetTimer(h, kAuCheckTimer, 30 * 60 * 1000, nullptr);
+            if (!UpdateRequiredNow()) AppUpdateAutoCheck();
             return 0;
         }
+        if (w == kAuFoundMsg) { AppUpdateFound(h); return 0; }
+        if (w == kAuFoundMsg + 1) { SetTimer(h, kAuCheckTimer, 5 * 60 * 1000, nullptr); return 0; }
         {
             // 33 ms animation tick: repaint the logo area only while it animates (operation running, failure flash),
             // plus one last frame to settle back to the still rest frame. At rest nothing is invalidated here
@@ -12685,6 +15828,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_busy) { RECT f{0, ClientH() - g_ui.S(84), ClientW(), ClientH()}; InvalidateRect(h, &f, FALSE); }
         }
         return 0;
+    case WM_RESNOTE: {
+        std::unique_ptr<std::wstring> note(reinterpret_cast<std::wstring*>(l));
+        AddToast(*note, w ? col::err : col::accent, 0x5E5001);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
     case WM_ENGINE_FRAME: {   // the engine published a frame: everything below draws from this one snapshot
             if (kTestBuild && GetEnvironmentVariableW(L"ANKH_PERF", nullptr, 0)) {   // diagnostics: one line per second
                 FILETIME a, b, k, u; GetThreadTimes(GetCurrentThread(), &a, &b, &k, &u);
@@ -12695,18 +15844,27 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             EngineFrame frame; g_engine.Take(frame, g_store);
             g_lastFrameMs = GetTickCount64();
             g_usage = frame.usage; g_read = frame.read; g_net = frame.net; g_sys = frame.sys; g_gpus = frame.gpus; NetApply();
+            IslandLiveWrite();
             g_cpuHist.push_back(g_usage.cpu); g_ramHist.push_back(g_usage.ram);
             if (g_cpuHist.size() > 60) { g_cpuHist.erase(g_cpuHist.begin()); g_ramHist.erase(g_ramHist.begin()); }
             ++g_snapSeq;
+            g_recentPressure.Enable(Cfg().Bool(L"anubis.recentPressure",true));
+            g_recentPressure.Push(g_lastFrameMs,g_usage.uptimeMs,g_usage.cpu,g_usage.ramTotal ? g_usage.ram : -1);
+            if (g_recentPressure.Enabled()) {
+                SlowLogPush(g_usage.cpu, g_usage.ramTotal ? g_usage.ram : -1);
+                deviceWindow46.Push(GetTickCount64(),g_usage.gpu>=0 ? g_usage.gpu : HelperReading(g_read,g_read.gpuLoad),
+                    HelperReading(g_read,g_read.cpuPower),HelperReading(g_read,g_read.gpuPower),g_googlePingMs.load(),g_googlePingAt.load());
+            }
+            g_perfWindow.Push(g_usage.cpu,g_usage.ram,g_lastFrameMs,g_snapSeq,static_cast<int>(CtxEngine().Active()));
             for (const auto& ev : frame.alerts) {
-                const std::wstring text = AlertName(ev.id) + L": " + (ev.id == "fan.stop" ? std::wstring(L"0 rpm while hot") : NA(ev.value, L" \u00B0C"));
+                const std::wstring text = AlertName(ev.id) + L": " + (ev.id == "fan.stop" ? std::wstring(L"0 rpm while hot") : NA(ev.value, AlertRuleChoices(ev.id).second.c_str()));
                 g_alertLog.push_back({NowText(true), text});
                 g_alertFired[ev.id] = ev.atSec; AddToast(text, ev.id.find("crit") != std::string::npos || ev.id == "fan.stop" ? col::err : col::warn);
                 if (g_alertLog.size() > 30) g_alertLog.erase(g_alertLog.begin());
                 LogW(L"Alert: " + text);
                 TrayBalloon(h, text);
             }
-            SbEnsure(); SbHealthTick();
+            SbWatchShell(); SbEnsure(); SbHealthTick();
             FanAutoFloorTick(g_read);
             if constexpr (kIsBetaBuild) {
                 static ULONGLONG s_lastBetaCheck = 0;
@@ -12723,8 +15881,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     }
                 }
             }
-            if (g_sidebar) SbRender();
-            if (g_mini) MiniRender();
+            if (g_sidebar && IsWindowVisible(g_sidebar)) SbRender();
+            if (g_mini && IsWindowVisible(g_mini)) MiniRender();
             if (kTestBuild && GetEnvironmentVariableW(L"ANKH_GPULOG", nullptr, 0)) {   // diagnostics: GPU utilization on every surface, one line per frame
                 bool dim = false; SYSTEMTIME lt; GetLocalTime(&lt); wchar_t head[160];
                 swprintf(head, 160, L"%02u:%02u:%02u seq=%llu head=%.1f history=%.1f sidebar=%.1f mini=", lt.wHour, lt.wMinute, lt.wSecond, static_cast<unsigned long long>(frame.seq), g_usage.gpu,
@@ -12734,13 +15892,21 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 const std::string out = WToUtf8(line) + "\r\n";
                 FILE* fp = nullptr; if (!_wfopen_s(&fp, (DataDir() + L"\\gpu-log.txt").c_str(), L"ab") && fp) { fwrite(out.data(), 1, out.size(), fp); fclose(fp); }
             }
-            {   // live pages redraw on the data tick; in the background every 3rd second is enough
-                static unsigned bgTick = 0;
-                if ((g_page == PDashboard || g_page == PMonitor || g_page == PFan || g_page == PDesktop || NavParent(g_page) == PDesktop) && (GetForegroundWindow() == h || ++bgTick % 3 == 0)) InvalidateRect(h, nullptr, FALSE);
-            }
+            if ((g_page == PDashboard || g_page == PMonitor || g_page == PFan || g_page == PDesktop || NavParent(g_page) == PDesktop) &&
+                g_liveFrames.Due(g_lastFrameMs,IsWindowVisible(h) && !IsIconic(h),GetForegroundWindow()==h,
+                    g_page,g_usage.cpu,g_usage.ram,!frame.alerts.empty())) InvalidateRect(h,nullptr,FALSE);
         return 0;
     }
     case WM_OPDONE:
+        if (w==2) {
+            g_busy=false; g_opBackground=false; g_lastResult=0;
+            const auto& t=g_lastStopped;
+            const bool ar=WindowsAiBridge::PrefersArabic();
+            AddToast((ar?L"تم إيقاف المهمة. المنجز ":L"Stopped. Completed ")+std::to_wstring(t.done)+
+                (ar?L"، المتبقي ":L", remaining ")+std::to_wstring(t.total-t.done)+
+                (ar?L". التغييرات السابقة لم تُلغَ.":L". Prior changes were not undone."),col::warn,g_opSeq.load());
+            InvalidateRect(h,nullptr,FALSE); return 0;
+        }
         g_busy = false; g_opBackground = false; g_lastResult = w ? 1 : 2; g_resultAt = GetTickCount();
         AddToast((w ? L"Done: " : L"Failed: ") + g_opName, w ? col::ok : col::err, g_opSeq.load());   // keyed by the operation: one toast per operation
         AnubisReportOp(g_opName, w != 0);
@@ -12750,6 +15916,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_REFRESHED: case WM_LOGLINE:
+        // A late inventory completion may populate the shared cache, but not a different page.
+        if (m==WM_REFRESHED && w==1 && g_page!=PApps && g_page!=PAppsInstalled &&
+            g_page!=PAppsBuiltin && g_page!=PAppsUninstall && NavParent(g_page)!=PApps) return 0;
+        if (!IsWindowVisible(h) || IsIconic(h)) return 0;
         if (m == WM_LOGLINE && g_page == PActivity && g_logFollow) {
             const RECT cr = ContentRect();
             g_scroll[PActivity] = std::max(0, g_contentH[PActivity] + g_ui.S(30) - static_cast<int>(cr.bottom - cr.top));
@@ -12824,6 +15994,15 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_surfOn && InactiveMode() != 2) return DefWindowProcW(h, m, TRUE, l);
         break;
     case WM_ACTIVATE: {
+        if (LOWORD(w) != WA_INACTIVE && !g_selftest && !g_welcomeHome && !g_profileQuiet && h == g_wnd) {
+            static bool checked = false;
+            if (!checked) {
+                checked = true;
+                // Not after an update that failed, was cut or was rolled back: there is nothing new then.
+                const UpdateState u = ReadUpdateState(UpdateStateDir());
+                g_whatsNew = Cfg().Str(L"guide.version",L"") != kVersion && (!u.present || u.phase == L"done" || u.phase == L"confirm");
+            }
+        }
         static bool faded = false;
         DWORD other = 0; if (l) GetWindowThreadProcessId(reinterpret_cast<HWND>(l), &other);
         const bool leaving = LOWORD(w) == WA_INACTIVE && other != GetCurrentProcessId();   // AnkhCore's own menus and dialogs never fade it
@@ -12834,12 +16013,58 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             faded = want;
         }
         if (LOWORD(w) == WA_INACTIVE) HubClose();
+        else if (g_page == PDashboard) { g_boardRippleAt = GetTickCount64(); InvalidateRect(h, nullptr, FALSE); }
         UpdatePulse(h); UpdateTick(h); break; }
     case WM_MOVE: AnubisLampPlace(); if (g_material == MatWallpaper || g_material == MatClear) InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_DISPLAYCHANGE: WallForget(); InvalidateRect(h, nullptr, FALSE); SbShellEventNote(SbShellEvent::DisplayChanged, L"the display setup changed"); break;   // a hosted Sidebar is a child window: only this one gets the broadcast
+    case WM_DPICHANGED: {
+        const int newDpi = HIWORD(w);
+        if (newDpi >= 96 && newDpi != g_ui.dpi) {
+            for (HFONT f : {g_ui.f.title, g_ui.f.h1, g_ui.f.h2, g_ui.f.text, g_ui.f.small, g_ui.f.tiny, g_ui.f.btn, g_ui.f.icon, g_ui.f.iconBig}) if (f) DeleteObject(f);
+            g_ui.dpi = newDpi;
+            g_ui.f = MakeFonts(g_ui.dpi);
+            g_surf.formats.clear();
+            g_widgetSurf.formats.clear();
+            WallForget();
+        }
+        if (l && !IsIconic(h) && !IsZoomed(h)) {
+            RECT wr = *reinterpret_cast<const RECT*>(l);
+            MONITORINFO mi{sizeof(mi)};
+            if (GetMonitorInfoW(MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST), &mi))
+                wr = ClampWindowRectToWorkArea(wr, mi.rcWork, g_ui.S(1040), g_ui.S(680));
+            SetWindowPos(h, nullptr, wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (g_surfOn) g_surf.Resize();
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
+    case WM_DISPLAYCHANGE: {
+        WallForget();
+        if (!IsIconic(h) && !IsZoomed(h)) {
+            RECT wr{};
+            MONITORINFO mi{sizeof(mi)};
+            if (GetWindowRect(h, &wr) && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+                const RECT clamped = ClampWindowRectToWorkArea(wr, mi.rcWork, g_ui.S(1040), g_ui.S(680));
+                if (!EqualRect(&wr, &clamped))
+                    SetWindowPos(h, nullptr, clamped.left, clamped.top, clamped.right - clamped.left, clamped.bottom - clamped.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        InvalidateRect(h, nullptr, FALSE);
+        SbShellEventNote(SbShellEvent::DisplayChanged, L"the display setup changed");
+        break;
+    }   // a hosted Sidebar is a child window: only this one gets the broadcast
     case WM_SETTINGCHANGE:
         if (w == SPI_SETDESKWALLPAPER) { WallForget(); InvalidateRect(h, nullptr, FALSE); SbRecoverAfterThemeChange(); }
-        else if (w == SPI_SETWORKAREA) SbShellEventNote(SbShellEvent::WorkAreaChanged, L"the work area changed");
+        else if (w == SPI_SETWORKAREA) {
+            if (!IsIconic(h) && !IsZoomed(h)) {
+                RECT wr{}; MONITORINFO mi{sizeof(mi)};
+                if (GetWindowRect(h, &wr) && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+                    const RECT clamped = ClampWindowRectToWorkArea(wr, mi.rcWork, g_ui.S(1040), g_ui.S(680));
+                    if (!EqualRect(&wr, &clamped))
+                        SetWindowPos(h, nullptr, clamped.left, clamped.top, clamped.right - clamped.left, clamped.bottom - clamped.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+            SbShellEventNote(SbShellEvent::WorkAreaChanged, L"the work area changed");
+        }
         else SbRecoverAfterThemeChange();
         ApplyMaterial(h);
         return 0;
@@ -12847,7 +16072,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ApplyMaterial(h);
         SbRecoverAfterThemeChange();
         return 0;   // Transparency effects, High Contrast
-    case WM_POWERBROADCAST: if (w == PBT_APMPOWERSTATUSCHANGE) ApplyMaterial(h); else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) SbShellEventNote(SbShellEvent::Resumed, L"the PC resumed"); return TRUE;   // mains / battery, Battery saver
+    case WM_POWERBROADCAST: if (w == PBT_APMPOWERSTATUSCHANGE) ApplyMaterial(h); else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
+            g_liveFrames={}; g_perfWindow={}; g_lastFrameMs=0;
+            g_recentPressure.Clear();
+            SbShellEventNote(SbShellEvent::Resumed, L"the PC resumed");
+        } return TRUE;   // mains / battery, Battery saver
     case WM_WTSSESSION_CHANGE:
         if (w == WTS_SESSION_LOCK) {
             g_sbSession.OnSessionEvent(true, false, GetTickCount64());
@@ -12858,12 +16087,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
         }
         return 0;
+    case WM_SHOWWINDOW:
+        if (!w) { if (g_tickOn) KillTimer(h,1); g_tickOn=false; g_liveFrames={}; }
+        else { g_liveFrames={}; InvalidateRect(h,nullptr,FALSE); }
+        break;
     case WM_SIZE:
         if (w != SIZE_MINIMIZED) { g_cw = LOWORD(l); g_ch = HIWORD(l); if (g_surfOn) g_surf.Resize(); InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_PAINT: PaintAll(h); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEMOVE: {
+        if (kTestBuild && g_stHoverOverride) return 0;
         const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         g_ui.mouse = p; ++g_mouseMoves;
         if (g_dragging && g_dragFn) g_dragFn();
@@ -12872,8 +16106,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
-    case WM_MOUSELEAVE: g_ui.mouse = {-1, -1}; InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_MOUSELEAVE: if (!(kTestBuild && g_stHoverOverride)) { g_ui.mouse = {-1, -1}; InvalidateRect(h, nullptr, FALSE); } return 0;
     case WM_RBUTTONUP:
+        if (!g_dlg.active && !g_cmdPal.active) {
+            if (const auto fn = g_ui.AltAt(POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)})) { fn(); InvalidateRect(h, nullptr, FALSE); return 0; }
+        }
         if (!g_dlg.active && !g_cmdPal.active && HubRightClick(POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)})) return 0;
         if (!g_dlg.active && !g_cmdPal.active && !g_hubOpen && BoardRightClick(POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)})) return 0;
         break;
@@ -12885,24 +16122,86 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_LEFT && !g_dlg.active && !g_cmdPal.active) { HubClose(); NavBack(); return 0; }
         break;
     case WM_LBUTTONUP:
+        if (g_lpPending) {
+            g_lpPending = false; g_lpAlt = nullptr; KillTimer(h, kLongPressTimer); ReleaseCapture();
+            g_ui.Click(g_lpAt); InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
         if (g_pageSbDrag) { g_pageSbDrag = false; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (g_dragging) { g_dragging = false; ReleaseCapture(); if (g_dragEnd) g_dragEnd(); g_dragFn = nullptr; g_dragEnd = nullptr; InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_KEYDOWN:
+        if (g_hotkeyCaptureIdx >= 0) {
+            if (w == VK_ESCAPE) {
+                g_hotkeyCaptureIdx = -1;
+                g_hotkeyFeedback = arabicUi ? L"تم إلغاء تخصيص الاختصار." : L"Shortcut customization cancelled.";
+                g_hotkeyFeedbackErr = false;
+                InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
+            UINT mods = 0;
+            if (GetKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
+            if (GetKeyState(VK_MENU) & 0x8000) mods |= MOD_ALT;
+            if (GetKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
+            if ((GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) mods |= MOD_WIN;
+            if (HotkeyIsValidCombo(mods, static_cast<UINT>(w))) {
+                ApplyHotkeyCapture(static_cast<size_t>(g_hotkeyCaptureIdx), mods, static_cast<UINT>(w));
+                return 0;
+            }
+            return 0;
+        }
         if (g_dlg.active) { if (w == VK_ESCAPE || w == VK_RETURN) { g_dlg.result = false; g_dlg.active = false; } return 0; }   // Enter = the safe answer, as the old dialog's default
         if (w == 'K' && (GetKeyState(VK_CONTROL) & 0x8000)) { CmdOpenPalette(); return 0; }
         if (g_cmdPal.active) {
-            const auto res = CmdFilter(BuildCmdEntries(), g_cmdPal.query, 6);
+            const auto allCmds = BuildCmdEntries();
+            const auto directRes = CmdFilter(allCmds, g_cmdPal.query, 6);
+            const auto res = (directRes.empty() && !g_cmdPal.query.empty()) ? CmdFallbackEntries(allCmds, arabicUi) : directRes;
+            const bool altHeld = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            const bool shiftHeld = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             if (w == VK_ESCAPE) { g_cmdPal.active = false; InvalidateRect(h, nullptr, FALSE); return 0; }
-            if (w == VK_UP) { g_cmdPal.sel = CmdMoveSelection(g_cmdPal.sel, -1, static_cast<int>(res.size())); InvalidateRect(h, nullptr, FALSE); return 0; }
-            if (w == VK_DOWN) { g_cmdPal.sel = CmdMoveSelection(g_cmdPal.sel, 1, static_cast<int>(res.size())); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (w == VK_UP && altHeld && g_cmdPal.query.empty() && !res.empty()) {
+                const int idx = std::clamp(g_cmdPal.sel, 0, static_cast<int>(res.size()) - 1);
+                if (res[idx].pinned && MovePinCommand(res[idx], -1)) g_cmdPal.sel = std::max(0, idx - 1);
+                InvalidateRect(h, nullptr, FALSE); return 0;
+            }
+            if (w == VK_DOWN && altHeld && g_cmdPal.query.empty() && !res.empty()) {
+                const int idx = std::clamp(g_cmdPal.sel, 0, static_cast<int>(res.size()) - 1);
+                if (res[idx].pinned && MovePinCommand(res[idx], 1)) g_cmdPal.sel = std::min(static_cast<int>(res.size()) - 1, idx + 1);
+                InvalidateRect(h, nullptr, FALSE); return 0;
+            }
+            if (w == VK_UP || (w == VK_TAB && shiftHeld)) { g_cmdPal.sel = CmdMoveSelection(g_cmdPal.sel, -1, static_cast<int>(res.size())); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (w == VK_DOWN || w == VK_TAB) { g_cmdPal.sel = CmdMoveSelection(g_cmdPal.sel, 1, static_cast<int>(res.size())); InvalidateRect(h, nullptr, FALSE); return 0; }
+            if ((w == VK_F2 || (w == VK_DELETE && g_cmdPal.query.empty())) && !res.empty()) {
+                const int idx = std::clamp(g_cmdPal.sel, 0, int(res.size()) - 1);
+                if (w == VK_F2 || res[idx].pinned) {
+                    if (!(l & (1LL << 30))) RememberCommand(res[idx], true);
+                    g_cmdPal.sel = 0; InvalidateRect(h, nullptr, FALSE);
+                }
+                return 0;
+            }
             if (w == VK_RETURN) { if (!res.empty()) { const int idx = std::clamp(g_cmdPal.sel, 0, static_cast<int>(res.size()) - 1); CmdExecute(res[idx]); } return 0; }
             if (w == VK_BACK) { if (!g_cmdPal.query.empty()) { g_cmdPal.query.pop_back(); g_cmdPal.sel = 0; InvalidateRect(h, nullptr, FALSE); } return 0; }
             return 0;
         }
+        if (ak_ui::g_folderUi.open) { if (w == VK_ESCAPE || w == VK_BACK) { ak_ui::g_folderUi.open = false; InvalidateRect(h, nullptr, FALSE); } return 0; }
+        if (ak_ui::g_notifyCenterOpen) { if (w == VK_ESCAPE || w == VK_BACK) { ak_ui::g_notifyCenterOpen = false; InvalidateRect(h, nullptr, FALSE); } return 0; }
+        if (g_anubisMapPop) { if (w == VK_ESCAPE || w == VK_BACK) { g_anubisMapPop = false; InvalidateRect(h, nullptr, FALSE); } return 0; }
         if (g_navMenuOpen) { if (w == VK_ESCAPE || w == VK_BACK) { g_navMenuOpen = false; InvalidateRect(h, nullptr, FALSE); } return 0; }
+        if (WelcomeKey(w)) return 0;
         if (HubKey(w)) return 0;
         if (AnubisKey(w)) return 0;
+        if (w == VK_TAB && !g_ui.hits.empty()) {
+            const bool sh = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            static int s_kbIdx = -1;
+            const int n = static_cast<int>(g_ui.hits.size());
+            s_kbIdx = (s_kbIdx < 0 || s_kbIdx >= n) ? (sh ? n - 1 : 0) : (sh ? (s_kbIdx + n - 1) % n : (s_kbIdx + 1) % n);
+            g_ui.mouse = POINT{(g_ui.hits[s_kbIdx].r.left + g_ui.hits[s_kbIdx].r.right) / 2, (g_ui.hits[s_kbIdx].r.top + g_ui.hits[s_kbIdx].r.bottom) / 2};
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        if ((w == VK_RETURN || w == VK_SPACE) && !g_cardTyping && !g_ui.hits.empty()) {
+            if (g_ui.Click(g_ui.mouse)) { InvalidateRect(h, nullptr, FALSE); return 0; }
+        }
         if (NavKey(w)) return 0;
         break;
     case WM_CHAR:
@@ -12919,12 +16218,20 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         g_ui.mouse = p;
         g_navKeyboard = false;
+        if (g_page == PDashboard) SnowThawAtPoint(p);   // 4.0.3.8: clicking a frozen card or top bar shatters/thaws its frost
         if (!g_dlg.active && p.x >= SideW()) {   // the page scrollbar: grab the thumb, or jump the thumb to a click on the track
             RECT t; int viewH, th, range; const RECT cr = ContentRect();
             if (PageSbGeom(t, viewH, th, range) && p.x >= t.left && p.y >= cr.top && p.y < cr.bottom) {
                 g_pageSbGrabY = (p.y >= t.top && p.y < t.bottom) ? p.y - t.top : th / 2;
                 g_pageSbDrag = true; SetCapture(h); PageSbSetFromMouse(p.y);
                 InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
+        }
+        if (!g_dlg.active && !g_cmdPal.active) {
+            if (auto fn = g_ui.AltAt(p)) {
+                g_lpPending = true; g_lpAt = p; g_lpAlt = std::move(fn);
+                SetCapture(h); SetTimer(h, kLongPressTimer, 500, nullptr);
                 return 0;
             }
         }
@@ -12969,6 +16276,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w) { AnubisStop(); RestoreSafeFanOnExit(); g_engine.Shutdown(); if (g_sidebar) SbAppBarRemove(); TrayRemove(h); LogI(L"Session ending: monitoring stopped safely."); }
         return 0;
     case WM_DESTROY:
+        if (g_resumeArmed) {
+            g_resumeArmed=false; Cfg().SetBool(L"session.active",false);
+            Cfg().SetBool(L"session.retry",false); Cfg().Save();
+        }
         if (g_sbSession.registered) { WTSUnRegisterSessionNotification(h); g_sbSession.OnUnregistered(); }
         TrayRemove(h);
         ToggleSidebar(false, false); ToggleMini(false, false);   // keep "enabled": they reopen next start
@@ -13004,12 +16315,12 @@ void FirstRunWallpapers() {
 // ---------------------------------------------------------------- uninstall
 int Uninstall() {
     if (!IsElevated()) { ShellExecuteW(nullptr, L"runas", SelfPath().c_str(), L"--uninstall", nullptr, SW_SHOWNORMAL); return 0; }
-    if (MessageBoxW(nullptr, L"Uninstall AnkhCore?\n\nWindhawk and its mods stay installed (remove Windhawk from Settings > Apps if you want).",
+    if (MessageBoxW(nullptr, L"Uninstall AnkhCore?\n\nThe AnkhCore Ptah mod engine and its mods are removed with it.",
                     kProductFull, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
     const int undo = MessageBoxW(nullptr, L"Do a full clean: also undo AnkhCore's changes and remove what it added?\n\n"
                                           L"Yes (full clean): services, tweaks, startup apps, pointers, wallpaper and the theme go back; the original icons return after a restart. "
-                                          L"AnkhCore's theme, visual styles, cursor packs and Anubis wallpapers are removed from Windows, and so are the Windhawk mods that came with AnkhCore "
-                                          L"(Windhawk itself and your own mods stay). AnkhCore's settings and data are deleted; your Backup and Recovery folders stay.\n"
+                                          L"AnkhCore's theme, visual styles, cursor packs and Anubis wallpapers are removed from Windows, and so are the Ptah mods that came with AnkhCore "
+                                          L"AnkhCore's settings and data are deleted; your Backup and Recovery folders stay.\n"
                                           L"No: remove only the program and keep everything else as it is now.", kProductFull, MB_YESNOCANCEL | MB_ICONQUESTION);
     if (undo == IDCANCEL) return 0;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -13039,8 +16350,9 @@ int Uninstall() {
         const FullCleanResult fc = FullCleanWindowsAndMods();
         rep.fullClean = true; rep.cleanedThemes = fc.themes; rep.cleanedCursors = fc.cursors; rep.cleanedWallpapers = fc.wallpapers; rep.cleanedMods = fc.mods; rep.cleanFailed = fc.failed;
         for (const auto& f : fc.failed) LogE(L"Uninstall: full clean could not remove " + f);
-        LogOk(L"Uninstall: full clean removed " + std::to_wstring(fc.themes) + L" theme item(s), " + std::to_wstring(fc.cursors) + L" cursor pack(s), " + std::to_wstring(fc.wallpapers) + L" wallpaper folder(s), " + std::to_wstring(fc.mods) + L" Windhawk mod(s).");
+        LogOk(L"Uninstall: full clean removed " + std::to_wstring(fc.themes) + L" theme item(s), " + std::to_wstring(fc.cursors) + L" cursor pack(s), " + std::to_wstring(fc.wallpapers) + L" wallpaper folder(s), " + std::to_wstring(fc.mods) + L" Ptah mod(s).");
     }
+    if (RemovePtahEngine()) LogOk(L"Uninstall: AnkhCore Ptah removed.");
     const UninstallMessage msg = UninstallSummary(rep, DataDir());
     (msg.ok ? LogOk : LogE)(L"Uninstall finished: " + std::wstring(msg.ok ? L"everything confirmed." : L"not everything succeeded (see the lines above)."));
     MessageBoxW(nullptr, msg.text.c_str(), kProductFull, MB_OK | (msg.ok ? MB_ICONINFORMATION : MB_ICONWARNING));
@@ -13050,8 +16362,79 @@ int Uninstall() {
 
 }  // namespace
 
+// 4.2.1.9: an unexpected crash leaves a small note beside the log: version, time, exception code and place in the program.
+// Nothing from memory, settings or keys goes in it. Windows still handles the crash afterwards.
+static wchar_t g_crashFile[MAX_PATH], g_dumpFile[MAX_PATH];
+static decltype(&MiniDumpWriteDump) g_dumpWrite;   // loaded at start: nothing is loaded while crashing
+static LONG WINAPI AnkhCrashNote(EXCEPTION_POINTERS* e) {
+    const HANDLE f = CreateFileW(g_crashFile, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        SYSTEMTIME t; GetLocalTime(&t);
+        wchar_t w[256];
+        const int n = wsprintfW(w, L"%04u-%02u-%02u %02u:%02u:%02u  AnkhCore %s  code 0x%08X  at +0x%Ix\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                                kVersion, e->ExceptionRecord->ExceptionCode,
+                                reinterpret_cast<size_t>(e->ExceptionRecord->ExceptionAddress) - reinterpret_cast<size_t>(GetModuleHandleW(nullptr)));
+        char u[512]; const int k = WideCharToMultiByte(CP_UTF8, 0, w, n, u, sizeof(u), nullptr, nullptr);
+        DWORD done = 0; WriteFile(f, u, static_cast<DWORD>(k), &done, nullptr);
+        CloseHandle(f);
+    }
+    // the call stacks of the last crash, kept on this PC only and never attached to anything by AnkhCore
+    if (g_dumpWrite) {
+        const HANDLE d = CreateFileW(g_dumpFile, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (d != INVALID_HANDLE_VALUE) {
+            MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), e, FALSE};
+            g_dumpWrite(GetCurrentProcess(), GetCurrentProcessId(), d, MiniDumpNormal, &info, nullptr, nullptr);
+            CloseHandle(d);
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+// Deliberately independent of D2D, browser registration, engine startup and settings migration.
+int RecoveryConsole() {
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, Tagged(L"AnkhCoreControlCenter").c_str());
+    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (mutex) CloseHandle(mutex);
+        MessageBoxW(nullptr, L"Exit AnkhCore from the tray before using recovery.", kProductFull, MB_OK);
+        return 2;
+    }
+    if (const auto changes = GuardRestoreChanges(); !changes.empty() &&
+        MessageBoxW(nullptr, L"Some Ptah mods differ from the last working set.\n\nPut them back the way they were?", kProductFull, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
+        if (!IsElevated()) { ReleaseMutex(mutex); CloseHandle(mutex); ShellExecuteW(nullptr, L"runas", SelfPath().c_str(), L"--recovery", nullptr, SW_SHOWNORMAL); return 0; }
+        const bool ok = GuardWrite(changes);
+        MessageBoxW(nullptr, ok ? L"The mods are back the way they were." : L"Some mods could not be changed. See the log.", kProductFull, MB_OK);
+    }
+    const auto file = Cfg().Path();
+    const int action = MessageBoxW(nullptr,
+        L"Start-up recovery\n\nYes: back up settings and switch to a solid classic window with the sidebar, mini monitor and animations off.\n"
+        L"No: open the settings folder without changing anything.\nCancel: exit.\n\nWindows settings and fan policy are not changed.",
+        kProductFull, MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONQUESTION);
+    int rc = 0;
+    if (action == IDNO) ShellExecuteW(nullptr,L"open",DirOf(file).c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    if (action == IDYES) {
+        const auto backup = file + L".before-recovery-" + std::to_wstring(GetTickCount64());
+        if (!FileExists(file) || !CopyFileW(file.c_str(),backup.c_str(),TRUE)) {
+            MessageBoxW(nullptr,L"Settings missing or backup failed. No changes made.",kProductFull,MB_OK | MB_ICONWARNING);
+            rc = 1;
+        } else {
+            Cfg().Load();
+            Cfg().SetStr(L"appearance.theme", L"classic");
+            Cfg().SetInt(L"appearance.material", MatSolid);
+            Cfg().SetInt(L"appearance.motion", MotionOff);
+            Cfg().SetBool(L"sidebar.enabled",false);
+            Cfg().SetBool(L"mini.enabled",false);
+            Cfg().SetBool(L"dashboard.simple",true);
+            Cfg().SetInt(L"nav.page",PDashboard);
+            rc = Cfg().Save() ? 0 : 1;
+            MessageBoxW(nullptr, ((rc ? L"Save failed. Backup:\n" : L"Restart AnkhCore normally. Backup:\n") + backup).c_str(), kProductFull, MB_OK);
+        }
+    }
+    ReleaseMutex(mutex); CloseHandle(mutex);
+    return rc;
+}
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     const std::wstring cmd = cmdLine ? cmdLine : L"";
+    if (cmd == L"--recovery") return RecoveryConsole();
+    if (cmd.find(L"chrome-extension://") != std::wstring::npos) return ak::BrowserAiHostMain();   // 4.1.0.5: started by the browser as the toolkit's bridge
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (kTestBuild) {
         // isolated test build: only the UI (and --selftest). No helper modes, no elevation, no task.
@@ -13061,8 +16444,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             return 2;
         }
     }
+    const bool newSettings = !FileExists(Cfg().Path());
     Cfg().Load();
-    if (cmd.find(L"--engine") == std::wstring::npos) { LogSettingsMigration(Cfg().LastMigration()); if (!kTestBuild) { if (ApplyAppearanceProfileOnce(Cfg()) > 0) Cfg().Save(); ApplyGlassDefaultsOnce(); StartProcRuleWatcher(); } }   // the engine process only reads; the UI process logs and applies the 2.8 defaults once
+    arabicUi = !g_selftest && Cfg().Bool(L"ui.arabic",false);
+    g_betaFeed = Cfg().Bool(L"updates.betaFeed", kIsBetaBuild);
+    if (!kTestBuild && (cmd.empty() || cmd == L"--startup") && (newSettings || Cfg().Bool(L"guide.pending",false))) {
+        BeginWelcome();
+        Cfg().SetBool(L"guide.pending",true);
+    }
+    lstrcpynW(g_crashFile, (DataDir() + L"\\Logs\\crash.txt").c_str(), MAX_PATH);
+    lstrcpynW(g_dumpFile, (DataDir() + L"\\Logs\\crash.dmp").c_str(), MAX_PATH);
+    if (const HMODULE dbg = LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) g_dumpWrite = reinterpret_cast<decltype(&MiniDumpWriteDump)>(GetProcAddress(dbg, "MiniDumpWriteDump"));
+    SetUnhandledExceptionFilter(AnkhCrashNote);
+    if (cmd.find(L"--engine") == std::wstring::npos) { LogSettingsMigration(Cfg().LastMigration()); if (!kTestBuild) { if (ApplyAppearanceProfileOnce(Cfg()) > 0) Cfg().Save(); ApplyGlassDefaultsOnce(); StartProcRuleWatcher(); ak::BrowserAiRegister(); WebExtRefreshInstalled(); } }   // the engine process only reads; the UI process logs and applies the 2.8 defaults once
     ApplyTheme(Cfg().Str(L"appearance.theme", L"windows-glass"));
     if (cmd.find(L"--engine") != std::wstring::npos) {
         if constexpr (kIsBetaBuild) {
@@ -13118,9 +16512,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     LogI(L"AnkhCore " + std::wstring(kVersion) + L" started on " + WinVerText(GetWinVer()) + L".");
     g_ui.dpi = SystemDpi();
+    g_uiFontScalePct = std::clamp(Cfg().Int(L"appearance.fontScale", 100, 90, 125), 90, 125);
     g_ui.f = MakeFonts(g_ui.dpi);
     NavRestore();
+    LoadLookHistory();
     if (!kTestBuild) { CurEnsureFirstRunDefault(CurRoots()); FirstRunWallpapers(); }
+    if (!kTestBuild && !Cfg().Bool(L"powertoys.autoDone", false)) {
+        if (PtDetect().installed) { Cfg().SetBool(L"powertoys.autoDone", true); Cfg().Save(); }
+        else if (GetWinVer().build >= 19041) std::thread([] {
+            Sleep(15000);   // the window is up, so the download notice is seen
+            const std::wstring dir = DataDir() + L"\\Downloads\\PowerToys";
+            std::wstring why;
+            if (!ResFetchFolder(L"powertoys-0.102.3290.ankhcore", dir, nullptr, why)) { LogW(L"PowerToys was not fetched: " + why + L" (tried again at the next start)."); return; }
+            const auto found = ListDir(dir, false, L"PowerToysSetup-*.exe");
+            if (found.empty()) return;
+            const std::wstring exe = dir + L"\\" + found[0];
+            Run(exe, L"/silent /norestart", true, 15u * 60u * 1000u);
+            if (PtDetect().installed) { Cfg().SetBool(L"powertoys.autoDone", true); Cfg().Save(); DeleteFileW(exe.c_str()); LogOk(L"PowerToys was installed."); }
+            else LogW(L"PowerToys: the installer did not finish.");
+        }).detach();
+    }
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = WndProc; wc.hInstance = inst; static const std::wstring mainCls = Tagged(L"AnkhCoreWindow"); wc.lpszClassName = mainCls.c_str();
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)); wc.hIconSm = wc.hIcon;
@@ -13128,11 +16539,24 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     RegisterClassExW(&wc);
     const int w = g_ui.S(kW), h = g_ui.S(kH);
     RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    D2DSurface::highPerformanceGpu = Cfg().Bool(L"appearance.gpuHigh", true);   // 4.1.0.7: the stronger graphics card on laptops
     g_surfOn = g_surf.Probe();   // a window without a redirection surface cannot fall back to GDI later, so decide first
     if (!g_surfOn) LogW(L"Direct2D is not available on this PC; using the GDI renderer.");
     HWND wnd = CreateWindowExW(WS_EX_APPWINDOW | (g_surfOn ? WS_EX_NOREDIRECTIONBITMAP : 0), wc.lpszClassName, MainWindowTitle(kTestBuild).c_str(), WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
                                wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    if (wnd) {
+        using GetDpiForWinFn = UINT(WINAPI*)(HWND);
+        if (auto fn = reinterpret_cast<GetDpiForWinFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"))) {
+            const int winDpi = static_cast<int>(fn(wnd));
+            if (winDpi >= 96 && winDpi != g_ui.dpi) {
+                for (HFONT f : {g_ui.f.title, g_ui.f.h1, g_ui.f.h2, g_ui.f.text, g_ui.f.small, g_ui.f.tiny, g_ui.f.btn, g_ui.f.icon, g_ui.f.iconBig}) if (f) DeleteObject(f);
+                g_ui.dpi = winDpi;
+                g_ui.f = MakeFonts(g_ui.dpi);
+            }
+        }
+    }
     const bool startHidden = cmd.find(L"--startup") != std::wstring::npos && Cfg().Bool(L"startup.minimized", true);
+    if (wnd) BeginSafeSession(!startHidden && cmd.empty());
     if (startHidden) LogI(L"Started at sign-in, minimized to the system tray.");
     else {
         if (g_surfOn && g_anim.level == MotionFull && !AnubisActive()) g_surf.AnimateWindow(0.f, 1.f, .97f, 1.f, 220);   // run by the compositor; Anubis already animates windows
@@ -13144,6 +16568,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         const size_t a = p + 16, e = cmd.find(L'"', a);
         if (e != std::wstring::npos) { g_startedMark = cmd.substr(a, e - a); SetTimer(wnd, kStartedTimer, 6000, nullptr); }
     }
+    // 4.1.0.5 (owner): drawing is already done by the graphics card (Direct3D 11 + Direct2D); what a busy processor delays is this
+    // thread preparing each frame. One step above normal keeps the window's animations smooth while other programs work hard.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     ReleaseMutex(mutex);

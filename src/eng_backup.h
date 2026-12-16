@@ -11,6 +11,7 @@
 //       5. Automatic rollback in reverse order if any step fails, plus restore report.
 #pragma once
 #include "acbackup.h"
+#include "redact.h"
 #include "settings.h"
 #include "eng_ugbundle.h"
 #include <atomic>
@@ -149,7 +150,7 @@ inline bool AcbSanitizeSetting(const std::string& key, JVal& val) {
         {"mini.x", -100000, 100000}, {"mini.y", -100000, 100000},
         {"appearance.material", 0, 3}, {"appearance.onBattery", 0, 2},
         {"appearance.tint", 35, 95}, {"appearance.blur", 0, 2},
-        {"appearance.glow", 0, 2}, {"appearance.motion", 0, 2},
+        {"appearance.glow", 0, 3}, {"appearance.dim", 0, 80}, {"appearance.motion", 0, 2},
         {"appearance.bgOpacity", 0, 100}, {"appearance.bgBlur", 0, 30},
         {"candy.bgOpacity", 0, 100}, {"candy.bgBlur", 0, 30}, {"sidebar.netPeriod", 0, 3},
         {"wallpaper.intervalMin", 1, 1440},
@@ -373,7 +374,7 @@ inline const std::vector<AcbCategoryProvider>& AcbProviders() {
         {"apps", AcbSupport::NotIncluded, "The application list is written by the UniGetUI bundle export (Application migration), not by this backup. A bundle names packages to reinstall; it is not an offline copy of installers.", {}},
         {"iconpacks", AcbSupport::NotIncluded, "Icon packs are large third-party files and are not backed up. Only the selected icon theme is in the settings.", {}},
         {"themes", AcbSupport::NotIncluded, "Windows themes are system files; applying one is a system change that a generic restore does not do. The theme choice is in the settings.", {}},
-        {"windhawk", AcbSupport::NotIncluded, "Windhawk configuration and mod records are not backed up yet (reserved until WH-9).", {}},
+        {"windhawk", AcbSupport::NotIncluded, "Ptah configuration and mod records are not backed up yet (reserved until WH-9).", {}},
         {"tweaks", AcbSupport::NotIncluded, "Tweak records need a mapped, verified registry snapshot, which is not collected yet (2.7 A2). AnkhCore's own tweaks can still be undone from the journal.", {}},
         {"appdata", AcbSupport::NotIncluded, "Other applications' data needs a per-application data map, which does not exist yet (Q5). Nothing of other applications is backed up.", {}},
     };
@@ -436,20 +437,31 @@ inline bool AcbCreateBackup(const AcbRoots& roots, const std::wstring& archivePa
     std::vector<uint8_t> zipBytes;
     if (!AcbBuild(in, zipBytes, err)) return false;
     EnsureDir(DirOf(archivePath));
-    if (!WriteAtomic(archivePath, zipBytes.data(), zipBytes.size())) {
+    GUID id{};
+    wchar_t suffix[40]{};
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, suffix, 40)) {
+        err = L"Could not allocate a temporary backup filename.";
+        return false;
+    }
+    const std::wstring staged = archivePath + L"." + suffix + L".tmp";
+    if (!WriteAllFlushed(staged, zipBytes.data(), zipBytes.size())) {
         err = L"The backup file could not be written.";
         return false;
     }
+    std::vector<uint8_t>().swap(zipBytes);
     std::vector<uint8_t> diskBytes;
-    if (!ReadAll(archivePath, diskBytes)) {
+    if (!ReadAll(staged, diskBytes)) {
+        DeleteFileW(staged.c_str());
         err = L"The written backup file could not be read back for verification.";
         return false;
     }
-    outVerified = AcbVerify(diskBytes.data(), diskBytes.size());
-    if (!outVerified.ok) {
-        err = outVerified.error;
+    AcbCheck verified = AcbVerify(diskBytes.data(), diskBytes.size());
+    if (!verified.ok || !MoveFileExW(staged.c_str(), archivePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(staged.c_str());
+        err = verified.ok ? L"The verified backup could not replace the destination file." : verified.error;
         return false;
     }
+    outVerified = std::move(verified);
     return true;
 }
 
@@ -2123,6 +2135,11 @@ inline bool AcbExportSupportBundle(const AcbRoots& roots, const std::wstring& ou
     std::set<std::string> have;   // archive names already in the bundle: ZipList refuses two entries with one name, which used to fail the whole export
     auto addBytes = [&](const std::string& arcName, std::vector<uint8_t> bytes) {
         if (!have.insert(arcName).second) return;
+        {   // everything in the bundle is text that leaves this PC: no secrets, user name or personal paths
+            static const RedactIdentity identity = CurrentIdentity();
+            const std::string clean = RedactText(std::string(bytes.begin(), bytes.end()), identity);
+            bytes.assign(clean.begin(), clean.end());
+        }
         ZipItem z;
         z.name = arcName;
         z.data = std::move(bytes);

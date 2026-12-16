@@ -50,15 +50,15 @@ constexpr wchar_t kSensorsProduct[] = L"AnkhCore Sensors";   // shown to people;
 constexpr wchar_t kAnubisProduct[] = L"AnkhCore Anubis";     // shown to people; the Windhawk mod id stays anubis-windows-animations
 // The main window title. It MUST start with the brand: the setup finds and closes a running copy by that prefix (setup.cpp, wcsncmp(title, L"AnkhCore", 8)).
 inline std::wstring MainWindowTitle(bool testBuild) { return testBuild ? std::wstring(kProductFull) + L" (test build)" : std::wstring(kProductFull); }
-constexpr wchar_t kVersion[] = L"4.0.2.0";              // numeric: what the setup compares (the fourth part is the build)
+constexpr wchar_t kVersion[] = L"4.6.7.5";              // numeric: what the setup compares (the fourth part is the build)
 #ifdef ANKH_BETA_BUILD
 constexpr bool kIsBetaBuild = true;
 constexpr int kBetaTrialDays = 0;   // 3.0.4: still a Beta, but with NO trial period (0 = no expiry; the code below keeps the old 30-day logic for tests)
-constexpr wchar_t kVersionLabel[] = L"4.0.2.0 Beta";
+constexpr wchar_t kVersionLabel[] = L"4.6.7.5 Beta";
 #else
 constexpr bool kIsBetaBuild = false;
 constexpr int kBetaTrialDays = 0;
-constexpr wchar_t kVersionLabel[] = L"4.0.2.0";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
+constexpr wchar_t kVersionLabel[] = L"4.6.7.5";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
 #endif
 // Fan control stays off until the exit handover (P11) and the thermal-override thresholds (P12) are decided
 // and tested on hardware with the owner's approval (D30). Off = monitoring only: no page offers a control and the
@@ -71,9 +71,11 @@ constexpr wchar_t kThemeName[] = L"As3aD";
 constexpr wchar_t kRunOnceValue[] = L"AnkhCoreTheme";
 constexpr wchar_t kTaskName[] = L"\\AnkhCore\\Launch";
 struct LinkDef { const wchar_t* text; const wchar_t* url; };
-constexpr LinkDef kLinks[3] = {{L"Facebook Page", L"https://www.facebook.com/AnkhCore.Pts"},
+constexpr LinkDef kLinks[4] = {{L"Facebook Page", L"https://www.facebook.com/AnkhCore.Pts"},
                                {L"Developer", L"https://www.facebook.com/As3aD.Elba7ary"},
-                               {L"WhatsApp", L"https://wa.me/as3ad"}};
+                               {L"WhatsApp", L"https://wa.me/as3ad"},
+                               // 4.1.0.7 (owner): public YouTube playlist of AnkhCore tutorials on the owner's channel
+                               {L"YouTube Tutorials", L"https://www.youtube.com/playlist?list=PLfkyrthbTdjI"}};
 constexpr LinkDef kGitHubLink = {L"GitHub", L"https://github.com/ankhcore/AnkhCore"};
 // 2.12 (owner): donation and support links, shown on the About page only
 constexpr LinkDef kSupportLinks[2] = {{L"Support on Patreon", L"https://www.patreon.com/As3aDelbahary"},
@@ -88,6 +90,18 @@ inline std::wstring Lower(std::wstring s) { for (auto& c : s) c = static_cast<wc
 inline std::wstring Slashes(std::wstring s) { for (auto& c : s) if (c == L'/') c = L'\\'; return s; }
 inline std::wstring DirOf(const std::wstring& p) { const size_t i = p.find_last_of(L'\\'); return i == std::wstring::npos ? p : p.substr(0, i); }
 inline std::wstring NameOf(const std::wstring& p) { const size_t i = p.find_last_of(L'\\'); return i == std::wstring::npos ? p : p.substr(i + 1); }
+// Any of AnkhCore's own processes (the window, its elevated copy, the sensor helper).
+inline bool IsAnkhPid(DWORD pid) {
+    if (pid == GetCurrentProcessId()) return true;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    wchar_t b[MAX_PATH * 2]{}; DWORD n = static_cast<DWORD>(std::size(b));
+    const bool ok = QueryFullProcessImageNameW(h, 0, b, &n) != FALSE;
+    CloseHandle(h);
+    if (!ok) return false;
+    const std::wstring name = Lower(NameOf(b));
+    return name.rfind(L"ankhcore", 0) == 0 || name.rfind(L"ankhsensors", 0) == 0;
+}
 inline std::wstring Utf8ToW(const std::string& s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -564,7 +578,7 @@ inline bool SmartctlArgsAreReadOnly(const std::wstring& args) {
 // Runs a console tool hidden and streams its output line by line (UTF-16
 // output such as sfc's and OEM code page output such as DISM's).
 inline DWORD RunCapture(const std::wstring& exe, const std::wstring& args, const std::function<void(const std::wstring&)>& onLine,
-                        DWORD timeoutMs = INFINITE) {
+                        DWORD timeoutMs = INFINITE, bool containTool = false) {
     if (kTestBuild) {
         // read-only queries the UI needs to show real state; everything else is refused
         const std::wstring n = Lower(NameOf(exe)), a = Lower(args);
@@ -586,10 +600,27 @@ inline DWORD RunCapture(const std::wstring& exe, const std::wstring& args, const
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = nullptr;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    // For fixed diagnostic commands, bind the process to a one-process job before its first instruction.
+    struct JobHandle46 { HANDLE h=nullptr; ~JobHandle46(){if(h) CloseHandle(h);} } job;
+    if (containTool) {
+        job.h=CreateJobObjectW(nullptr,nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.BasicLimitInformation.ActiveProcessLimit=1;
+        limits.ProcessMemoryLimit=128ull*1024*1024;
+        if(!job.h || !SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&limits,sizeof(limits))) {
+            CloseHandle(rd); CloseHandle(wr); return static_cast<DWORD>(-1);
+        }
+    }
+    if (!CreateProcessW(containTool?exe.c_str():nullptr, cmd.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | (containTool?CREATE_SUSPENDED:0), nullptr, nullptr, &si, &pi)) {
         CloseHandle(rd); CloseHandle(wr); return static_cast<DWORD>(-1);
     }
     CloseHandle(wr);
+    if(containTool && (!AssignProcessToJobObject(job.h,pi.hProcess) || ResumeThread(pi.hThread)==DWORD(-1))) {
+        TerminateProcess(pi.hProcess,1); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(rd);
+        return static_cast<DWORD>(-1);
+    }
     std::string raw; std::wstring line;
     int utf16 = -1;
     auto flush = [&](bool all) {
@@ -1131,14 +1162,26 @@ inline BetaTrialStatus CheckAndTouchBetaTrial(bool recordInstallIfMissing = true
 
 inline std::wstring FormatBetaVersionLabel(int daysRemaining, bool shortForm = false) {
     const int d = (daysRemaining < 0) ? 0 : daysRemaining;
-    if (shortForm) return L"4.0.2.0 Beta \x00B7 " + std::to_wstring(d) + L"d left";
-    return L"4.0.2.0 Beta (" + std::to_wstring(d) + L" / 30 days left)";
+    if (shortForm) return std::wstring(kVersion) + L" Beta \x00B7 " + std::to_wstring(d) + L"d left";
+    return std::wstring(kVersion) + L" Beta (" + std::to_wstring(d) + L" / 30 days left)";
 }
 
 inline std::wstring CurrentBetaVersionLabel(bool shortForm = false) {
     if (!kIsBetaBuild || kBetaTrialDays <= 0) return kVersionLabel;
     const BetaTrialStatus st = CheckAndTouchBetaTrial(false);
     return FormatBetaVersionLabel(st.daysRemaining, shortForm);
+}
+
+// Windows answers QUNS_BUSY even while only the desktop (or a see-through overlay) is showing, so BUSY counts only when
+// the window in front really covers its whole screen.
+inline bool BusyIsRealFullScreen() {
+    const HWND f = GetForegroundWindow();
+    if (!f || (GetWindowLongPtrW(f, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) || IsZoomed(f)) return false;
+    wchar_t cls[64]{}; GetClassNameW(f, cls, 64);
+    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd")) return false;
+    RECT wr{}; MONITORINFO mi{sizeof(mi)};
+    return GetWindowRect(f, &wr) && GetMonitorInfoW(MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST), &mi) &&
+           wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top && wr.right >= mi.rcMonitor.right && wr.bottom >= mi.rcMonitor.bottom;
 }
 
 }  // namespace ak

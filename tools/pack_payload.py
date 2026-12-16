@@ -27,10 +27,17 @@ def main():
     ap.add_argument('--app', required=True)
     ap.add_argument('--inputs', required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--theme-root', default=os.path.dirname(REPO), help='folder holding the themes, apps and Fan control inputs')
     a = ap.parse_args()
     man = json.load(open(os.path.join(REPO, 'installer', 'payload.json'), encoding='utf-8'))
     allowed = set(man['allowed_status'])
     files = []
+    # Development builds use the compiled registry. The release gate additionally
+    # requires this detached signature, produced separately by the owner.
+    signature = 'src/anubis_knowledge/capabilities.json.sig'
+    if os.path.isfile(os.path.join(REPO, signature)):
+        man['entries'].append(dict(path='APP/Anubis/capabilities.json.sig',
+                                   status='ship', **{'from': 'repo:' + signature}))
     for e in man['entries']:
         p, src, status = e['path'], e['from'], e['status']
         if status not in allowed:
@@ -39,7 +46,7 @@ def main():
             fail(f'{p}: not a core payload path')
         kind, _, name = src.partition(':')
         sux_root = os.path.join(os.path.dirname(os.path.abspath(a.inputs)), 'SUX')
-        theme_root = os.path.dirname(REPO)
+        theme_root = a.theme_root
         path = {'build': a.app, 'repo': os.path.join(REPO, name), 'inputs': os.path.join(a.inputs, name), 'sux': os.path.join(sux_root, name), 'common': os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.inputs))), name), 'theme': os.path.join(theme_root, name), 'apps': os.path.join(theme_root, 'apps', name), 'fancontrol': os.path.join(theme_root, 'Fan control', name)}.get(kind)
         if not path or not os.path.isfile(path):
             fail(f'{p}: input not found ({src} -> {path})')

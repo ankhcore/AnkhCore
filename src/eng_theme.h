@@ -108,6 +108,7 @@ inline std::wstring Bib3StyleDir() { return WinDir() + L"\\Resources\\Themes\\BI
 inline std::wstring CursorDir() { return WinDir() + L"\\Cursors\\Ankhcore Prismatic"; }
 inline std::wstring CursorLegacyDir() { return WinDir() + L"\\Cursors\\DIM v3.2 - Prismatic [PREMIUM]"; }
 inline std::wstring WallDir() { return WinDir() + L"\\Web\\Wallpaper\\Anubis"; }
+inline std::wstring FirstAnubisWall() { const auto f = ListDir(WallDir(), false, L"*.jpg"); return f.empty() ? std::wstring() : WallDir() + L"\\" + f[0]; }
 // 2.8: the Windows assets (cursor schemes, Anubis wallpapers, Windows themes) ship WITH the setup package (WindowsAssets\\) and are verified against COMPONENTS.sha256;
 // the setup sets this to the verified folder. Before 2.8 they were read from D:\\Ankhcore\\windows, which exists on the developer PC only.
 inline std::wstring& PackageAssetsRoot() { static std::wstring r; return r; }
@@ -1080,8 +1081,8 @@ inline bool ApplyThemeSilent(bool requirePatch, std::wstring& msg, SilentApplyDi
         msg = L"Referenced cursor folder missing: " + CursorDir() + L". Use Check & repair.";
         return false;
     }
-    if (!FileExists(WallDir() + L"\\Anubis  (1).jpg")) {
-        msg = L"Referenced Anubis wallpaper missing: " + WallDir() + L"\\Anubis  (1).jpg. Use Check & repair.";
+    if (FirstAnubisWall().empty()) {
+        msg = L"No Anubis wallpaper found in " + WallDir() + L". Use Check & repair.";
         return false;
     }
 
@@ -1138,7 +1139,7 @@ inline bool ApplyThemeSilent(bool requirePatch, std::wstring& msg, SilentApplyDi
 
     // Step 5: Ensure Anubis wallpaper & Prismatic cursors from As3aD.theme are active in the current session.
     if (applied && !kTestBuild) {
-        const std::wstring first = WallDir() + L"\\Anubis  (1).jpg";
+        const std::wstring first = FirstAnubisWall();
         if (FileExists(first)) {
             if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<wchar_t*>(first.c_str()), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) {
                 d.outcome = ThemeApplyOutcome::AppliedWithSecondaryWarning;
@@ -1259,7 +1260,7 @@ inline ThemeCheck CheckTheme() {
     c.discoveredThemesCount = static_cast<int>(disc.size());
     add(L"Windows Themes collection (" + std::to_wstring(c.discoveredThemesCount) + L" themes)", !disc.empty());
     add(L"Ankhcore Prismatic cursors", DirExists(CursorDir()));
-    add(L"Anubis wallpapers", DirExists(WallDir()) && FileExists(WallDir() + L"\\Anubis  (1).jpg"));
+    add(L"Anubis wallpapers", !FirstAnubisWall().empty());
     c.suxStatus = QuerySuxFullStatus(SuxDir());
     add(L"Theme patch files", c.suxStatus.filesVerified);
     add(L"Theme patch configured (LogonUI + DefaultColors)", c.suxStatus.configurationMatches);
@@ -1310,11 +1311,14 @@ inline int ThemeLogonHelper(int attempt) {
     for (int i = 0; i < 60 && !FindWindowW(L"Shell_TrayWnd", nullptr); ++i) Sleep(500);
     Sleep(2500);
     std::wstring msg;
+    auto report = [](const std::string& s) { EnsureDir(DataDir()); WriteAll(DataDir() + L"\\theme-apply-result.txt", reinterpret_cast<const uint8_t*>(s.data()), s.size()); };   // 4.1.0.5: AnkhCore tells the person
     if (ApplyThemeSilent(true, msg)) {
+        report("ok");
         LogOk(L"Theme applied at sign-in.");
         SetWallSlideshow();   // the theme leaves one fixed picture: the Anubis slideshow goes back on after it
         return 0;
     }
+    report((attempt < 3 ? "retry\n" : "fail\n") + WToUtf8(msg));
     if (attempt < 3) { ScheduleThemeReapply(HKEY_CURRENT_USER, attempt + 1); LogW(L"Theme not applied yet (" + msg + L"); will retry at next sign-in."); }
     return 1;
 }
@@ -1408,6 +1412,16 @@ struct Wallpaper {
 };
 inline bool WallpaperActive() {
     Wallpaper wp;
+    // While a slideshow runs Windows reports its own transcoded copy as the picture, so ask for the slideshow's folder.
+    if (wp.w && RegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers", L"BackgroundType", 0) == 2) {
+        IShellItemArray* arr = nullptr; IShellItem* item = nullptr; PWSTR path = nullptr; bool ours = false;
+        if (SUCCEEDED(wp.w->GetSlideshow(&arr)) && arr && SUCCEEDED(arr->GetItemAt(0, &item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+            ours = Lower(path).find(Lower(WallDir())) != std::wstring::npos;
+        if (path) CoTaskMemFree(path);
+        if (item) item->Release();
+        if (arr) arr->Release();
+        if (ours) return true;
+    }
     return Lower(wp.Current()).find(Lower(WallDir())) != std::wstring::npos ||
            Lower(RegStr(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper")).find(L"\\anubis\\") != std::wstring::npos;
 }

@@ -13,12 +13,24 @@ ALLOWED = {
     'res/brand_logo.png': 'official AnkhCore logo (transparent), copy of D:/Ankh core/Ankhcore Desigen/logo.png (ship, owner 2026-11-14; replaces brand_logo.jpg)',
     'res/brand_background.png': 'Main Window and Candy background, sharp original supplied 2026-11-16, see docs/ASSETS.md (ship, D44: owner accepts the trademark risk)',
     'res/bglogo.png': 'first picture of the installer opening (ship, owner 2026-11-28; see the trademark note in docs/ASSETS.md)',
+    'res/anubis_name.png': 'the name Anubis in hieroglyphs, from the picture the owner sent (ship, owner 2026-12-14; source licence not given)',
     'res/intro.png': 'second picture of the installer opening (ship, owner 2026-11-28)',
+    'res/frost_frame.png': 'winter frost frame made from the picture the owner sent (ship, owner 2026-12-10; source licence not given)',
     'app.manifest': 'own file',
     'setup.manifest': 'own file',
     'payload.bin': 'core payload, gated by tools/pack_payload.py',
 }
 
+
+# 4.1.0.4: the browser toolkit (owner's own code; WA-JS under Apache 2.0, see installer/THIRD-PARTY-NOTICES.txt)
+for _f in ('ankh-bg.jpg', 'background.js', 'offscreen.html', 'offscreen.js', 'blur.css', 'config.js', 'content.js', 'dark.js', 'fb.js', 'glow.js', 'manifest.json', 'page.js', 'popup-links.js', 'popup.html', 'theme.js', 'wa-panel.js', 'wa-theme.js'):
+    ALLOWED['webext/' + _f] = 'AnkhCore browser toolkit (ship, owner 2026-12-09)'
+for _f in ('LICENSE', 'wppconnect-wa.js', 'wppconnect-wa.js.LICENSE.txt'):
+    ALLOWED['webext/vendor/' + _f] = '@wppconnect/wa-js, Apache 2.0 (ship with notice, owner 2026-12-09)'
+for _f in ('toolkit-content.js', 'toolkit-shared.js', 'toolkit-ui.js', 'toolkit-worker.js', 'toolkit.css', 'toolkit.html'):
+    ALLOWED['webext/' + _f] = 'AnkhCore browser toolkit 0.8 (first-party code)'
+for _f in ('icons/thoth16.png', 'icons/thoth32.png', 'icons/thoth48.png', 'icons/thoth128.png'):
+    ALLOWED['webext/' + _f] = 'Thoth icon made from the picture the owner sent (ship, owner 2026-12-14; source licence not given)'
 
 def main():
     bad = []

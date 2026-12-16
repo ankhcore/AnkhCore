@@ -57,6 +57,11 @@ struct Readings {
     SYSTEMTIME stamp{};            // local time of that write
     std::wstring time;
     double cpuTemp = -1, cpuLoad = -1, cpuClock = -1, cpuPower = -1;
+    std::wstring cpuGuard;         // CPU heat guard state from the helper: on, off or unsupported
+    double cpuGuardCap = 0;        // MHz cap the guard holds right now (0 = none)
+    int cpuGuardSeq = 0;           // bumped by the helper on every real cap/turbo change (or restore) — a new value means a new event, not the same one re-read
+    std::wstring cpuGuardReason;   // hot | cooled | floor_turbo_off | restored, for the LAST event (cpuGuardSeq)
+    int cpuGuardEventTemp = 0;     // the temperature (C) at that last event, 0 for "restored"
     std::wstring gpuName;
     double gpuTemp = -1, gpuHotspot = -1, gpuLoad = -1, gpuClock = -1, gpuPower = -1, gpuVramUsed = -1, gpuVramLoad = -1;
     double ramLoad = -1;
@@ -154,6 +159,11 @@ inline Readings ParseReadings(const std::string& utf8) {
         else if (k == L"MODEL") r.model = v;
         else if (k == L"NBFC_MATCH") r.nbfcMatch = v;
         else if (k == L"ECFAN.STATE") r.ecState = v;
+        else if (k == L"CPUGUARD") r.cpuGuard = v;
+        else if (k == L"CPUGUARD.CAP") r.cpuGuardCap = std::max(0.0, ToNum(v));
+        else if (k == L"CPUGUARD.SEQ") r.cpuGuardSeq = _wtoi(v.c_str());
+        else if (k == L"CPUGUARD.REASON") r.cpuGuardReason = v;
+        else if (k == L"CPUGUARD.EVENTTEMP") r.cpuGuardEventTemp = _wtoi(v.c_str());
         else if (StartsWith(k, L"FAN.")) {
             const auto parts = Split(k, L'.');
             if (parts.size() == 3) {
@@ -198,8 +208,10 @@ struct SensorHub {
     bool HelperInstalled() { return FileExists(SensorsExe()); }
     bool HelperRunning() { return ProcessRunning(L"AnkhSensors.exe"); }
 
+    std::atomic<bool> helperWanted{false};
     void StartHelper() {
         if (kTestBuild) { TestRefused(L"start the sensor helper (the installed AnkhCore owns it)"); return; }
+        helperWanted = true;
         if (!HelperInstalled() || HelperRunning()) return;
         EnsureDir(SensorsDataDir());
         STARTUPINFOW si{sizeof(si)}; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
@@ -215,6 +227,7 @@ struct SensorHub {
     void StopHelper() {
         if (kTestBuild) { TestRefused(L"stop the sensor helper"); return; }
         manual = false;
+        helperWanted = false;
         WriteCommand("quit");
         for (int i = 0; i < 40 && HelperRunning(); ++i) Sleep(100);
         if (HelperRunning()) { LogW(L"The sensor helper did not stop by itself; ending it."); KillProcess(L"AnkhSensors.exe", 0); }
@@ -271,6 +284,25 @@ struct SensorHub {
     // Manual control is a lease: renewed every 3 s while AnkhCore runs; the helper returns
     // to automatic by itself if renewals stop for 10 s (crash, hang, logoff).
     void RenewLease() { EnterCriticalSection(&cmdCs); if (manual && GetTickCount() - lastWrite >= 3000) WriteCommand(lastCmd); LeaveCriticalSection(&cmdCs); }
+    // CPU heat guard: a lease like the manual fan command. AnkhCore renews "limit N" every 3 s while it is on; the helper (elevated) moves the CPU frequency cap.
+    bool guardOn_ = false; int guardLimit_ = 85; DWORD guardWrite_ = 0;
+    void SetHeatGuard(bool on, int limitC) {
+        if (kTestBuild) { TestRefused(L"CPU heat guard (it changes the power plan)"); return; }
+        EnterCriticalSection(&cmdCs);
+        guardLimit_ = std::clamp(limitC, 70, 90);
+        const bool was = guardOn_; guardOn_ = on; guardWrite_ = 0;
+        LeaveCriticalSection(&cmdCs);
+        if (was && !on) WriteGuardFile("off");
+        else if (on) { RenewGuard(); LogI(L"CPU heat guard requested: limit " + std::to_wstring(guardLimit_) + L" C."); }
+    }
+    void WriteGuardFile(const std::string& t) { EnsureDir(SensorsDataDir()); WriteAll(SensorsDataDir() + L"\\cpuguard.txt", reinterpret_cast<const uint8_t*>(t.data()), t.size()); }
+    void RenewGuard() {
+        EnterCriticalSection(&cmdCs);
+        const bool on = guardOn_; const int lim = guardLimit_; const bool due = on && (guardWrite_ == 0 || GetTickCount() - guardWrite_ >= 3000);
+        if (due) guardWrite_ = GetTickCount();
+        LeaveCriticalSection(&cmdCs);
+        if (due) WriteGuardFile("limit " + std::to_string(lim));
+    }
     void SetFanAuto() { if (kTestBuild) { TestRefused(L"fan command 'auto' (fan control is not tested in this build)"); return; } manual = false; WriteCommand("auto"); LogI(L"Fans: automatic requested (the result is shown from the helper's read-back)."); }
     void SetFanAutoFor(int fanIndex) {
         if (fanIndex < 0) { SetFanAuto(); return; }
@@ -308,7 +340,10 @@ struct SensorHub {
         StartHelper();
         thread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
             auto* h = static_cast<SensorHub*>(p);
-            while (h->run) { h->Poll(); Sleep(1000); }
+            for (int tick = 1, retries = 0; h->run; ++tick) {
+                h->Poll(); Sleep(1000);
+                if (tick % 10 == 0 && retries < 12 && h->helperWanted && h->HelperInstalled() && !h->HelperRunning()) { ++retries; h->StartHelper(); }
+            }
             return 0; }, this, 0, nullptr);
     }
     void Stop() { run = false; if (thread) { WaitForSingleObject(thread, 2000); CloseHandle(thread); thread = nullptr; } }

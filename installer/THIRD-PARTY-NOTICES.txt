@@ -1,55 +1,111 @@
-AnkhCore 2.5 - third-party notices
-==================================
+AnkhCore - third-party notices
+==============================
 
-AnkhCore is developed by As3aD. The hardware-monitoring helper (Sensors\AnkhSensors.exe) is built on
-this PC from its source (Sensors\AnkhSensors.cs) and uses the components below, which are distributed
-unmodified. Each remains under its own licence; the source code of each is available at the address given.
+AnkhCore is developed by As3aD. It uses the components below. Each remains under its own licence. The full licence texts are in the
+LICENSES folder next to this file (MPL-2.0, Apache-2.0, MIT, GPL-2.0, GPL-3.0, LGPL-2.1). Where a component is covered by a licence that
+requires source code to be available, the address of the source is given; the AnkhCore owner will also provide it on request.
+Components marked "unmodified" are redistributed exactly as released.
 
-LibreHardwareMonitorLib 0.9.6
+--- Sensors and hardware (installed in the Sensors folder) ---
+
+LibreHardwareMonitorLib 0.9.6 (unmodified)
   Copyright (c) LibreHardwareMonitor contributors
-  Licence: Mozilla Public License 2.0 (MPL-2.0) - https://mozilla.org/MPL/2.0/
+  Licence: Mozilla Public License 2.0 (LICENSES\MPL-2.0.txt)
   Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
 
-HidSharp 2.6.4
+HidSharp 2.6.4 (unmodified)
   Copyright (c) 2010-2025 James F. Bellinger
-  Licence: Apache License 2.0 - https://www.apache.org/licenses/LICENSE-2.0
+  Licence: Apache License 2.0 (LICENSES\Apache-2.0.txt)
   Source: http://software.seekye.com/hidsharp
 
-BlackSharp.Core 1.0.7, DiskInfoToolkit 1.1.2, RAMSPDToolkit-NDD 1.4.2
+BlackSharp.Core 1.0.7, DiskInfoToolkit 1.1.2, RAMSPDToolkit-NDD 1.4.2 (unmodified)
   Copyright (c) Florian K. (Blacktempel)
-  Licence: see each repository [to be confirmed before a public release]
+  Licence: Mozilla Public License 2.0 (LICENSES\MPL-2.0.txt), as declared by each repository
   Source: https://github.com/Blacktempel/BlackSharp
           https://github.com/Blacktempel/DiskInfoToolkit
           https://github.com/Blacktempel/RAMSPDToolkit
 
-System.Buffers, System.Memory, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe
+System.Buffers, System.Memory, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe (unmodified)
   Copyright (c) .NET Foundation and Contributors / Microsoft Corporation
-  Licence: MIT License - https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+  Licence: MIT License (LICENSES\MIT-dotnet.txt)
   Source: https://github.com/dotnet/runtime
 
-PawnIO 2.2 (Sensors\PawnIO_setup.exe; installs a signed driver used to read hardware sensors)
+PawnIO 2.2 (Sensors\PawnIO_setup.exe; installs a signed driver used to read hardware sensors) (unmodified)
   Copyright (c) namazso
-  Licence: see the PawnIO project [to be confirmed before a public release]
+  Licence: GNU General Public License v2 or later, with the exception for independent modules published by the author (LICENSES\GPL-2.0.txt;
+  the exception is in the PawnIO repository README)
   Source: https://github.com/namazso/PawnIO
+  AnkhCore does not modify PawnIO. It starts the PawnIO installer only when the driver is missing and the person agrees.
 
-smartmontools (smartctl.exe; optional component Tools\smartctl.exe, run as a separate program, never linked into AnkhCore)
-  Copyright (c) Bruce Allen, Christian Franke and the smartmontools contributors
-  Licence: GNU General Public License, version 2 (COPYING.smartmontools ships beside the program)
-  Source: https://www.smartmontools.org/ and https://github.com/smartmontools/smartmontools
-  The matching source of the shipped smartctl.exe is available from the AnkhCore owner on request.
-  STATUS (2026-11-15): no smartctl.exe is bundled yet. The owner has not approved or supplied an official 64-bit release, so this notice applies
-  only once the optional component is packaged. [To be confirmed before it is packaged: exact version, publisher signature, source archive for GPL-2.0 section 3.]
-
-SecureUxTheme (SecureUxTheme\ThemeDll.dll, SecureUxTheme.signed.dll, ThemeTool.exe; signed in-memory custom theme loader)
-  Copyright (c) namazso
-  Licence: GNU Lesser General Public License v2.1 (LGPL-2.1) - https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
-  Source: https://github.com/namazso/SecureUxTheme
-
-PawnIO.Modules 0.2.12 - LpcThinkpadEC.bin and DellSMM.bin (Sensors\PawnIO\; signed modules loaded into the PawnIO driver to read the fan speed of ThinkPad and Dell notebooks, read-only)
+PawnIO.Modules 0.2.12, and the modules embedded in LibreHardwareMonitorLib (unmodified; Sensors\PawnIO\LpcThinkpadEC.bin, DellSMM.bin, LpcACPIEC.bin)
   Copyright: namazso and contributors
-  Licence: GNU Lesser General Public License v2.1 (LGPL-2.1); the licence text is shipped as Sensors\PawnIO\COPYING.PawnIO.Modules.txt
-  The modules are shipped UNMODIFIED, exactly as released (SHA-256 checked by AnkhCore before loading).
+  Licence: GNU Lesser General Public License v2.1 (LICENSES\LGPL-2.1.txt; also Sensors\PawnIO\COPYING.PawnIO.Modules.txt)
   Source: https://github.com/namazso/PawnIO.Modules
 
-Fonts and icons in the AnkhCore interface (Segoe UI, Segoe MDL2 Assets / Segoe Fluent Icons) are part of
-Windows and are not distributed with AnkhCore.
+smartmontools (smartctl.exe; optional component Tools\smartctl.exe, a separate program, never linked into AnkhCore)
+  Copyright (c) Bruce Allen, Christian Franke and the smartmontools contributors
+  Licence: GNU General Public License v2 (LICENSES\GPL-2.0.txt; COPYING.smartmontools ships beside the program)
+  Source: https://www.smartmontools.org/ and https://github.com/smartmontools/smartmontools
+  The matching source of the shipped smartctl.exe is available from the AnkhCore owner on request.
+
+--- Windows customization ---
+
+SecureUxTheme (SecureUxTheme\ThemeDll.dll, SecureUxTheme.signed.dll, ThemeTool.exe) (unmodified)
+  Copyright (c) namazso
+  Licence: GNU Lesser General Public License v2.1 (LICENSES\LGPL-2.1.txt)
+  Source: https://github.com/namazso/SecureUxTheme
+  The libraries are separate files: they can be replaced by another build of the same project.
+
+Windhawk (installed by AnkhCore Setup from the installer shipped beside it; unmodified)
+  Copyright (c) Ramen Software
+  Licence: GNU General Public License v3 (LICENSES\GPL-3.0.txt)
+  Source: https://github.com/ramensoftware/windhawk  and  https://windhawk.net
+
+Windhawk mods (Windhawk\Mods64, Mods32 and ModsSource) - each mod keeps its own licence header and author, which are the authoritative notice
+  GPL-3.0 mods (source shipped in ModsSource): file-operation-styler (digART), wintips-osd (DoYouNatureQ), local@wobbly-windows (Wobbly Windows by
+  lalimatyus, a locally changed copy; GPL-3.0-only), lock-screen-clock-styler (ali0zdas; GPL-3.0-only).
+  MIT mods: mouse-trail (MCheng404), winui-context-menu-animation and file-explorer-content-animation (crazyboyybs), dynamic-island-for-windows (Himanshu).
+  No licence line: modernize-folder-picker-dialog and remove-ms-store-open-with (aubymori), win11-accent-border (Guerra24).
+  The other mods carry no licence line; their repository (https://github.com/ramensoftware/windhawk-mods) publishes mods without one under the MIT licence.
+  Mod sources: https://github.com/ramensoftware/windhawk-mods
+
+local@taskbar-dock-animation-plus (3.2.0, replaces taskbar-dock-animation) - Taskbar Dock Animation Plus, by incconutwo (https://github.com/incconutwo),
+  an independently published fork of the official "Taskbar Dock Animation" mod. No licence line in the source and NOT from the official
+  ramensoftware/windhawk-mods repository, so the "no licence line = MIT" note above does not apply to it; its licence is unconfirmed.
+
+Resource Redirect - AnkhCore Edition (Mods\icon-resource-redirect.wh.cpp)
+  Adapted from the upstream Windhawk mod "Resource Redirect"; GNU General Public License v3 (LICENSES\GPL-3.0.txt). It is a modified version: the
+  AnkhCore Edition changes the credit and README text. Its full source is the .wh.cpp file itself.
+
+AnkhCore Anubis - Windows Animations (Windhawk mod, MIT)
+  Copyright (c) As3aD Elbahary. A derivative of "Windows Animations" by ReDrag (MIT licence; LICENSES\MIT-WinUtil.txt is the same standard MIT wording).
+  The upstream author's copyright line is credited in About > Credits; MIT permission notice: see the first paragraph of any MIT text in LICENSES.
+
+PowerToys (optional component PowerToys\PowerToysSetup-*.exe, the official installer, unmodified)
+  Copyright (c) Microsoft Corporation. Licence: MIT. Source: https://github.com/microsoft/PowerToys  (third-party notices: NOTICE.md in the repository)
+
+UniGetUI (portable build under UniGetUI\, used through AnkhCore's private session) (unmodified)
+  Copyright (c) 2025 Marti Climent. Licence: MIT. Its own licence files are in its Licenses folder.
+  Source: https://github.com/Devolutions/UniGetUI (and the original project by Marti Climent)
+
+7-Zip 26.06 (7-Zip\7z.exe and 7-Zip\7z.dll) (unmodified; run as a separate program)
+  Copyright (C) 1999-2026 Igor Pavlov. Licence: GNU LGPL 2.1 or later (LICENSES\LGPL-2.1.txt); parts of 7z.dll are under the
+  BSD 3-clause and BSD 2-clause licences. The full licence information, with those texts, is in 7-Zip\License.txt.
+  Source code: https://www.7-zip.org
+  unRAR licence restriction: the RAR decompression code in 7z.dll was developed using the source code of unRAR (copyright
+  Alexander Roshal). It may not be used to develop a RAR (WinRAR) compatible archiver. AnkhCore only extracts RAR archives.
+
+--- Code and ideas adapted into AnkhCore ---
+
+Tweaks (WT-01) were adapted from two MIT-licensed projects:
+  WinUtil - Copyright (c) 2022 CT Tech Group LLC (LICENSES\MIT-WinUtil.txt) - https://github.com/ChrisTitusTech/winutil
+  Sophia Script for Windows - Copyright (c) 2023 farag2 (LICENSES\MIT-Sophia-Script.txt) - https://github.com/farag2/Sophia-Script-for-Windows
+
+--- Not distributed ---
+
+Fonts and icons in the AnkhCore interface (Segoe UI, Segoe MDL2 Assets / Segoe Fluent Icons) are part of Windows and are not distributed with AnkhCore.
+Icon themes in the optional IconThemes folder keep their authors' notices (see About > Acknowledgements).
+
+
+WA-JS (@wppconnect/wa-js 4.8.6), Apache License 2.0, https://github.com/wppconnect-team/wa-js
+Part of the browser toolkit; its licence is written next to it (web-extension\vendor\LICENSE).

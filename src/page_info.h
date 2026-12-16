@@ -163,7 +163,7 @@ inline const std::vector<AcknowledgementItem>& AcknowledgementsList() {
         {L"Process, tweak and cleanup catalogues", L"System Informer, Process Governor, Sophia Script, WinUtil, BleachBit, Ananicy, ThreadPilot", L"MIT / GPL-3.0 / AGPL-3.0",
          L"The Process Manager, the extra Tweaks and the application-cache cleanup items are AnkhCore's own implementation, designed after the capabilities of these projects. No code of theirs is copied or run.",
          L"https://github.com/winsiderss/systeminformer"},
-        {L"Microsoft PowerToys 0.102.3101", L"Microsoft Corporation and contributors", L"MIT",
+        {L"Microsoft PowerToys 0.102.3290", L"Microsoft Corporation and contributors", L"MIT",
          L"Installed with AnkhCore Setup as a separate program (like Windhawk). AnkhCore switches its utilities on or off from Windows Studio > PowerToys and does not copy any of its code.",
          L"https://github.com/microsoft/PowerToys"},
         {L"Community Themes, Cursors & Icon Packs", L"niivu, Mr GRiM, Dark Knight, Razorsedge & Moonnique", L"Original creator terms",

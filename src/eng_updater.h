@@ -186,6 +186,9 @@ struct UpdProvider {
     std::function<bool(const UpdPackage&, std::wstring& detail)> restoreAppData;
     // Optional: confirms NOW that a verified data backup exists (used by a stand-alone rollback; a caller's claim is not enough).
     std::function<bool(const UpdPackage&, std::wstring& detail)> verifyAppDataBackup;
+    // 4.1.0.7 (owner): closes the program's own processes (tray parts, background helpers) before its update runs, so the
+    // installer can replace its files. Absent = nothing is closed.
+    std::function<std::wstring(const UpdPackage&)> closeApp;
     // Optional detailed form of installedVersion: also says WHY a version could not be confirmed (shown in the update record).
     std::function<bool(const UpdPackage&, std::string& version, std::wstring& why)> readInstalledVersion;
     // 2.8.7: asks the package manager to read its installed list again (UniGetUI keeps one in memory; right after an update it can still be the old one).
@@ -505,12 +508,69 @@ inline UpdProvider UpdMakeUniGetProviderWith(bool uniGetAvailable,
     return pr;
 }
 
+// 4.1.0.7: the folder a program is installed in, from the Windows list of installed programs (matched by its name or id).
+inline std::wstring UpdInstallFolder(const UpdPackage& p) {
+    const std::wstring name = Lower(Utf8ToW(p.name)), id = Lower(Utf8ToW(p.id));
+    if (name.size() < 3 && id.size() < 3) return {};
+    struct Root { HKEY h; REGSAM v; } roots[] = {{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY}, {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}, {HKEY_CURRENT_USER, 0}};
+    for (const Root& r : roots) {
+        HKEY k; if (RegOpenKeyExW(r.h, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0, KEY_READ | r.v, &k) != ERROR_SUCCESS) continue;
+        wchar_t sub[256]; DWORD n = 256; std::wstring found;
+        for (DWORD i = 0; found.empty() && RegEnumKeyExW(k, i, sub, &n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, n = 256) {
+            auto val = [&](const wchar_t* v) { wchar_t b[1024]{}; DWORD sz = sizeof(b); return RegGetValueW(k, sub, v, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, b, &sz) == ERROR_SUCCESS ? std::wstring(b) : std::wstring(); };
+            const std::wstring dn = Lower(val(L"DisplayName")), key = Lower(sub);
+            if (!((name.size() >= 3 && (dn == name || dn.rfind(name, 0) == 0)) || (id.size() >= 3 && key == id))) continue;
+            std::wstring loc = val(L"InstallLocation");
+            if (loc.empty()) {   // the folder of the program's icon file
+                std::wstring icon = val(L"DisplayIcon"); if (!icon.empty() && icon[0] == L'"') icon = icon.substr(1, icon.find(L'"', 1) - 1);
+                const size_t comma = icon.rfind(L','); if (comma != std::wstring::npos && comma > icon.rfind(L'\\')) icon.erase(comma);
+                const size_t sl = icon.rfind(L'\\'); if (sl != std::wstring::npos) loc = icon.substr(0, sl);
+            }
+            while (!loc.empty() && (loc.back() == L'\\' || loc.back() == L'"' || loc.back() == L' ')) loc.pop_back();
+            if (!loc.empty() && loc[0] == L'"') loc.erase(0, 1);
+            found = loc;
+        }
+        RegCloseKey(k);
+        if (!found.empty()) return found;
+    }
+    return {};
+}
+// Closes every process whose program file is inside that folder (never AnkhCore, never Windows' own folder, never a folder
+// as wide as Program Files itself). Returns what was done, for the update's report.
+inline std::wstring UpdCloseAppProcesses(const UpdPackage& p) {
+    std::wstring dir = UpdInstallFolder(p);
+    if (dir.empty()) return L"the program's folder was not found, so nothing was closed";
+    const std::wstring low = Lower(dir) + L"\\";
+    const std::wstring win = Lower(KnownFolder(FOLDERID_Windows)) + L"\\";
+    int depth = 0; for (wchar_t ch : low) if (ch == L'\\') ++depth;
+    const std::wstring pf = Lower(KnownFolder(FOLDERID_ProgramFiles)) + L"\\", pfx = Lower(KnownFolder(FOLDERID_ProgramFilesX86)) + L"\\";
+    if (depth < 2 || low.rfind(win, 0) == 0 || low == pf || low == pfx) return L"the program's folder (" + dir + L") is too wide to close by folder; nothing was closed";
+    wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH);
+    int closed = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return L"the running programs could not be listed";
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (!h) continue;
+        wchar_t img[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
+        if (QueryFullProcessImageNameW(h, 0, img, &sz) && Lower(img).rfind(low, 0) == 0 && _wcsicmp(img, self) != 0) {
+            if (TerminateProcess(h, 1)) { WaitForSingleObject(h, 3000); ++closed; }
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+    return closed ? std::to_wstring(closed) + L" of its process(es) closed in " + dir : L"none of its processes was running (" + dir + L")";
+}
 inline UpdProvider UpdMakeUniGetProvider(const AcbUniGetInstall& ug, DWORD timeoutMs = 15 * 60 * 1000) {
     const std::wstring cli = ug.cliExe;
-    return UpdMakeUniGetProviderWith(ug.found, [cli, timeoutMs](const std::wstring& args, std::vector<std::wstring>& out) -> DWORD {
+    UpdProvider pr = UpdMakeUniGetProviderWith(ug.found, [cli, timeoutMs](const std::wstring& args, std::vector<std::wstring>& out) -> DWORD {
         if (!UpdLiveExecutionAllowed(kTestBuild)) { TestRefused(L"uniget " + args); return kRunLaunchFailed; }
         return RunCapture(cli, args, [&out](const std::wstring& l) { out.push_back(l); }, timeoutMs);
     });
+    if (UpdLiveExecutionAllowed(kTestBuild)) pr.closeApp = [](const UpdPackage& p) { return UpdCloseAppProcesses(p); };
+    return pr;
 }
 
 // ---------------------------------------------------------------- state, lock and history
@@ -1067,6 +1127,7 @@ inline UpdReport UpdRun(UpdContext& ctx, const UpdPackage& pkgIn) {
     // --- execute
     r.Phase(UpdPhase::Updating);
     if (r.Crash(UpdPhase::Updating)) return rep;
+    if (ctx.provider.closeApp) r.Step(L"close the program", true, ctx.provider.closeApp(r.pkg));
     std::vector<std::wstring> out;
     rep.exitCode = ctx.provider.run(UpdBuildUniGetUpdateArgs(r.pkg), out);
     rep.commandRan = true;

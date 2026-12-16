@@ -60,7 +60,22 @@ inline void AreaGraph(Dc dc, const RECT& r, const std::vector<float>& pts, COLOR
                 if (FAILED(s.f->CreatePathGeometry(&g)) || FAILED(g->Open(&sink))) return false;
                 sink->BeginFigure(closed ? D2D1::Point2F(X(i), bot) : D2D1::Point2F(X(i), Y(pts[i])), closed ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
                 if (closed) sink->AddLine(D2D1::Point2F(X(i), Y(pts[i])));
-                for (size_t k = i + 1; k <= e; ++k) sink->AddLine(D2D1::Point2F(X(k), Y(pts[k])));
+                if (e - i >= 2) {
+                    const float yMin = bot - h + 1.f, yMax = bot - 1.f;
+                    for (size_t k = i; k < e; ++k) {
+                        const float x1 = X(k), y1 = Y(pts[k]);
+                        const float x2 = X(k + 1), y2 = Y(pts[k + 1]);
+                        const float x0p = (k > i) ? X(k - 1) : x1, y0p = (k > i) ? Y(pts[k - 1]) : y1;
+                        const float x3p = (k + 2 <= e) ? X(k + 2) : x2, y3p = (k + 2 <= e) ? Y(pts[k + 2]) : y2;
+                        const float c1x = x1 + (x2 - x0p) / 6.f;
+                        const float c1y = std::clamp(y1 + (y2 - y0p) / 6.f, yMin, yMax);
+                        const float c2x = x2 - (x3p - x1) / 6.f;
+                        const float c2y = std::clamp(y2 - (y3p - y1) / 6.f, yMin, yMax);
+                        sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y), D2D1::Point2F(x2, y2)));
+                    }
+                } else {
+                    for (size_t k = i + 1; k <= e; ++k) sink->AddLine(D2D1::Point2F(X(k), Y(pts[k])));
+                }
                 if (closed) sink->AddLine(D2D1::Point2F(X(e), bot));
                 sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN); sink->Close();
                 return true;
@@ -113,6 +128,18 @@ struct BentoCardSpec {
     std::function<void()> onClick;
 };
 
+// 4.1.0.5 (owner): menu icons pop in one after the other when a page opens (like the circles around Scan) and light up under the mouse.
+// Returns the icon box shrunk for this moment of its entrance; keeps frames coming until every icon has landed.
+inline RECT BentoIconPop(Ctx& c, RECT ib, size_t i, float ht, COLORREF tone) {
+    const ULONGLONG now = GetTickCount64();
+    float e = g_pageOpenedAt ? std::clamp((static_cast<float>(now - g_pageOpenedAt) - std::min<size_t>(i, 10) * 55.f) / 340.f, 0.f, 1.f) : 1.f;
+    if (e < 1.f) g_glowPending = true;
+    e = 1.f + 2.6f * std::pow(e - 1.f, 3.f) + 1.6f * std::pow(e - 1.f, 2.f);   // a small overshoot, the same curve as the circles
+    const int cxI = (ib.left + ib.right) / 2, cyI = (ib.top + ib.bottom) / 2, half = (ib.right - ib.left) / 2;
+    const int h = std::max(1, static_cast<int>(half * std::max(0.f, e)));
+    if (ht > .01f && c.dc.d2d()) Halo(c.dc, cxI, cyI, half + c.S(14), tone, .30f * ht);
+    return RECT{cxI - h, cyI - h, cxI + h, cyI + h};
+}
 inline void BentoGrid(Ctx& c, const std::vector<BentoCardSpec>& cards) {
     if (cards.empty()) return;
     bool hasBanner = false;
@@ -164,7 +191,7 @@ inline void BentoGrid(Ctx& c, const std::vector<BentoCardSpec>& cards) {
                 card.drawBanner(c.dc, br);
                 PopClip(c.dc, clipB);
                 if (card.icon) {
-                    RECT ib{br.left + c.S(10), br.top + c.S(10), br.left + c.S(42), br.top + c.S(42)};
+                    RECT ib = BentoIconPop(c, RECT{br.left + c.S(10), br.top + c.S(10), br.left + c.S(42), br.top + c.S(42)}, i, ht, card.iconColor);
                     if (hud && c.dc.d2d()) Halo(c.dc, (ib.left + ib.right) / 2, (ib.top + ib.bottom) / 2, c.S(22), card.iconColor, 0.25f);
                     Round(c.dc, ib, c.S(16), hud ? Mix(col::bg, card.iconColor, 0.16) : col::overlay, Mix(col::border, card.iconColor, hud ? 0.80 : 0.45));
                     Text(c.dc, card.icon, ib, c.u.f.icon, card.iconColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -184,7 +211,7 @@ inline void BentoGrid(Ctx& c, const std::vector<BentoCardSpec>& cards) {
                 Text(c.dc, card.desc, RECT{cx + c.S(18), ty + c.S(26), cx + cw - c.S(18), cy + ch - c.S(38)}, c.u.f.small, col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
             } else {
                 if (card.icon) {
-                    RECT ib{cx + c.S(18), cy + c.S(16), cx + c.S(54), cy + c.S(52)};
+                    RECT ib = BentoIconPop(c, RECT{cx + c.S(18), cy + c.S(16), cx + c.S(54), cy + c.S(52)}, i, ht, card.iconColor);
                     if (hud && c.dc.d2d()) Halo(c.dc, (ib.left + ib.right) / 2, (ib.top + ib.bottom) / 2, c.S(26), card.iconColor, 0.24f);
                     Round(c.dc, ib, c.S(18), hud ? Mix(col::bg, card.iconColor, 0.15) : col::overlay, Mix(col::border, card.iconColor, hud ? 0.80 : 0.45));
                     Text(c.dc, card.icon, ib, c.u.f.iconBig, card.iconColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

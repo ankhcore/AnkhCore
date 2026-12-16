@@ -284,7 +284,7 @@ inline const std::vector<AcbCatSpec>& AcbCategories() {
         {"apps",       "Application list (UniGetUI bundle)",    "reference",      ".ubundle .json",                            "none",    false},
         {"iconpacks",  "Icon packs",                            "", "", "", false},
         {"themes",     "Themes",                                "", "", "", false},
-        {"windhawk",   "Windhawk configuration",                "", "", "", false},                                   // reserved until WH-9
+        {"windhawk",   "Ptah configuration",                "", "", "", false},                                   // reserved until WH-9
         {"tweaks",     "Tweak configuration (mapped values)",   "reference",      ".json",                                     "none",    false},   // 2.6: read for preview/compatibility only, never written back by restore
         {"appdata",    "Application data",                      "", "", "", false},                                   // reserved until a per-app data map exists (Q5); AcbCheckDataPathSafety gates it when enabled
     };

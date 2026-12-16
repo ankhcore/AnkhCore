@@ -70,7 +70,7 @@ inline WhExec WhCliExec(const std::wstring& root = L"") {
         if (!RunWindhawkCliJson(std::wstring(enable ? L"mod enable " : L"mod disable ") + QuoteCliArg(Utf8ToW(id)), doc, err, root, 120000)) return false;
         bool now = false; std::wstring e2;
         if (!WhCliEnabled(id, now, e2, root)) { err = L"changed, but the result could not be read back: " + e2; return false; }
-        if (now != enable) { err = L"Windhawk reports the mod is still " + std::wstring(now ? L"on" : L"off"); return false; }
+        if (now != enable) { err = L"Ptah reports the mod is still " + std::wstring(now ? L"on" : L"off"); return false; }
         return true;
     };
     ex.writeSettings = [root](const std::string& id, const std::vector<std::pair<std::string, JVal>>& changes, std::wstring& err) {
@@ -139,6 +139,17 @@ inline bool WhIsModifiedByAnkhCore(const std::wstring& modId) {
 }
 inline std::wstring WhModifiedNote(const std::wstring& modId) { return WhIsModifiedByAnkhCore(modId) ? std::wstring(L"Modified by As3aD") : std::wstring(); }
 
+// Plumbing the theme and the icon packs depend on to apply at all: never a performance cost by itself, so AnkhCore refuses
+// to turn these off from anywhere (the Dashboard ring, Anubis, the Windhawk page) rather than silently leaving the icon
+// packs or the theme patch half-applied. Turning one back ON is always allowed.
+inline bool WhIsEssentialMod(const std::wstring& modId) {
+    const std::wstring s = Lower(modId);
+    return s.find(L"uxtheme-hook") != std::wstring::npos ||
+           s.find(L"icon-resource-redirect") != std::wstring::npos ||
+           s.find(L"windows-11-file-explorer-styler") != std::wstring::npos ||
+           s.find(L"file-operation-styler") != std::wstring::npos;
+}
+
 inline WhModCategory ClassifyWindhawkModCategory(const std::wstring& modId, const std::wstring& modName = L"") {
     const std::wstring s = Lower(modId + L" " + modName);
     // A. Effects: animations, transitions, wobbly windows, mouse trail, cursor/motion visual effects
@@ -177,6 +188,47 @@ inline WhModCategory ClassifyWindhawkModCategory(const std::wstring& modId, cons
     }
     // E. System & Interface: Alt+Tab, Notification Center, Dynamic Island, Corner Radius, Icon Redirect, OSD, UxTheme, Power Buttons
     return WhModCategory::SystemInterface;
+}
+
+// 4.0.3.8 (owner report, 2026-12-06): verified Segoe MDL2 Assets semantic glyph for every bundled Windhawk mod
+// so each circle's icon visually describes what the mod actually does (no random/mismatched icons).
+inline const wchar_t* ClassifyWindhawkModIcon(const std::wstring& modId, const std::wstring& modName = L"") {
+    const std::wstring s = Lower(modId + L" " + modName);
+    // Specific bundled mods (checked most-specific first)
+    if (s.find(L"power-button") != std::wstring::npos || s.find(L"power button") != std::wstring::npos) return L"\xE7E8";   // PowerButton
+    if (s.find(L"lock-screen") != std::wstring::npos || s.find(L"lock screen") != std::wstring::npos) return L"\xE72E";     // Lock
+    if (s.find(L"clock") != std::wstring::npos) return L"\xE823";                                                           // Clock (Recent)
+    if (s.find(L"mouse-trail") != std::wstring::npos || s.find(L"mouse trail") != std::wstring::npos || s.find(L"cursor") != std::wstring::npos) return L"\xE962";   // Mouse
+    if (s.find(L"reveal-glow") != std::wstring::npos) return L"\xE706";                                                     // Brightness / Glow
+    if (s.find(L"wobbly") != std::wstring::npos) return L"\xE8B1";                                                          // Shuffle / Wobbly motion
+    if (s.find(L"anubis-windows-animations") != std::wstring::npos) return L"\xE945";                                       // LightningBolt / Window animations
+    if (s.find(L"file-explorer-content-animation") != std::wstring::npos) return L"\xE768";                                 // Play / Content animation
+    if (s.find(L"context-menu-animation") != std::wstring::npos) return L"\xE8FD";                                          // BulletedList / Animated menu
+    if (s.find(L"context-menu") != std::wstring::npos || s.find(L"context menu") != std::wstring::npos) return L"\xE700";   // GlobalNavButton / Classic menu
+    if (s.find(L"treeitem") != std::wstring::npos || s.find(L"tree-item") != std::wstring::npos) return L"\xE8D2";          // AlignLeft / Tree list
+    if (s.find(L"file-operation") != std::wstring::npos) return L"\xE8C8";                                                  // Copy / File operations
+    if (s.find(L"folder-picker") != std::wstring::npos) return L"\xE838";                                                   // FolderOpen / Folder picker
+    if (s.find(L"acrylic") != std::wstring::npos || s.find(L"mica") != std::wstring::npos) return L"\xE81E";                // MapLayers / Acrylic layers
+    if (s.find(L"translucen") != std::wstring::npos || s.find(L"transparen") != std::wstring::npos || s.find(L"glass") != std::wstring::npos || s.find(L"blur") != std::wstring::npos) return L"\xE793";   // Glass / Translucent
+    if (s.find(L"dynamic-island") != std::wstring::npos) return L"\xE8D6";                                                  // MusicInfo / Dynamic Island pill
+    if (s.find(L"icon-resource-redirect") != std::wstring::npos) return L"\xEB9F";                                          // Photo2 / Icon pack redirect
+    if (s.find(L"uxtheme") != std::wstring::npos) return L"\xE771";                                                         // Personalize / Theme brush
+    if (s.find(L"corner-radius") != std::wstring::npos || s.find(L"corner radius") != std::wstring::npos) return L"\xEA3A"; // CircleRing / Rounded corners
+    if (s.find(L"accent-border") != std::wstring::npos || s.find(L"accent border") != std::wstring::npos) return L"\xE739"; // Checkbox / Window border
+    if (s.find(L"alt-tab") != std::wstring::npos || s.find(L"alt tab") != std::wstring::npos) return L"\xE7C4";             // TaskView / Alt+Tab switcher
+    if (s.find(L"window-arrangement") != std::wstring::npos) return L"\xE8A1";                                              // GridView / Window arrangement
+    if (s.find(L"ms-store") != std::wstring::npos || s.find(L"open-with") != std::wstring::npos) return L"\xE719";          // Shop / Remove MS Store
+    if (s.find(L"osd") != std::wstring::npos) return L"\xE767";                                                             // Volume / OSD overlay
+    if (s.find(L"notification-center") != std::wstring::npos) return L"\xEA8F";                                             // Ringer / Notification Center
+    if (s.find(L"notification-icon") != std::wstring::npos || s.find(L"tray") != std::wstring::npos) return L"\xE762";      // MultiSelect / Tray spacing
+    if (s.find(L"start-button-color") != std::wstring::npos) return L"\xE790";                                              // Color / Start button colorizer
+    if (s.find(L"start-menu") != std::wstring::npos || s.find(L"start menu") != std::wstring::npos || s.find(L"start-button") != std::wstring::npos) return L"\xE80A";   // ViewAll / Start Menu grid
+    if (s.find(L"taskbar-dock") != std::wstring::npos) return L"\xE90E";                                                    // DockBottom / Taskbar dock
+    if (s.find(L"taskbar-button") != std::wstring::npos) return L"\xE815";                                                  // TouchPointer / Taskbar click
+    if (s.find(L"taskbar") != std::wstring::npos) return L"\xE75B";                                                         // Taskbar
+    if (s.find(L"explorer") != std::wstring::npos || s.find(L"folder") != std::wstring::npos) return L"\xE8B7";             // Folder / File Explorer
+    if (s.find(L"animation") != std::wstring::npos || s.find(L"motion") != std::wstring::npos) return L"\xE945";            // LightningBolt / Motion
+    return WhCategorySpecs()[static_cast<size_t>(ClassifyWindhawkModCategory(modId, modName))].icon;
 }
 
 }  // namespace ak

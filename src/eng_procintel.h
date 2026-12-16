@@ -25,7 +25,84 @@ struct ProcRaw {
     DWORD threads = 0;
     uint64_t workingSet = 0;
     DWORD priorityClass = 0;             // Win32 class constant; 0 = could not be read
+    uint64_t startTime100ns = 0;          // GetProcessTimes creation FILETIME; part of process identity with pid
+    uint64_t privateBytes = 0;            // PROCESS_MEMORY_COUNTERS_EX::PrivateUsage
+    uint64_t ioReadBytes = 0, ioWriteBytes = 0; // cumulative GetProcessIoCounters transfer counts
 };
+
+struct ProcIoRate {
+    DWORD pid = 0;
+    uint64_t startTime100ns = 0;
+    std::wstring name;
+    double readBytesPerSecond = 0, writeBytesPerSecond = 0;
+};
+
+// Pure two-snapshot calculation. PID reuse, missing counters, counter reset, or an invalid interval are omitted.
+inline std::vector<ProcIoRate> ProcCalculateIoRates(const std::vector<ProcRaw>& before,
+                                                   const std::vector<ProcRaw>& after,
+                                                   uint64_t elapsedMs) {
+    std::vector<ProcIoRate> rates;
+    if (!elapsedMs) return rates;
+    std::map<std::pair<DWORD, uint64_t>, const ProcRaw*> old;
+    for (const auto& p : before) if (p.pid && p.startTime100ns) old[{p.pid, p.startTime100ns}] = &p;
+    for (const auto& p : after) {
+        const auto it = old.find({p.pid, p.startTime100ns});
+        if (it == old.end() || !p.startTime100ns) continue;
+        const auto& a = *it->second;
+        if (p.ioReadBytes < a.ioReadBytes || p.ioWriteBytes < a.ioWriteBytes) continue;
+        rates.push_back({p.pid, p.startTime100ns, p.name,
+            static_cast<double>(p.ioReadBytes - a.ioReadBytes) * 1000.0 / elapsedMs,
+            static_cast<double>(p.ioWriteBytes - a.ioWriteBytes) * 1000.0 / elapsedMs});
+    }
+    return rates;
+}
+
+struct ProcHungWindow {
+    std::wstring name, title;
+    DWORD pid = 0;
+};
+
+inline std::wstring ProcWindowImageName(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return L"(unknown process)";
+    wchar_t path[32768]{}; DWORD n = static_cast<DWORD>(std::size(path));
+    const bool ok = QueryFullProcessImageNameW(h, 0, path, &n) != FALSE;
+    CloseHandle(h);
+    if (!ok || !n) return L"(unknown process)";
+    const wchar_t* base = wcsrchr(path, L'\\');
+    return base ? base + 1 : path;
+}
+
+inline BOOL CALLBACK ProcHungWindowEnum(HWND w, LPARAM param) {
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER) || !IsHungAppWindow(w)) return TRUE;
+    auto* out = reinterpret_cast<std::vector<ProcHungWindow>*>(param);
+    DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
+    if (!pid) return TRUE;
+    int n = std::clamp(GetWindowTextLengthW(w), 0, 8192);
+    std::wstring title(static_cast<size_t>(n) + 1, L'\0');
+    if (n) { const int got = GetWindowTextW(w, title.data(), n + 1); title.resize(std::max(0, got)); }
+    out->push_back({ProcWindowImageName(pid), std::move(title), pid});
+    return TRUE;
+}
+
+// One on-demand read of visible, unowned windows. This never sends a close
+// message or opens a process with write rights.
+inline std::vector<ProcHungWindow> ProcCollectHungWindows() {
+    std::vector<ProcHungWindow> out;
+    EnumWindows(ProcHungWindowEnum, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
+inline std::wstring ProcHungWindowsText(const std::vector<ProcHungWindow>& windows, bool arabic) {
+    if (windows.empty()) return arabic ? L"مفيش نوافذ معلّقة مرصودة." : L"No unresponsive windows were found.";
+    std::wstring out = arabic ? L"نوافذ لا تستجيب حاليًا:\r\n" : L"Windows not responding:\r\n";
+    for (const auto& w : windows) {
+        out += w.name + L" (PID " + std::to_wstring(w.pid) + L")";
+        if (!w.title.empty()) out += L" — " + w.title;
+        out += L"\r\n";
+    }
+    return out;
+}
 
 struct ProcContext {
     DWORD selfPid = 0, selfSession = 0xFFFFFFFF;
@@ -187,6 +264,72 @@ inline ProcDecision ProcMayChange(const ProcEntry& e, ProcAction a, uint64_t val
     return d;
 }
 
+enum class ProcSuggestedAction { Inspect, CloseNormally, LeaveAlone };
+struct ProcRecommendation {
+    DWORD pid = 0;
+    uint64_t startTime100ns = 0;
+    std::wstring name, reason, risk;
+    ProcClass classification = ProcClass::Unknown;
+    ProcSuggestedAction action = ProcSuggestedAction::Inspect;
+    double cpuPercent = 0;
+    bool administratorRequired = false;
+};
+using ProcIdentity = std::pair<DWORD, uint64_t>;
+
+inline const wchar_t* ProcSuggestedActionText(ProcSuggestedAction action) {
+    switch (action) {
+    case ProcSuggestedAction::CloseNormally: return L"Close normally (suggestion only)";
+    case ProcSuggestedAction::LeaveAlone: return L"Leave alone";
+    default: return L"Inspect";
+    }
+}
+
+// Build advice from caller-supplied measurements. Sustained identities must be present in
+// consecutive samples and include creation time, so a brief spike or reused PID cannot qualify.
+inline std::vector<ProcRecommendation> ProcBuildRecommendations(
+    const std::vector<ProcRaw>& raw, const std::map<ProcIdentity, double>& cpuPercent,
+    const std::set<ProcIdentity>& sustained, const std::set<ProcIdentity>& needsAdmin,
+    const ProcContext& context) {
+    const auto inventory = ProcBuildInventory(raw, context);
+    std::vector<ProcRecommendation> out;
+    for (const auto& entry : inventory.entries) {
+        const ProcRaw& p = entry.raw;
+        const ProcIdentity id{p.pid, p.startTime100ns};
+        const auto cpu = cpuPercent.find(id);
+        const double pct = cpu == cpuPercent.end() ? 0.0 : std::max(0.0, cpu->second);
+        const bool memoryHeavy = p.workingSet >= (512ull << 20) || p.privateBytes >= (512ull << 20);
+        if (pct < 5.0 && !memoryHeavy) continue;
+
+        ProcRecommendation r;
+        r.pid = p.pid; r.startTime100ns = p.startTime100ns; r.name = p.name;
+        r.classification = entry.cls; r.cpuPercent = pct; r.administratorRequired = needsAdmin.count(id) != 0;
+        if (entry.prot == ProcProtection::Protected) {
+            r.action = ProcSuggestedAction::LeaveAlone;
+            r.reason = entry.reason + L" No close or termination is recommended.";
+            r.risk = L"Protected: high";
+        } else if (entry.prot == ProcProtection::Caution) {
+            r.action = ProcSuggestedAction::Inspect;
+            r.reason = entry.reason;
+            r.risk = L"Caution: high";
+        } else {
+            const bool isSustainedCpu = pct >= 10.0 && sustained.count(id) != 0;
+            const ProcDecision gate = ProcMayChange(entry, ProcAction::Terminate, 0, context.selfPid);
+            if (isSustainedCpu && gate.allowed) {
+                r.action = ProcSuggestedAction::CloseNormally;
+                r.reason = L"CPU use stayed high across matching samples. Try the app's normal close first; this is advice only.";
+                r.risk = L"High: unsaved work may be lost if it is later ended.";
+            } else {
+                r.action = ProcSuggestedAction::Inspect;
+                r.reason = pct >= 10.0 ? L"The high CPU reading is not confirmed across samples; inspect before deciding." :
+                    L"Memory use is high; inspect the app and its open work before deciding.";
+                r.risk = L"Medium: readings can reflect a temporary workload or useful cache.";
+            }
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- live, read-only collection
 inline ProcContext ProcContextLive() {
     ProcContext c;
@@ -209,11 +352,21 @@ inline std::vector<ProcRaw> ProcCollectLive() {
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
         ProcRaw r; r.pid = pe.th32ProcessID; r.ppid = pe.th32ParentProcessID; r.name = pe.szExeFile; r.threads = pe.cntThreads;
         DWORD s = 0; if (ProcessIdToSessionId(r.pid, &s)) r.session = s;
-        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid)) {
+        HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
+        if (!h) h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
+        if (h) {
             wchar_t p[MAX_PATH * 2]; DWORD n = static_cast<DWORD>(std::size(p));
             if (QueryFullProcessImageNameW(h, 0, p, &n)) r.path.assign(p, n);
-            PROCESS_MEMORY_COUNTERS pmc{}; pmc.cb = sizeof(pmc);
-            if (GetProcessMemoryInfo(h, &pmc, sizeof(pmc))) r.workingSet = pmc.WorkingSetSize;
+            PROCESS_MEMORY_COUNTERS_EX pmc{}; pmc.cb = sizeof(pmc);
+            if (GetProcessMemoryInfo(h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+                r.workingSet = pmc.WorkingSetSize;
+                r.privateBytes = pmc.PrivateUsage;
+            }
+            FILETIME created{}, exited{}, kernel{}, user{};
+            if (GetProcessTimes(h, &created, &exited, &kernel, &user))
+                r.startTime100ns = (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+            IO_COUNTERS io{};
+            if (GetProcessIoCounters(h, &io)) { r.ioReadBytes = io.ReadTransferCount; r.ioWriteBytes = io.WriteTransferCount; }
             r.priorityClass = GetPriorityClass(h);
             CloseHandle(h);
         }

@@ -53,7 +53,7 @@ inline UninstallMessage UninstallSummary(const UninstallReport& r, const std::ws
         else if (r.icons == 0) m.text += L"\nWindows icons: could NOT be fully put back. See the log.";
     } else m.text += L"\n\nYour Windows changes were kept as they are.";
     if (r.fullClean) {
-        m.text += L"\n\nFull clean: " + std::to_wstring(r.cleanedThemes) + L" theme item(s), " + std::to_wstring(r.cleanedCursors) + L" cursor pack(s), " + std::to_wstring(r.cleanedWallpapers) + L" wallpaper folder(s) and " + std::to_wstring(r.cleanedMods) + L" Windhawk mod(s) were removed. Windhawk itself and your own mods stay.";
+        m.text += L"\n\nFull clean: " + std::to_wstring(r.cleanedThemes) + L" theme item(s), " + std::to_wstring(r.cleanedCursors) + L" cursor pack(s), " + std::to_wstring(r.cleanedWallpapers) + L" wallpaper folder(s) and " + std::to_wstring(r.cleanedMods) + L" Ptah mod(s) were removed.";
         for (const auto& f : r.cleanFailed) m.text += L"\n  \x2022 not removed: " + f;
     }
     m.text += L"\n\nThe PawnIO hardware driver stays installed (other monitoring tools can use it); remove it from Settings > Apps if you want.";
@@ -115,7 +115,7 @@ inline InstallKind ResolveEffectiveInstallKind(SetupMode mode, bool installed, c
 }
 // Program-folder items the setup replaces (backed up first on an upgrade). Everything else in the
 // program folder (7tsp, IconPacks, SecureUxTheme, Assets from 2.2 appearance features) is left alone.
-inline const std::vector<std::wstring>& ReplacedItems() { static const std::vector<std::wstring> v{L"AnkhCore.exe", L"Sensors", L"SecureUxTheme", L"Themetools", L"UniGetUI", L"7-Zip", L"THIRD-PARTY-NOTICES.txt"}; return v; }
+inline const std::vector<std::wstring>& ReplacedItems() { static const std::vector<std::wstring> v{L"AnkhCore.exe", L"Sensors", L"SecureUxTheme", L"Themetools", L"UniGetUI", L"7-Zip", L"THIRD-PARTY-NOTICES.txt", L"installed-files.sha256"}; return v; }
 inline const std::vector<std::wstring>& KeptItems() { static const std::vector<std::wstring> v{L"7tsp", L"IconPacks", L"IconThemes", L"Mods", L"Tools", L"Assets"}; return v; }
 // Backup folder for the previous version: Backup\AnkhCore-2.2.0-20261108-142530
 inline std::wstring BackupName(const Ver& v, int y, int mo, int d, int h, int mi, int s) {

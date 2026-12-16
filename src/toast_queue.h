@@ -8,12 +8,15 @@
 #include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace ak {
 
-struct ToastItem { std::wstring text; unsigned color = 0; uint64_t at = 0, id = 0, key = 0; };
+// actionLabel/action: an optional extra button on the toast (e.g. "Listen"), beside the dismiss-on-click area.
+// Empty actionLabel (the default): no extra button, same look as before.
+struct ToastItem { std::wstring text, actionLabel; unsigned color = 0; uint64_t at = 0, id = 0, key = 0; std::function<void()> action; };
 
 inline int ToastLifetimeMs(const std::wstring& text) {   // short messages go quickly, long ones stay long enough to be read
     const int n = static_cast<int>(text.size());
@@ -25,14 +28,15 @@ public:
     size_t maxVisible = 3, maxWaiting = 12;
     // key != 0 identifies the operation a toast reports: a second toast for the same key replaces the first, so one operation never
     // shows twice. Returns true when what is on screen changed.
-    bool Add(const std::wstring& text, unsigned color, uint64_t key, uint64_t now) {
+    bool Add(const std::wstring& text, unsigned color, uint64_t key, uint64_t now,
+             const std::wstring& actionLabel = std::wstring(), std::function<void()> action = nullptr) {
         if (key) {
             for (auto* q : {&visible_, &waiting_}) for (auto& t : *q) if (t.key == key) {
                 if (t.text == text && t.color == color) return false;   // the very same report again: nothing to show
-                t.text = text; t.color = color; if (q == &visible_) t.at = now; return q == &visible_;
+                t.text = text; t.color = color; t.actionLabel = actionLabel; t.action = action; if (q == &visible_) t.at = now; return q == &visible_;
             }
         }
-        ToastItem t{text, color, now, ++seq_, key};
+        ToastItem t{text, actionLabel, color, now, ++seq_, key, action};
         if (visible_.size() < maxVisible) { visible_.push_back(t); return true; }
         if (waiting_.size() >= maxWaiting) waiting_.pop_front();   // a flood: the oldest waiting one is dropped, never the newest
         waiting_.push_back(t);

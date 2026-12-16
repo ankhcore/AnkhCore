@@ -14,6 +14,16 @@ static void CleanupSandbox(const std::wstring& jpath) {
 }
 
 int main() {
+    using ak::SvcInfo;
+    using ak::SvcMatches;
+    assert(!SvcMatches(SvcInfo{}, SERVICE_DISABLED, false));
+    assert(!SvcMatches({true, SERVICE_DISABLED, false, SERVICE_RUNNING}, SERVICE_DISABLED, false));
+    assert(!SvcMatches({true, SERVICE_DISABLED, false, SERVICE_STOP_PENDING}, SERVICE_DISABLED, false));
+    assert(SvcMatches({true, SERVICE_DISABLED, false, SERVICE_STOPPED}, SERVICE_DISABLED, false));
+    assert(SvcMatches({true, SERVICE_DEMAND_START, false, SERVICE_RUNNING}, SERVICE_DEMAND_START, false));
+    assert(!SvcMatches({true, SERVICE_AUTO_START, false, SERVICE_RUNNING}, SERVICE_AUTO_START, true));
+    assert(!SvcMatches({true, SERVICE_AUTO_START, true, SERVICE_STOPPED}, SERVICE_AUTO_START, true));
+    assert(SvcMatches({true, SERVICE_AUTO_START, true, SERVICE_RUNNING}, SERVICE_AUTO_START, true));
     const std::wstring testJournal = ak::DataDir() + L"\\wt01_test_journal.txt";
     ak::EnsureDir(ak::DataDir());
     ak::JournalPathOverride() = testJournal;
@@ -22,7 +32,7 @@ int main() {
     ak::RegisterSystemUndo();
 
     const auto& tw = ak::Tweaks();
-    assert(tw.size() == 22);
+    assert(tw.size() == 30);
 
     std::set<std::wstring> ids;
     std::set<std::wstring> cats;
@@ -42,7 +52,7 @@ int main() {
         if (t.confirm) ++wt01Count;
     }
     assert(cats.size() == allowedCats.size());
-    assert(wt01Count == 10);
+    assert(wt01Count == 18);
 
     // Read-only state detection check on real Tweaks() (does not write anything)
     for (const auto& t : tw) {
@@ -77,6 +87,6 @@ int main() {
     assert(!ak::RegGet(HKEY_CURRENT_USER, kSandboxKey, L"TestStr").exists);
 
     CleanupSandbox(testJournal);
-    std::printf("PASS test_tweaks (22 tweaks, 5 categories, 10 WT-01 confirm-guarded, sandbox rollback OK)\n");
+    std::printf("PASS test_tweaks (service state verification, 30 tweaks, 5 categories, 18 confirm-guarded, sandbox rollback OK)\n");
     return 0;
 }

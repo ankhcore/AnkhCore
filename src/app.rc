@@ -4,11 +4,43 @@ ANKHMARK RCDATA "res/ankh256.png"
 BRANDLOGO RCDATA "res/brand_logo.png"
 BRANDBG RCDATA "res/brand_background.png"
 BGLOGO RCDATA "res/bglogo.png"
+FROSTFRAME RCDATA "res/frost_frame.png"
 INTRO RCDATA "res/intro.png"
+ANUBISNAME RCDATA "res/anubis_name.png"
+WEBEXT0 RCDATA "webext/ankh-bg.jpg"
+WEBEXT1 RCDATA "webext/background.js"
+WEBEXT2 RCDATA "webext/blur.css"
+WEBEXT3 RCDATA "webext/config.js"
+WEBEXT4 RCDATA "webext/content.js"
+WEBEXT5 RCDATA "webext/dark.js"
+WEBEXT6 RCDATA "webext/fb.js"
+WEBEXT7 RCDATA "webext/glow.js"
+WEBEXT8 RCDATA "webext/icons/thoth128.png"
+WEBEXT9 RCDATA "webext/icons/thoth16.png"
+WEBEXT10 RCDATA "webext/icons/thoth32.png"
+WEBEXT11 RCDATA "webext/icons/thoth48.png"
+WEBEXT12 RCDATA "webext/manifest.json"
+WEBEXT13 RCDATA "webext/offscreen.html"
+WEBEXT14 RCDATA "webext/offscreen.js"
+WEBEXT15 RCDATA "webext/page.js"
+WEBEXT16 RCDATA "webext/popup-links.js"
+WEBEXT17 RCDATA "webext/popup.html"
+WEBEXT18 RCDATA "webext/theme.js"
+WEBEXT19 RCDATA "webext/toolkit-content.js"
+WEBEXT20 RCDATA "webext/toolkit-shared.js"
+WEBEXT21 RCDATA "webext/toolkit-ui.js"
+WEBEXT22 RCDATA "webext/toolkit-worker.js"
+WEBEXT23 RCDATA "webext/toolkit.css"
+WEBEXT24 RCDATA "webext/toolkit.html"
+WEBEXT25 RCDATA "webext/vendor/LICENSE"
+WEBEXT26 RCDATA "webext/vendor/wppconnect-wa.js"
+WEBEXT27 RCDATA "webext/vendor/wppconnect-wa.js.LICENSE.txt"
+WEBEXT28 RCDATA "webext/wa-panel.js"
+WEBEXT29 RCDATA "webext/wa-theme.js"
 1 RT_MANIFEST "app.manifest"
 1 VERSIONINFO
-FILEVERSION 4,0,1,3
-PRODUCTVERSION 4,0,1,3
+FILEVERSION 4,6,7,5
+PRODUCTVERSION 4,6,7,5
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -16,9 +48,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "As3aD"
       VALUE "FileDescription", "AnkhCore Control Center"
-      VALUE "FileVersion", "4.0.1.3"
+      VALUE "FileVersion", "4.6.7.5"
       VALUE "ProductName", "AnkhCore Control Center"
-      VALUE "ProductVersion", "4.0.1.3"
+      VALUE "ProductVersion", "4.6.7.5"
       VALUE "LegalCopyright", "As3aD"
     END
   END

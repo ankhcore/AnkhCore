@@ -2,6 +2,10 @@
 // Build + run: tools\test_base.cmd
 #include "../src/eng_modsupdate.h"
 #include "base.h"
+#include "browser_speech_timing.h"
+#include "theme.h"
+#include "aging_cache.h"
+#include "font_metrics.h"
 #include "settings.h"
 #include "startup.h"
 #include "monitor_store.h"
@@ -112,6 +116,7 @@ static int fails = 0, passes = 0;
 // A crash must say where it happened: the last finished check and, with the .pdb beside the program, the call stack with source lines.
 #include <dbghelp.h>
 #include "../src/eng_anubis_client.h"
+#include "../src/eng_anubis_instant.h"
 #pragma comment(lib, "dbghelp.lib")
 static char g_lastCheck[512] = "(none)";
 static LONG WINAPI CrashReport(EXCEPTION_POINTERS* x) {
@@ -137,6 +142,11 @@ static std::wstring TestScratch(const wchar_t* name) {
 int wmain(int argc, wchar_t** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // a redirected report must survive a crash
     SetUnhandledExceptionFilter(CrashReport);
+    Check(kBrowserSpeechWatchdogMs > kBrowserSpeechPlaybackDeadlineMs && kBrowserSpeechWatchdogMs < kBrowserSpeechBridgeDeadlineMs,
+          "browser voice watchdog: native stop follows the browser playback deadline and precedes the pipe deadline");
+    Check(kBrowserSpeechWatchdogMs == 180000,
+          "browser voice watchdog: fixed deadline avoids cutting slow Arabic or English playback by character-count guesses");
+    Check(kBrowserSpeechBridgeDeadlineMs == 185000, "browser voice bridge deadline stays later than the native watchdog");
     if (argc > 1 && std::wcscmp(argv[1], L"--sleep-test") == 0) {
         Sleep(5000);
         return 0;
@@ -183,6 +193,32 @@ int wmain(int argc, wchar_t** argv) {
             bool card = false, fax = false;
             for (const auto& d : Services()) { const std::wstring n = d.name; card = card || n == L"SCardSvr" || n == L"ScDeviceEnum" || n == L"SCPolicySvc"; fax = fax || n == L"Fax"; }
             Check(!card && fax && Services().size() == 19, "services: the Smart Card services are not in the list (19 left)");
+            {   // SEC-3: if Windows refuses the live stop after the startup type changed, restore both values.
+                DWORD startType = SERVICE_AUTO_START, state = SERVICE_RUNNING;
+                bool delayed = true, rolledBack = false;
+                const bool ok = ServiceSettingTransaction(
+                    [&] { startType = SERVICE_DISABLED; delayed = false; return true; },
+                    [] { return false; },
+                    [] { return false; },
+                    [&] { startType = SERVICE_AUTO_START; delayed = true; state = SERVICE_RUNNING; rolledBack = true; });
+                Check(!ok && rolledBack && startType == SERVICE_AUTO_START && delayed && state == SERVICE_RUNNING,
+                      "services: a failed stop rolls back the startup type, delayed flag and running state");
+            }
+            {   // A partial service configuration failure is compensated too; success keeps the requested state.
+                DWORD startType = SERVICE_AUTO_START; bool delayed = true, rolledBack = false;
+                const bool failed = ServiceSettingTransaction(
+                    [&] { startType = SERVICE_DEMAND_START; delayed = false; return false; },
+                    [] { return false; }, [] { return false; },
+                    [&] { startType = SERVICE_AUTO_START; delayed = true; rolledBack = true; });
+                Check(!failed && rolledBack && startType == SERVICE_AUTO_START && delayed,
+                      "services: a partial configuration write is rolled back");
+                DWORD offType = SERVICE_DISABLED, offState = SERVICE_STOPPED; bool unexpectedRollback = false;
+                const bool success = ServiceSettingTransaction(
+                    [] { return true; }, [] { return true; },
+                    [&] { return offType == SERVICE_DISABLED && offState == SERVICE_STOPPED; },
+                    [&] { unexpectedRollback = true; });
+                Check(success && !unexpectedRollback, "services: a verified stop commits without rollback");
+            }
             RegisterSystemUndo();
             Check(UndoHandlers().count(L"SVC") == 1, "services: the SVC undo handler stays, so old journal entries can still be undone");
         }
@@ -232,12 +268,15 @@ int wmain(int argc, wchar_t** argv) {
     Check(s.Str(L"name", L"") == L"A \"q\" \u00e9", "settings: string escapes");
     Check(s.RawForTest(L"future.key") == L"42", "settings: unknown key preserved verbatim");
     Check(!s.LoadFromText(L"{ \"a\": 1, }"), "settings: trailing comma rejected (file treated as damaged)");
+    Check(s.SalvageForTest(L"{\r\n  \"a\": 1,\r\n  \"b\": \"x, y\",\r\n  \"c\": oops,\r\n  \"d\": true,\r\n  \"e\": \"cut off") == 3 &&
+              s.Int(L"a", 0, 0, 9) == 1 && s.Str(L"b", L"") == L"x, y" && s.Bool(L"d", false) && !s.Has(L"c") && !s.Has(L"e"),
+          "settings: a damaged file keeps every setting on an unbroken line");
     {   // 2.9.5 Task 3: default appearance profile of a new installation
         Settings fresh;
         fresh.LoadFromText(L"{ \"settings.version\": 1, \"wallpaper.intervalMin\": 360 }");   // a migration alone is still a fresh look
         const int n = ApplyAppearanceProfileOnce(fresh);
-        Check(n > 20 && fresh.Int(L"appearance.tint", 0, 0, 100) == 5 && fresh.Str(L"appearance.theme", L"") == L"aether-glass" && fresh.Int(L"dashboard.monitors", 9, 0, 8191) == 0 && fresh.Str(L"dashboard.board", L"") == L"7:2,5:1,0:1,9:1,4:1,1:1,2:1,3:1,6:3,8:2" && fresh.Int(L"nav.hubPos", 0, 0, 3) == 1 &&
-              fresh.Int(L"sidebar.width", 0, 0, 1000) == 170 && fresh.Bool(L"appearance.glassDefaults28", false) && fresh.Has(L"appearance.profile"),
+        Check(n > 20 && fresh.Int(L"appearance.tint", 0, 0, 100) == 25 && fresh.Str(L"appearance.theme", L"") == L"aether-glass" && fresh.Int(L"dashboard.monitors", 9, 0, 8191) == 0 && fresh.Str(L"dashboard.board", L"") == L"7:2,5:1,0:1,1:1,4:1,2:1" && fresh.Int(L"nav.hubPos", 0, 0, 3) == 1 &&
+              fresh.Int(L"sidebar.width", 0, 0, 1000) == 200 && fresh.Bool(L"appearance.glassDefaults28", false) && fresh.Has(L"appearance.profile"),
               "appearance profile: a new installation gets the owner's portable look (theme, glass tint, Sidebar look)");
         Check(ApplyAppearanceProfileOnce(fresh) == 0, "appearance profile: it is decided once; a second start writes nothing");
         fresh.SetInt(L"appearance.tint", 60);
@@ -264,6 +303,24 @@ int wmain(int argc, wchar_t** argv) {
             if (k.rfind(L"sidebar.", 0) == 0 && k.rfind(L"sidebar.profile.", 0) != 0 && !behaviour) sb.push_back({k, v});
         }
         Check(portable, "appearance profile: appearance values only; no path, monitor, position, account or device value and no behaviour switch");
+        std::set<std::wstring> profileKeys;
+        bool profileShape = !AppearanceProfile().empty();
+        for (const auto& e : AppearanceProfile()) {
+            const std::wstring key = e.key ? e.key : L"";
+            const std::wstring value = e.value ? e.value : L"";
+            if (key.empty() || !profileKeys.insert(key).second || (e.type != 'i' && e.type != 'b' && e.type != 's')) profileShape = false;
+            if (e.type == 'b' && value != L"true" && value != L"false") profileShape = false;
+            if (e.type == 'i' && value.empty()) profileShape = false;
+        }
+        Check(profileShape, "appearance profile: every fresh-install default has one unique key, an explicit supported type, and a valid boolean value");
+
+        Settings restored; restored.SetStr(L"appearance.theme", L"classic"); restored.SetInt(L"appearance.tint", 99);
+        restored.SetInt(L"candy.bgBlur", 42); restored.SetInt(L"sidebar.width", 244); restored.SetInt(L"mini.x", 321);
+        RestoreDefaultAppearanceValues(restored);
+        Check(restored.Str(L"appearance.theme", L"") == L"aether-glass" && restored.Int(L"appearance.tint", 0, 0, 100) == 25 &&
+              restored.Int(L"candy.bgBlur", -1, 0, 100) == 0 && restored.Int(L"sidebar.width", 0, 0, 600) == 244 &&
+              restored.Int(L"mini.x", -1, -10000, 10000) == 321,
+              "appearance restore: look defaults return while Sidebar sizing and widget position stay untouched");
         bool known = true; for (const auto& kv : sb) { bool f = false; for (const auto& pk : SbProfileKeys()) if (kv.first == pk.key) f = true; known = known && f; }
         const auto decoded = SbProfileDecode(SbProfileEncode(sb));
         Check(known && decoded.size() == sb.size(), "appearance profile: every Sidebar value is a Sidebar-look key and passes the Sidebar range validation");
@@ -543,9 +600,10 @@ int wmain(int argc, wchar_t** argv) {
         Check(!ParseVer(L"").valid && !ParseVer(L"2").valid && !ParseVer(L"2.x").valid && !ParseVer(L"2.5.").valid && !ParseVer(L" 2.5").valid, "install: malformed versions are invalid");
         Check(CompareVer(v22, v25) < 0 && CompareVer(v25, v250) == 0 && CompareVer(v26, v25) > 0, "install: version order");
         const Ver p1 = ParseVer(L"2.5.0.1"), p2 = ParseVer(L"2.5.0.2");
-        Check(p1.valid && p1.build == 1 && CompareVer(v25, p1) < 0 && CompareVer(ParseVer(L"2.5"), p1) < 0 && CompareVer(p1, p2) < 0 && CompareVer(p2, v26) < 0 && CompareVer(ParseVer(L"4.0.2.0"), ParseVer(kVersion)) == 0 && CompareVer(p2, ParseVer(kVersion)) < 0 && CompareVer(p1, ParseVer(kVersion)) < 0,
-              "install: the fourth part is the build; a preview is newer than the plain version and older than the next one; this build (Preview 2.1) is newer than Preview 1 and Preview 2");
+        Check(p1.valid && p1.build == 1 && CompareVer(v25, p1) < 0 && CompareVer(ParseVer(L"2.5"), p1) < 0 && CompareVer(p1, p2) < 0 && CompareVer(p2, v26) < 0,
+              "install: the fourth part orders builds between their base version and the next minor version");
         Check(VerText(p1) == L"2.5.0.1" && VerText(v25) == L"2.5.0" && !ParseVer(L"2.5.0.1.9").valid && !ParseVer(L"2.5.0.1 ").valid && !ParseVer(L"2.5.0.x").valid, "install: version text keeps the build; a fifth part or trailing text is invalid");
+        Check(VerText(ParseVer(L"4.1.7.0")) == L"4.1.7", "install: a zero fourth build uses the canonical three-part display");
         Check(PlanKind(true, v25, p1) == InstallKind::Upgrade && PlanKind(true, p1, p1) == InstallKind::Repair && PlanKind(true, p2, p1) == InstallKind::Downgrade && PlanKind(true, v22, p1) == InstallKind::Upgrade && PlanKind(false, Ver{}, p1) == InstallKind::Fresh,
               "install: the preview upgrades 2.2 and the earlier 2.5, repairs itself and refuses to replace a newer build");
         Check(kFanControlEnabled, "fan control is on (owner decision 2026-11-19, as in 2.5.2); the guard and thermal override still apply");
@@ -838,7 +896,7 @@ int wmain(int argc, wchar_t** argv) {
         cl.transparencyOn = true; cl.highContrast = true; Check(ResolveMaterial(cl) == MatSolid, "material: Clear glass is solid in high contrast");
     }
     {   // 2.10: Clear glass controls, the exact first-run pointer scheme, stock Windows scheme names
-        const CurScheme os = CurOwnerDefaultScheme(L"C:\Windows\Cursors");
+        const CurScheme os = CurOwnerDefaultScheme(L"C:\\Windows\\Cursors");
         CurState st; st.name = L"Windows Aero";
         Check(ClearBgPct(-5) == 0 && ClearBgPct(300) == 100 && ClearBgPct(30) == 30 && ClearBlurPx(-1) == 0 && ClearBlurPx(999) == kClearBlurMax && kClearBgDefault == 30 && kClearFrostDefault == 60 && kClearBlurDefault > 0,
               "clear glass: the window opacity and the card blur are clamped, with defaults of 30 % and a real blur");
@@ -853,7 +911,7 @@ int wmain(int argc, wchar_t** argv) {
         const UninstallMessage fm = UninstallSummary(ur, L"C:\\ProgramData\\AnkhCore");
         ur.cleanFailed.push_back(L"C:\\Windows\\Cursors\\x");
         const UninstallMessage fb = UninstallSummary(ur, L"C:\\ProgramData\\AnkhCore");
-        Check(fm.text.find(L"28 cursor pack(s)") != std::wstring::npos && fm.text.find(L"23 Windhawk mod(s)") != std::wstring::npos && fm.text.find(L"settings and data were deleted") != std::wstring::npos && !fb.ok && fb.text.find(L"not removed: C:\\Windows\\Cursors\\x") != std::wstring::npos,
+        Check(fm.text.find(L"28 cursor pack(s)") != std::wstring::npos && fm.text.find(L"23 Ptah mod(s)") != std::wstring::npos && fm.text.find(L"settings and data were deleted") != std::wstring::npos && !fb.ok && fb.text.find(L"not removed: C:\\Windows\\Cursors\\x") != std::wstring::npos,
               "full clean: the final message says what was removed and names what was not");
         Check(std::string(AuthoritativeThemeSha(true)) == kAuthoritativeAs3aDThemeSha256 && std::string(AuthoritativeThemeSha(false)) == kAuthoritativeAs3aD10ThemeSha256 && AuthoritativeThemeFile(false) == L"As3aD10.theme" && AuthoritativeThemeFile(true) == L"As3aD.theme" &&
               ThemeStylePathFor(false).find(L"After Dark Glass Cyan1.msstyles") != std::wstring::npos && IsAs3aDThemeActiveState(L"", L"C:\\Windows\\Resources\\Themes\\After Dark Glass Cyan\\After Dark Glass Cyan1.msstyles"),
@@ -901,8 +959,19 @@ int wmain(int argc, wchar_t** argv) {
         Animator rd; rd.level = MotionReduced; Check(rd.Duration(400) == 100, "anim: reduced motion shortens to 100 ms");
         Animator off; off.level = MotionOff; off.Tick(1); off.To(3, 0.f, 200); Check(off.To(3, 1.f, 200) == 1.f && !off.Active(), "anim: motion off is instant");
         { FrameStats st; for (int i = 1; i <= 100; ++i) st.Add(static_cast<float>(i)); Check(st.Avg() == 50.5f && st.P95() >= 95.f && st.P95() <= 96.f, "frames: average and p95"); for (int i = 0; i < 500; ++i) st.Add(1.f); Check(st.Count() == 240 && st.Avg() == 1.f, "frames: the window is bounded"); }
-        { AnimationGovernor g; uint64_t t = 0; for (int i = 0; i < 29; ++i) Check(!g.Frame(30.f, t += 16), "gov: needs a full window"), (void)0; Check(g.Frame(30.f, t += 16) && g.level == 1 && !g.ParticlesOn() && g.GlassEffectsOn(), "gov: slow frames turn particles off first");
-          for (int i = 0; i < 30; ++i) g.Frame(30.f, t += 16); Check(g.level == 2 && !g.GlassEffectsOn(), "gov: then glass effects"); for (int i = 0; i < 30; ++i) g.Frame(30.f, t += 16); Check(g.level == 3 && g.ForcesReduced(), "gov: then reduced motion"); for (int i = 0; i < 30; ++i) g.Frame(30.f, t += 16); Check(g.level == 3, "gov: stops at the last level");
+        { AnimationGovernor l; l.forced = 2; Check(!l.ParticlesOn() && !l.GlassEffectsOn() && !l.ForcesReduced(), "governor: Light effects turns particles and blur off and keeps motion");
+          l.forced = 0; l.adapt = false; for (size_t i = 0; i < 10 * AnimationGovernor::kWindow; ++i) l.Frame(40.f, i * 40); Check(l.level == 0 && l.ParticlesOn(), "governor: with automatic lightening off a slow PC keeps every effect"); }
+        { AnimationGovernor g; uint64_t t = 0; auto window = [&](float ms) { for (size_t i = 0; i < AnimationGovernor::kWindow; ++i) g.Frame(ms, t += 16); };
+          for (int i = 0; i < 29; ++i) Check(!g.Frame(30.f, t += 16), "gov: waits for a complete timing window"), (void)0;
+          Check(!g.Frame(30.f, t += 16) && g.level == 0, "gov: one slow window does not degrade the effects");
+          for (int i = 0; i < 29; ++i) g.Frame(3.f, t += 16); g.Frame(40.f, t += 16);
+          Check(g.level == 0, "gov: an isolated rendering hitch does not degrade the effects");
+          window(30.f); Check(g.level == 0, "gov: two slow windows are not enough to degrade");
+          window(30.f); Check(g.level == 0, "gov: degradation waits for the third slow window");
+          window(30.f); Check(g.level == 1 && !g.ParticlesOn() && g.GlassEffectsOn(), "gov: three consecutive slow windows turn particles off first");
+          window(30.f); window(30.f); window(30.f); Check(g.level == 2 && !g.GlassEffectsOn(), "gov: sustained slowness then turns glass effects off");
+          window(30.f); window(30.f); window(30.f); Check(g.level == 3 && g.ForcesReduced(), "gov: persistent slowness then enables reduced motion");
+          for (int i = 0; i < 30; ++i) g.Frame(30.f, t += 16); Check(g.level == 3, "gov: stops at the last level");
           for (int i = 0; i < 1000; ++i) g.Frame(2.f, t += 16); Check(g.level < 3, "gov: recovers after sustained good frames");
           AnimationGovernor ok; for (int i = 0; i < 300; ++i) ok.Frame(3.f, i * 16ull); Check(ok.level == 0, "gov: good frames never degrade"); }
         Check(ApplyEase(Ease::Linear, .25f) == .25f, "anim: linear ease");
@@ -2498,9 +2567,9 @@ int wmain(int argc, wchar_t** argv) {
         IconCardInput x = in; x.checked = false; v = IconCardState(x);
         Check(!v.enabled && v.note == L"Checking\x2026", "icon card: before the installed state is known the button is off and says so");
         x = in; x.installed = false; v = IconCardState(x);
-        Check(!v.enabled && v.note == L"Theme not installed" && v.noteKind == 3, "icon card: a theme that is not installed cannot be applied");
+        Check(v.enabled && v.label == L"Download & apply", "icon card: a missing theme offers download and apply");
         x = in; x.windhawk = false; v = IconCardState(x);
-        Check(!v.enabled && v.note == L"Windhawk is not installed", "icon card: without Windhawk Apply is off, and the reason is given");
+        Check(!v.enabled && v.note == L"Ptah is not installed", "icon card: without Ptah Apply is off, and the reason is given");
         x = in; x.busy = true; v = IconCardState(x);
         Check(!v.enabled && v.note == L"Busy\x2026", "icon card: while another operation runs every Apply is off");
         x = in; x.busy = true; x.applyingHere = true; v = IconCardState(x);
@@ -3302,8 +3371,8 @@ int wmain(int argc, wchar_t** argv) {
               b30.active && b30.expired && b30.daysRemaining == 0 &&
               bTamper.active && bTamper.expired && bTamper.clockTampered &&
               !bOff.active && !bOff.expired &&
-              FormatBetaVersionLabel(30, true) == L"4.0.2.0 Beta \x00B7 30d left" &&
-              FormatBetaVersionLabel(1, false) == L"4.0.2.0 Beta (1 / 30 days left)",
+              FormatBetaVersionLabel(30, true) == std::wstring(kVersion) + L" Beta \x00B7 30d left" &&
+              FormatBetaVersionLabel(1, false) == std::wstring(kVersion) + L" Beta (1 / 30 days left)",
               "beta: 30-day trial tracks remaining days, expires at day 30, and detects clock rollback");
     }
     {   // ---- SecureUxTheme missing/corrupted detection & Check & repair restoration
@@ -6047,22 +6116,29 @@ int wmain(int argc, wchar_t** argv) {
         Check(std::wstring(kTaskName) == L"\\AnkhCore\\Launch" && std::wstring(kStartupTaskName) == L"AnkhCore\\Startup", "naming: the scheduled task identifiers are unchanged");
         Check(std::wstring(kRunOnceValue) == L"AnkhCoreTheme", "naming: the RunOnce value is unchanged");
         Check(UgPrivatePipeName(L"C:\\x", L"u").rfind(L"AnkhCore.UniGetUI.", 0) == 0, "naming: the updater's private pipe prefix is unchanged");
-        Check(std::wstring(kVersion) == L"4.0.2.0", "naming: the numeric version the setup compares is 4.0.2.0");
+        const Ver installedVersion = ParseVer(kVersion);
+        Check(installedVersion.valid && CompareVer(ParseVer(VerText(installedVersion)), installedVersion) == 0,
+              "naming: the installed numeric version round-trips through Setup's canonical display");
         {   // 4.0.1.2: signature, resume, update pack, mod settings, questions
             std::vector<uint8_t> priv, pub, priv2, pub2; std::string sig;
-            const std::string text = AuSigText("v4.0.1.3", std::string(64, 'a'), "");
+            const std::string payloadSha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+            const std::string text = AuSigText("v4.0.1.3", payloadSha, "");
             Check(AuKeyGen(priv, pub) && AuKeyGen(priv2, pub2) && AuSign(priv, text, sig) && AuVerify(pub.data(), text, sig + "\n"), "4.0.1.2 sig: a signature made with the key verifies");
             Check(!AuVerify(pub2.data(), text, sig) && !AuVerify(pub.data(), AuSigText("v4.0.1.4", std::string(64, 'a'), ""), sig) &&
                   !AuVerify(pub.data(), AuSigText("v4.0.1.3", std::string(64, 'a'), std::string(64, 'b')), sig) && !AuVerify(pub.data(), text, "zz"), "4.0.1.2 sig: another key, tag or file, or damage, is refused");
             wchar_t td[MAX_PATH]{}; GetTempPathW(MAX_PATH, td); const std::wstring dir = std::wstring(td) + L"ankh_upd4012"; CreateDirectoryW(dir.c_str(), nullptr);
-            AuRelease rel; rel.tag = "v4.0.1.3"; rel.assetUrl = "https://github.com/x/i"; rel.sha256 = std::string(64, 'a'); rel.size = 3; rel.sigUrl = "https://github.com/x/s";
-            std::string served = sig; AuBackend be;
-            be.download = [&](const std::string& url, const std::wstring& dest, uint64_t) { const std::string d = url.back() == 's' ? served : std::string("abc"); return WriteAll(dest, reinterpret_cast<const uint8_t*>(d.data()), d.size()); };
-            be.sha256File = [&](const std::wstring&) { return std::string(64, 'a'); };
+            AuRelease rel; rel.tag = "v4.0.1.3"; rel.assetUrl = "https://github.com/x/i"; rel.sha256 = payloadSha; rel.size = 3; rel.sigUrl = "https://github.com/x/s";
+            std::string payload = "abc"; AuBackend be;
+            be.download = [&](const std::string& url, const std::wstring& dest, uint64_t) { const auto& d = url.back() == 's' ? sig : payload; return WriteAll(dest, reinterpret_cast<const uint8_t*>(d.data()), d.size()); };
+            be.sha256File = Sha256File;
             std::wstring why;
             DeleteFileW((dir + L"\\AnkhCore_Installer.exe").c_str());
             Check(AuDownloadUpdate(be, rel, dir, pub.data(), nullptr, why) && FileExists(dir + L"\\AnkhCore_Installer.exe"), "4.0.1.2 update: a signed release is downloaded and kept");
             Check(!AuDownloadUpdate(be, rel, dir, pub2.data(), nullptr, why) && !FileExists(dir + L"\\AnkhCore_Installer.exe"), "4.0.1.2 update: a wrong signature deletes the download");
+            payload = "abd";
+            Check(!AuDownloadUpdate(be, rel, dir, pub.data(), nullptr, why) && why.find(L"SHA-256") != std::wstring::npos &&
+                  !FileExists(dir + L"\\AnkhCore_Installer.exe") && !FileExists(dir + L"\\AnkhCore_Installer.exe.part"),
+                  "update: modified installer bytes fail the real digest check before promotion");
             AuRelease unsignedRel = rel; unsignedRel.sigUrl.clear();
             Check(!AuDownloadUpdate(be, unsignedRel, dir, pub.data(), nullptr, why), "4.0.1.2 update: an unsigned release is refused");
             const std::wstring regText = L"Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Windhawk\\Engine\\Mods\\local@a]\r\n\"LibraryFileName\"=\"a_2.dll\"\r\n\"Disabled\"=dword:00000000\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Windhawk\\Engine\\Mods\\local@a\\Settings]\r\n\"old\"=dword:00000001\r\n\"new\"=hex(2):01,00,\\\r\n  02,00\r\n";
@@ -6199,6 +6275,11 @@ int wmain(int argc, wchar_t** argv) {
             const AcbRestoreReport rep = AcbRestoreBackup(rr, out);
             Check(rep.ok, "a1 restore: the full backup restores into other roots");
             Check(text(rr.content + L"\\Cursors\\a.cur") == "AAAA", "a1 restore: the cursor file is back, byte for byte, under the content root");
+            put(rt.content + L"\\Cursors\\a.cur", "BBBB");
+            const bool replaced = AcbCreateBackup(rt, out, "full", {}, chk, err);
+            Check(replaced && chk.ok && AcbRestoreBackup(rr, out).ok &&
+                  text(rr.content + L"\\Cursors\\a.cur") == "BBBB",
+                  "backup: the verified replacement restores the new file contents");
             Check(FileExists(rr.appdata + L"\\settings.json") && text(rr.appdata + L"\\settings.json").find("As3aD") != std::string::npos, "a1 restore: the settings came back");
             Check(text(rr.data + L"\\net-counters.txt") == "counters", "a1 restore: the monitoring totals came back");
             Check(!DirExists(rr.content + L"\\Wallpapers") && !DirExists(rr.content + L"\\Windhawk"), "a1 restore: nothing that was not backed up appears");
@@ -6831,7 +6912,7 @@ int wmain(int argc, wchar_t** argv) {
         const Id ids[] = {{PDashboard, 0, "Dashboard"}, {PMonitor, 1, "Monitor"}, {PFan, 2, "Fan"}, {PAppearance, 3, "Appearance"}, {PWindhawk, 4, "Windhawk"}, {PTweaks, 5, "Tweaks"}, {POptimize, 6, "Optimize"}, {PApps, 7, "Apps"},
                           {PRecovery, 8, "Recovery"}, {PActivity, 9, "Activity"}, {PAbout, 10, "About"}, {PStartup, 11, "Startup"}, {PDesktop, 12, "Desktop"}, {PSbLayout, 13, "SbLayout"}, {PMonPrefs, 19, "MonPrefs"},
                           {PAppMaterial, 20, "AppMaterial"}, {PAppIcons, 24, "AppIcons"}, {PAppsInstalled, 25, "AppsInstalled"}, {PAppsUninstall, 27, "AppsUninstall"}, {PBackup, 28, "Backup"}, {PRecHistory, 29, "RecHistory"},
-                          {PDrivers, 30, "Drivers"}, {PStorage, 31, "Storage"}, {PHardware, 32, "Hardware"}, {PNetwork, 33, "Network"}, {PErrLog, 34, "ErrLog"}, {PSettings, 35, "Settings"}, {PAppsUpdates, 36, "AppsUpdates"}, {PSystemCare, 37, "SystemCare"}, {PProcMgr, 38, "ProcMgr"}, {PPowerToys, 39, "PowerToys"}, {PSoftBackup, 40, "SoftBackup"}, {PSoftRestore, 41, "SoftRestore"}, {PUtilities, 42, "Utilities"}, {PUArchives, 52, "Archives"}, {PUCleaner, 53, "Cleaner"}, {PUReport, 58, "Report"}, {PQuickOrbit, 59, "QuickOrbit"}, {PClipboard, 60, "Clipboard"}, {PWatchdog, 64, "Watchdog"}, {PAnubis, 65, "Anubis"}, {PageCount, 66, "PageCount"}};
+                          {PDrivers, 30, "Drivers"}, {PStorage, 31, "Storage"}, {PHardware, 32, "Hardware"}, {PNetwork, 33, "Network"}, {PErrLog, 34, "ErrLog"}, {PSettings, 35, "Settings"}, {PAppsUpdates, 36, "AppsUpdates"}, {PSystemCare, 37, "SystemCare"}, {PProcMgr, 38, "ProcMgr"}, {PPowerToys, 39, "PowerToys"}, {PSoftBackup, 40, "SoftBackup"}, {PSoftRestore, 41, "SoftRestore"}, {PUtilities, 42, "Utilities"}, {PUArchives, 52, "Archives"}, {PUCleaner, 53, "Cleaner"}, {PUReport, 58, "Report"}, {PQuickOrbit, 59, "QuickOrbit"}, {PClipboard, 60, "Clipboard"}, {PWatchdog, 64, "Watchdog"}, {PAnubis, 65, "Anubis"}, {PAppBrowsers, 66, "AppBrowsers"}, {PageCount, 67, "PageCount"}};
         for (const Id& i : ids) Check(i.v == i.want, std::string("j1 ids: ") + i.name + " keeps its saved number (" + std::to_string(i.want) + ")");
 
         // the rail
@@ -6844,6 +6925,11 @@ int wmain(int argc, wchar_t** argv) {
         Check(NavParent(PAppsUpdates) == PApps && NavSectionOf(PAppsUpdates) == NavSectionOf(PApps) && !NavIsTopBarPage(PAppsUpdates), "2.7 updater: App Updates is a page of Apps Manager (Back goes to Apps Manager), no longer only a section at the end of Backup");
         Check(pagesOf(L"Apps Manager") == std::vector<int>{PApps} && pagesOf(L"Activity") == std::vector<int>{PActivity, PErrLog, PWatchdog}, "j1 rail: Apps Manager and Activity keep their pages");
         for (const auto& sc : kNav) Check(!sc.pages.empty() && sc.name && sc.icon && *sc.icon, std::string("j1 rail: section ") + WToUtf8(sc.name) + " has pages and an icon");
+        Check(kNav[NavSectionOf(PDashboard)].icon == glyph::DashboardHome &&
+              kNav[NavSectionOf(PFan)].icon == glyph::SystemMonitor &&
+              kNav[NavSectionOf(PDesktop)].icon == glyph::DesktopSidebar &&
+              kNav[NavSectionOf(PAnubis)].icon == glyph::AnubisAssistant,
+              "icon roles: navigation uses named Fluent glyphs for dashboard, monitor, desktop and Anubis");
 
         // every page has exactly one home
         {
@@ -6895,31 +6981,31 @@ int wmain(int argc, wchar_t** argv) {
         Check(kNav[NavSectionOf(PSettings)].name == std::wstring(L"Dashboard") && NavSectionOf(PAppMaterial) == NavSectionOf(PSettings), "j2 nav: Settings maps to no rail section of its own (the fallback section is never highlighted: a top-bar page matches no rail row)");
         Check(NavPageOrDashboard(PSettings) == PSettings && NavMigrateOpen(3, 2) == 3, "j2 nav: a saved Settings page opens Settings; the saved open-section migration is unchanged");
 
-        // the categories
-        std::vector<std::wstring> cats; for (const auto& c : SettingsCategories()) cats.push_back(c.id);
-        Check(cats == std::vector<std::wstring>{L"General", L"Appearance", L"Performance", L"Notifications", L"Updates", L"Privacy", L"Advanced"}, "j2 settings: the seven categories of the 2.7 prompt, in order");
-        for (const auto& c : SettingsCategories()) Check(c.id && c.about && wcslen(c.about) > 10, std::string("j2 settings: ") + WToUtf8(c.id) + " says what it is for");
-        // the links
-        std::map<std::wstring, int> perCat; bool valid = true, noSelf = true, noDup = true; std::set<std::pair<std::wstring, int>> seen;
-        for (const auto& l : SettingsLinks()) {
-            ++perCat[l.category];
-            if (l.page < 0 || l.page >= PageCount) valid = false;
-            if (l.page == PSettings) noSelf = false;
-            if (!seen.insert({l.category, l.page}).second) noDup = false;
-            Check(l.title && l.desc && wcslen(l.title) > 2 && wcslen(l.desc) > 20, std::string("j2 links: '") + WToUtf8(l.title) + "' has a title and a description");
+        std::set<SettingsTopic> topics;
+        for (const auto& c : kSettingsCategories) {
+            Check(topics.insert(c.id).second && c.title && c.about, "settings: each topic is unique and labelled");
         }
-        Check(valid, "j2 links: every link opens a real page");
-        Check(noSelf, "j2 links: no link opens Settings itself");
-        Check(noDup, "j2 links: no category links to the same page twice");
-        bool knownCats = true; for (const auto& kv : perCat) if (std::find(cats.begin(), cats.end(), kv.first) == cats.end()) knownCats = false;
-        Check(knownCats, "j2 links: every link belongs to one of the seven categories");
-        for (const auto& c : SettingsCategories()) Check(perCat[c.id] >= 1, std::string("j2 links: ") + WToUtf8(c.id) + " has at least one link");
-        auto target = [&](const wchar_t* cat, int page) { for (const auto& l : SettingsLinks()) if (std::wstring(l.category) == cat && l.page == page) return true; return false; };
-        Check(target(L"General", PStartup) && target(L"Appearance", PAppMaterial) && target(L"Performance", PMonPrefs) && target(L"Notifications", PMonPrefs) && target(L"Updates", PBackup) && target(L"Privacy", PActivity) && target(L"Advanced", PErrLog), "j2 links: each category reaches the existing page that holds its settings");
-        bool windowsOnly = true; for (const auto& l : SettingsLinks()) if (l.page == PAppTheme || l.page == PAppWallpaper || l.page == PAppCursor || l.page == PAppIcons || l.page == PWindhawk || l.page == PAppearance) windowsOnly = false;
-        Check(windowsOnly, "j2 links: Settings never links to a Windows-customization page (theme, wallpaper, cursor, icons, Windhawk): the two are kept apart");
+        Check(kSettingsCategories[0].id == SettingsTopic::Essentials, "settings: Essentials is the first topic");
+        std::set<int> destinations;
+        for (const auto& l : kSettingsLinks) {
+            Check(topics.count(l.category) == 1, "settings: each shortcut belongs to a visible topic");
+            Check(l.page >= 0 && l.page < PageCount && l.page != PSettings && destinations.insert(l.page).second,
+                  "settings: each shortcut has a valid, unique destination");
+            Check(l.title && l.desc && wcslen(l.title) > 2 && wcslen(l.desc) > 20, "settings: each shortcut explains its destination");
+        }
+        auto target = [&](SettingsTopic topic, int page) {
+            for (const auto& link : kSettingsLinks) if (link.category == topic && link.page == page) return true;
+            return false;
+        };
+        Check(target(SettingsTopic::Essentials, PAppMaterial) && target(SettingsTopic::Essentials, PStartup),
+              "settings: Essentials gives direct access to appearance and startup");
+        Check(target(SettingsTopic::Updates, PAbout) && target(SettingsTopic::Updates, PAppsUpdates),
+              "settings: Updates opens the app and installed-software update pages");
+        Check(!destinations.count(PAppTheme) && !destinations.count(PAppWallpaper) && !destinations.count(PAppCursor)
+              && !destinations.count(PAppIcons) && !destinations.count(PWindhawk) && !destinations.count(PAppearance),
+              "settings: Windows customization remains in Windows Studio");
         // every page reachable from Settings is reachable by Back: the pages it opens exist and have a rail or parent route
-        bool routed = true; for (const auto& l : SettingsLinks()) { const int sct = NavSectionOf(l.page); if (sct < 0 || sct >= static_cast<int>(kNav.size())) routed = false; }
+        bool routed = true; for (const auto& l : kSettingsLinks) { const int sct = NavSectionOf(l.page); if (sct < 0 || sct >= static_cast<int>(kNav.size())) routed = false; }
         Check(routed, "j2 links: every target has a section");
     }
     {   // ---- 2.7 K2/K4: Apps Manager workflow (selection, batch uninstall, cleanup with recovery) and the bundled UniGetUI working copy
@@ -7141,7 +7227,60 @@ int wmain(int argc, wchar_t** argv) {
         Check(wgRed.accent != wg.accent && wgGreen.accent != wg.accent && GetRValue(wgRed.accent) > GetBValue(wgRed.accent) && GetGValue(wgGreen.accent) > GetBValue(wgGreen.accent) && wgRed.panel == wg.panel, "glass: only the accent follows the person's Windows colour (red stays red, green stays green); the surfaces never change");
         Check(wcscmp(ThemeById(L"windows-glass").id, L"windows-glass") == 0 && wcscmp(ThemeById(L"neutral-glass").id, L"neutral-glass") == 0 && wcscmp(ThemeById(L"classic").id, L"classic") == 0 && wcscmp(ThemeById(L"").id, L"windows-glass") == 0, "glass: all three themes stay selectable; empty or unknown means Windows Glass");
         Check(wg.cardRadius < NeutralGlassTheme().cardRadius && ThemeMix(RGB(0, 0, 0), RGB(100, 100, 100), 50) == RGB(50, 50, 50), "glass: rounded Windows 11 corners; the colour mix helper is exact");
+        const auto readableText = [](const ThemeSpec& theme) {
+            const bool textSurfaces = ThemeContrastRatio(theme.text, theme.bg) >= 4.5 &&
+                ThemeContrastRatio(theme.text, theme.side) >= 4.5 &&
+                ThemeContrastRatio(theme.text, theme.panel) >= 4.5 &&
+                ThemeContrastRatio(theme.text, theme.panel2) >= 4.5 &&
+                ThemeContrastRatio(theme.sub, theme.bg) >= 4.5 &&
+                ThemeContrastRatio(theme.sub, theme.side) >= 4.5 &&
+                ThemeContrastRatio(theme.sub, theme.panel) >= 4.5 &&
+                ThemeContrastRatio(theme.sub, theme.panel2) >= 4.5;
+            const bool indicators = ThemeContrastRatio(theme.accent, theme.panel) >= 3.0 &&
+                ThemeContrastRatio(theme.ok, theme.panel) >= 3.0 &&
+                ThemeContrastRatio(theme.warn, theme.panel) >= 3.0 &&
+                ThemeContrastRatio(theme.err, theme.panel) >= 3.0;
+            return textSurfaces && indicators;
+        };
+        Check(readableText(WindowsGlassTheme(RGB(0, 120, 212))), "theme tokens: Windows Glass text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(NeutralGlassTheme()), "theme tokens: Neutral Glass text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(ClassicAnkhTheme()), "theme tokens: Classic AnkhCore text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(AnubisHudTheme()), "theme tokens: Anubis HUD text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(AetherGlassTheme()), "theme tokens: Aether Glass text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(VersaGlassTheme()), "theme tokens: Versa Glass text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(BehanceDarkTheme()), "theme tokens: Behance Dark text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
+        Check(readableText(FuturisticSciFiTheme()), "theme tokens: Futuristic Sci-Fi text is readable on all base/elevated surfaces and accent/status indicators meet 3:1");
         Check(!Settings{}.Has(L"appearance.glassDefaults28"), "glass: a settings file has no 'defaults applied' mark until the application sets it");
+    }
+    {   // 4.2.0.8: card glow stale-state pruning is bounded and rate-limited
+        struct Stamp { uint64_t at = 0; };
+        std::map<int, Stamp> states;
+        for (int i = 0; i < 257; ++i) states.emplace(i, Stamp{1});
+        states.emplace(1000, Stamp{9500});
+        uint64_t lastPrune = 0;
+        Check(PruneAgedEntries(states, 10000, 2000, 256, 1000, lastPrune) == 257 &&
+              states.size() == 1 && states.begin()->first == 1000,
+              "motion cache: above the threshold, entries older than the expiry are pruned and fresh card state remains");
+        states.emplace(1001, Stamp{9000});
+        Check(PruneAgedEntries(states, 10500, 2000, 256, 1000, lastPrune) == 0 && states.size() == 2,
+              "motion cache: repeated frames inside the cleanup interval do not rescan the map");
+        for (int i = 0; i < 256; ++i) states.emplace(i + 2000, Stamp{1});
+        Check(PruneAgedEntries(states, 11000, 2000, 256, 1000, lastPrune) == 257 &&
+              states.size() == 1 && states.begin()->first == 1000,
+              "motion cache: cleanup runs at the interval boundary and expires entries at the exact age boundary");
+        std::map<int, Stamp> underLimit; for (int i = 0; i < 256; ++i) underLimit.emplace(i, Stamp{1});
+        uint64_t untouchedPrune = 0;
+        Check(PruneAgedEntries(underLimit, 10000, 2000, 256, 1000, untouchedPrune) == 0 &&
+              underLimit.size() == 256 && untouchedPrune == 0,
+              "motion cache: small maps skip cleanup entirely");
+    }
+    {   // 4.2.0.9: fonts remain predictable at common and invalid DPI readings
+        Check(ScaledFontHeight(13, 96) == -13 && ScaledFontHeight(13, 120) == -16 &&
+              ScaledFontHeight(13, 144) == -20,
+              "font metrics: 13 logical pixels scale to the expected negative heights at 100%, 125% and 150% DPI");
+        Check(ScaledFontHeight(11, 48) == -6 && ScaledFontHeight(11, 0) == -11 &&
+              ScaledFontHeight(0, 96) == -1,
+              "font metrics: low DPI, unavailable DPI and zero logical size produce a valid nonzero font height");
     }
     {   // ---- 2.8 fan support: reading and control are decided separately; control follows the model
         Check(FanMakerOf(L"Hewlett-Packard") == L"HP" && FanMakerOf(L"HP") == L"HP" && FanMakerOf(L"Dell Inc.") == L"Dell" && FanMakerOf(L"LENOVO") == L"Lenovo" && FanMakerOf(L"ASUSTeK COMPUTER INC.") == L"ASUS" && FanMakerOf(L"Micro-Star International Co., Ltd.") == L"MSI" &&
@@ -7971,6 +8110,35 @@ int wmain(int argc, wchar_t** argv) {
                 ce.SetManualLock(true, ContextMode::Focus);
                 Check(ce.Update(gameSig, cfg, 200) == ContextMode::Focus, "ctx: manual lock overrides automatic signals");
             }
+            {
+                ContextEngine e; ContextRuleConfig cfg;
+                Check(AutoHealthDue(180,L"periodic",0,1,0) && AutoHealthDue(14580,L"periodic",0,1,0) &&
+                      !AutoHealthDue(179,L"periodic",0,1,0), "health: preserve original schedule");
+                Check(!AutoHealthDue(180,L"off",0,1,0) && !AutoHealthDue(180,L"24:00",0,1,0) &&
+                      AutoHealthDue(1,L"00:00",0,2,1) && !AutoHealthDue(2,L"00:00",0,2,2) &&
+                      !AutoHealthDue(1,L"00:00",1,2,1), "health: opt out, midnight, missed time and same-day deduplication");
+                Check(ProfileMinute(L"23:59") == 1439 && ProfileMinute(L"24:00") == -1 && ProfileMinute(L"12:60") == -1, "ctx: clock bounds");
+                Check(InProfileWindow(0,1320,420) && !InProfileWindow(420,1320,420) && InProfileWindow(60,60,120) && !InProfileWindow(0,0,0), "ctx: overnight and ordinary intervals");
+                cfg.autoEnabled = true; cfg.customExes = L"editor.exe";
+                ContextSignals sig; sig.fullscreenApp = true; sig.foregroundExe = L"Editor.EXE";
+                Check(ContextClassifySignals(sig, cfg) == ContextMode::Custom, "explicit program overrides gaming");
+                e.SetManualLock(true, ContextMode::Streaming);
+                auto effects = e.CurrentEffects(cfg);
+                Check(effects.pauseClipboard && effects.suppressToasts && !effects.reduceMotion, "streaming privacy");
+                e.SetManualLock(true, ContextMode::Cinema);
+                effects = e.CurrentEffects(cfg);
+                Check(!effects.pauseClipboard && effects.suppressToasts && effects.reduceMotion, "cinema motion");
+                e.SetManualLock(true, ContextMode::Custom);
+                cfg.customPause = true; cfg.customQuiet = false;
+                effects = e.CurrentEffects(cfg);
+                Check(effects.pauseClipboard && !effects.suppressToasts, "custom switches");
+                Check(e.CycleManual(20) == ContextMode::Default && !e.IsManualLocked(), "cycle releases manual effects");
+                CmdEntry pin{CmdKind::Page, PMonitor, L"Monitor"};
+                pin.shortcutRank = 3000;
+                CmdEntry home{CmdKind::Page, PDashboard, L"Dashboard"};
+                Check(CmdFilter({home,pin}, L"").front().id == PMonitor, "pin before dashboard");
+                Check(CmdFilter({home,pin}, L"dashboard").size() == 1, "pins do not override search");
+            }
             {   // radar: Storage Footprint Radar
                 RadarSnapshot s1{100, {{L"C:\\Users\\x\\AppData\\Local\\Temp", L"Temp", 1000}}};
                 RadarSnapshot s2{200, {{L"C:\\Users\\x\\AppData\\Local\\Temp", L"Temp", 5500}}};
@@ -7985,6 +8153,13 @@ int wmain(int argc, wchar_t** argv) {
                 WorkspaceStore ws(root27 + L"\\ws");
                 const uint64_t wid = ws.SaveProfile(L"Coding", {{L"C:\\App\\Code.exe", L"Code.exe", 0, 0, 1200, 800, SW_SHOWNORMAL}}, 500);
                 Check(wid == 1 && ws.LoadAll().size() == 1 && ws.DeleteProfile(wid) && ws.LoadAll().empty(), "ws: save/load/delete workspace profile round-trips");
+                const std::string damaged = "WS|7x|500|Broken\nAPP|a|a|0|0|800|600|1\nWS|8|501|Valid\n"
+                    "APP|b|b|12x|0|800|600|1\nAPP|c|c|-2147483648|0|2147483647|600|1\n"
+                    "APP|d|d|0|0|800|600|-1\nAPP|e|e|-1600|-10|-500|650|1\n";
+                Check(WriteAtomic(ws.FilePath(), reinterpret_cast<const uint8_t*>(damaged.data()),damaged.size()), "ws: stage damaged workspace");
+                const auto loaded = ws.LoadAll();
+                Check(loaded.size()==1 && loaded.front().id==8 && loaded.front().apps.size()==1 &&
+                      loaded.front().apps.front().left==-1600, "ws: reject malformed numbers and overflow but preserve negative monitor positions");
                 const RECT clamped = WorkspaceClampRect(RECT{-500, -500, 2500, 2000}, RECT{0, 0, 1920, 1080});
                 Check(clamped.left == 0 && clamped.top == 0 && clamped.right == 1920 && clamped.bottom == 1080, "ws: clamps window bounds to monitor work area");
                 Check(WorkspaceIsSystemExe(L"AnkhCore.exe") && !WorkspaceIsSystemExe(L"Code.exe"), "ws: filters out system exes");
@@ -8036,13 +8211,47 @@ int wmain(int argc, wchar_t** argv) {
         const std::vector<std::pair<std::wstring, std::wstring>> inst = {{L"local@anubis-windows-animations", L"Anubis - Windows Animations"}, {L"mouse-trail", L"Mouse trail"}};
         Check(AnubisResolveMod(L"mouse-trail", inst) == 1 && AnubisResolveMod(L"الخيال اللي ورا الماوس", inst) == 1 && AnubisResolveMod(L"anubis-windows-animations", inst) == 0 &&
               AnubisResolveMod(L"local@anubis-windows-animations", inst) == 0 && AnubisResolveMod(L"zzzzz", inst) == -1, "anubis: a mod is found by id, by catalogue words or by name; an unknown one is -1");
+        const AiAction knownPage = AiCommandAssistant::ParseJsonAction(R"({"action":"open_app_page","target":"imgconv"})");
+        const AiAction unknownPage = AiCommandAssistant::ParseJsonAction(R"({"action":"open_app_page","target":"made_up_page"})");
+        Check(knownPage.kind == AiActionKind::OpenAppPage && knownPage.targetName == L"imgconv" &&
+              AnkhCatalogFindSlug(L"IMGCONV") && !AnkhCatalogFindSlug(L"made_up_page"),
+              "safe capabilities: a listed page id resolves case-insensitively from the authoritative catalog");
+        Check(unknownPage.kind == AiActionKind::Unknown && unknownPage.error == L"Unknown AnkhCore page id",
+              "safe capabilities: an unlisted page action is rejected instead of silently opening Dashboard");
         Check(AnubisVerb(L"اقفلي ده") == -1 && AnubisVerb(L"turn off x") == -1 && AnubisVerb(L"شغللي ده") == 1 && AnubisVerb(L"ده حلو") == 0, "anubis: off / on / neither");
         Check(!AnubisCleanWorthIt(52ull * 1024 * 1024) && AnubisCleanWorthIt(600ull * 1024 * 1024) && AnubisCleanWorthIt(10ull * 1024 * 1024, 5), "anubis: 52 MB is not worth a clean-up suggestion, 600 MB is");
         const std::wstring prompt = AnubisCatalogPrompt();
         Check(prompt.find(L"mouse-trail") != std::wstring::npos && prompt.find(L"ram_clean") != std::wstring::npos, "anubis: the model is given the catalogue of mods and jobs");
-        Check(WindowsAiBridge::BuildIntentSystemPrompt(L"en-US").find("windhawk_mod") != std::string::npos, "anubis: the online prompt offers the mod action");
+        const std::string systemPrompt = WindowsAiBridge::BuildIntentSystemPrompt(L"en-US");
+        Check(systemPrompt.find("windhawk_mod") != std::string::npos, "anubis: the online prompt offers the mod action");
+        bool catalogPromptComplete = !AnkhCatalog().empty();
+        std::set<int> catalogPages; std::set<std::wstring> catalogSlugs;
+        const std::wstring catalogPrompt = AnkhFeatureCatalogPrompt();
+        for (const auto& feature : AnkhCatalog()) {
+            const std::wstring id = feature.slug ? feature.slug : L"";
+            if (!feature.titleEn || !feature.titleAr || !feature.wherePath) { catalogPromptComplete = false; continue; }
+            const std::wstring row = std::wstring(L"- ") + id + L" | " + feature.titleEn + L" | " + feature.titleAr + L" | " + feature.wherePath + L"\n";
+            if (id.empty() || !catalogPages.insert(feature.pageId).second || !catalogSlugs.insert(id).second ||
+                catalogPrompt.find(row) == std::wstring::npos) catalogPromptComplete = false;
+        }
+        Check(catalogPromptComplete && catalogPages.size() == AnkhCatalog().size(),
+              "anubis knowledge: the generated page manifest lists every unique page id, bilingual title and current location");
+        Check(systemPrompt.find("Installed AnkhCore pages") != std::string::npos && systemPrompt.find("imgconv | Image Converter") != std::string::npos &&
+              systemPrompt.find("AnkhCore Complete Map") == std::string::npos && systemPrompt.find("<exact page id from the live catalog above>") != std::string::npos,
+              "anubis knowledge: the online prompt uses the live page catalog instead of its stale duplicate map and enum");
         bool unique = true; std::set<std::wstring> seen; for (const auto& k : AnubisSkills()) unique = unique && seen.insert(k.id).second;
         Check(unique && AnubisSkills().size() >= 30, "anubis: every catalogue id is unique");
+        const std::vector<AnubisTurn> longExchange = {{true, std::wstring(1200, L'u')}, {false, std::wstring(1500, L'a')}};
+        const auto keptExchange = AnubisTrimHistory(longExchange);
+        size_t keptChars = 0; for (const auto& turn : keptExchange) keptChars += turn.text.size();
+        Check(keptExchange.size() == 2 && keptExchange.front().user && !keptExchange.back().user &&
+              keptExchange.front().text.size() == 1200 && keptChars <= 2500,
+              "conversation continuity: a long latest reply cannot evict the latest user request from the bounded history");
+        const auto oneTurn = AnubisTrimHistory(longExchange, 1, 2500);
+        Check(oneTurn.size() == 1 && oneTurn.front().user && oneTurn.front().text.size() == 1200,
+              "conversation continuity: with a one-turn limit, the latest user request is retained before its reply");
+        Check(AnubisTrimHistory(longExchange, 8, 0).empty() && AnubisTrimHistory({{false, L"assistant only"}}).empty(),
+              "conversation continuity: zero budget and histories without a user turn stay empty");
     }
     {   // ---- 3.9.0: Process Hunter (pure part)
         auto mk = [](DWORD pid, DWORD ppid, const wchar_t* name, const wchar_t* path) { ProcRaw r; r.pid = pid; r.ppid = ppid; r.session = 1; r.name = name; r.path = path; r.workingSet = 50ull << 20; return r; };
@@ -8191,7 +8400,7 @@ int wmain(int argc, wchar_t** argv) {
         const std::wstring undo = ProfileUndoText(plan); const auto items = ProfileUndoParse(undo);
         Check(items.size() == plan.size() && !undo.empty(), "profiles: the way back keeps every old value");
         Check(ProfileUndoParse(L"fan.profile=3|anubis.proactive=1").size() == 1, "profiles: a damaged undo text cannot write a forbidden key");
-        Check(DbDetective < kDashBlockCount && DbProfile < kDashBlockCount && DashBoardParse(L"8:2,9:1").size() == 2 && DashBoardDefault().size() == 8, "profiles: the two new cards exist in the board model and are not in the default layout");
+        Check(DbDetective < kDashBlockCount && DbProfile < kDashBlockCount && DashBoardParse(L"8:2,9:1").size() == 2 && DashBoardFind(DashBoardDefault(), DbDetective) < 0 && DashBoardFind(DashBoardDefault(), DbProfile) < 0, "profiles: the two new cards exist in the board model and are not in the default layout");
     }
     {   // ---- 3.9.0: Screen Intelligence
         using namespace ak;
@@ -8256,10 +8465,28 @@ int wmain(int argc, wchar_t** argv) {
         Check(!h2.empty() && h2[0].item->pageId == PFan, "catalog: Arabic query finds Fan Control");
         const auto h3 = AnkhCatalogSearch(L"تغيير ايقونات الفولدرات");
         Check(!h3.empty() && h3[0].item->pageId == PAppIcons, "catalog: Arabic query finds Icon Manager");
+        const auto slang = AnkhCatalogSearch(L"بص يا كبير، افتح صفحة المروحة؛ لو سمحت؟");
+        Check(!slang.empty() && slang[0].item->pageId == PFan,
+              "catalog NLU: Egyptian conversational fillers and Arabic punctuation do not hide the feature term");
+        Check(AnkhIsFillerToken(AnkhNormAr(L"كده")) && AnkhIsFillerToken(AnkhNormAr(L"عاوز")),
+              "catalog NLU: dialect variations are recognized as query fillers after Arabic normalization");
+        const auto mixed = AnkhCatalogSearch(L"please, open (file unlocker)! ");
+        Check(!mixed.empty() && mixed[0].item->pageId == PUUnlocker,
+              "catalog NLU: English punctuation and bracketed feature names resolve to the same page");
+        const auto clearIntent = AnkhResolveCatalogIntent(L"مراقب الشبكة");
+        Check(clearIntent.confident && !clearIntent.ambiguous && clearIntent.best && clearIntent.best->pageId == PNetwork,
+              "intent reasoning: a strong bilingual catalog match is selected when it clearly outranks alternatives");
+        const auto splitIntent = AnkhResolveCatalogIntent(L"settings monitor");
+        Check(!splitIntent.confident && splitIntent.ambiguous && splitIntent.best && splitIntent.second &&
+              splitIntent.bestScore - splitIntent.secondScore < 25,
+              "intent reasoning: similarly ranked page candidates remain unresolved");
+        const AiAction clarifyPage = AiCommandAssistant::ParseNaturalCommand(L"افتح settings monitor");
+        Check(clarifyPage.kind == AiActionKind::ChatReply && clarifyPage.summary.find(L"ولا صفحة") != std::wstring::npos,
+              "intent reasoning: an explicit but ambiguous page request asks one short clarification instead of navigating arbitrarily");
         const auto aTheme = AiCommandAssistant::ParseNaturalCommand(L"غير ثيم اسعد");
         Check(aTheme.kind == AiActionKind::OpenAppPage && aTheme.targetName == L"themes", "anubis: As3aD theme command is not hijacked by bio");
         const auto aBio = AiCommandAssistant::ParseNaturalCommand(L"مين عمل البرنامج");
-        Check(aBio.kind == AiActionKind::ChatReply && aBio.summary.find(L"As3aD") != std::wstring::npos, "anubis: creator question still returns bio");
+        Check(aBio.kind == AiActionKind::ChatReply && aBio.summary.find(L"أسعد") != std::wstring::npos, "anubis: creator question still returns bio");
         const OrbitConfig defOrbit = OrbitDefaultConfig();
         const OrbitAction* hunterAct = defOrbit.FindAction(L"ankh.hunter");
         Check(hunterAct != nullptr && hunterAct->kind == OrbitActionKind::ProcessHunter, "orbit: Process Hunter is in default actions");
@@ -8343,7 +8570,11 @@ int wmain(int argc, wchar_t** argv) {
         Check(rqs.kind == AiActionKind::WindhawkSetting && rqs.destDir == L"?", "4.0: windhawk_setting supports read (?)");
 
         const std::wstring vClean = ak::AnubisVoicePrepareText(L"**عملنا يابرنس** \x2705 chrome.exe\nhttps://example.com\nسطر تاني\nسطر تالت\nسطر رابع\n\nAnubis-ai");
-        Check(vClean.find(L'*') == std::wstring::npos && vClean.find(L"https://") == std::wstring::npos && vClean.find(L"Anubis-ai") == std::wstring::npos && vClean.find(L"\x0631\x0627\x0628\x0639") == std::wstring::npos, "4.0.1.3: voice sanitizer strips markdown/urls/sig and caps lines");
+        Check(vClean.find(L'*') == std::wstring::npos && vClean.find(L"https://") == std::wstring::npos && vClean.find(L"Anubis-ai") == std::wstring::npos && vClean.find(L"\x0631\x0627\x0628\x0639") != std::wstring::npos, "4.0.1.3: voice sanitizer strips markdown, URLs and signature while preserving later lines");
+        const std::wstring vDots = ak::AnubisVoicePrepareText(L"خلاص عملتها... تمام يا نجم");
+        Check(vDots.find(L"...") == std::wstring::npos && vDots.find(L"\x2026") == std::wstring::npos && vDots.find(L"تمام") != std::wstring::npos, "4.0.2.0: an ellipsis mid-reply is collapsed, not left for the speech model to trail off on");
+        const std::wstring vDotsUni = ak::AnubisVoicePrepareText(L"ثانية واحدة\x2026 خلصت");
+        Check(vDotsUni.find(L"\x2026") == std::wstring::npos && vDotsUni.find(L"خلصت") != std::wstring::npos, "4.0.2.0: the single-glyph ellipsis (U+2026) is collapsed the same way");
         const std::string sb = AnubisClient::BuildSpeechBody("m", "a \"q\"");
         Check(sb.find("\"voice\":\"Charon\"") != std::string::npos && sb.find("a \\\"q\\\"") != std::string::npos && sb.find("\"store\":false") != std::string::npos, "4.0.1.3: the speech request");
         const std::vector<uint8_t> w = ak::AnubisWav(std::vector<int16_t>(40, 7));
@@ -8366,11 +8597,11 @@ int wmain(int argc, wchar_t** argv) {
         const std::vector<uint8_t> w = ak::AnubisWav({1, -1, 100});
         Check(w.size() == 50 && std::memcmp(w.data(), "RIFF", 4) == 0 && ak::AnubisBase64({'M', 'a', 'n', 'y'}) == "TWFueQ==", "4.0.1.3: the recording is a WAV, sent as base64");
         Check(AnubisClient::BuildProxyAudioBody("QQ==").find("messages") == std::string::npos, "4.0.1.3: an old proxy refuses audio instead of answering without it");
-        Check(ak::AnubisVoicePrepareText(L"الرام 78%.\n\x2022 chrome 3 GB\n\x2022 code 1 GB").find(L"chrome") == std::wstring::npos, "4.0.1.3: lists are shown, not spoken");
+        Check(ak::AnubisVoicePrepareText(L"الرام 78%.\n\x2022 chrome 3 GB\n\x2022 code 1 GB").find(L"chrome") != std::wstring::npos, "voice preparation preserves spoken list entries");
     }
     {   // 4.0.1.3: a busy speech service is tried again and elsewhere; a refused key is not
         Check(AnubisClient::AudioWorthRetry(503) && AnubisClient::AudioWorthRetry(429) && AnubisClient::AudioWorthRetry(404) && !AnubisClient::AudioWorthRetry(403) && !AnubisClient::AudioWorthRetry(400), "4.0.1.3: which speech errors are retried");
-        Check(AnubisClient::AudioModels("a").size() == 5 && AnubisClient::AudioWhy(503).find(L"503") != std::wstring::npos, "4.0.1.3: other models stand in, and the error is named");
+        Check(AnubisClient::AudioModels("a") == std::vector<std::string>{"gemini-3.5-flash-lite", "a", "gemini-flash-latest"} && AnubisClient::AudioWhy(503).find(L"503") != std::wstring::npos, "4.0.1.3: other models stand in, and the error is named");
     }
     {   // 4.0.1.3: the proxy must get exactly one user message, the new one
         const std::string b = AnubisClient::BuildProxyChatBody("NEWQ", {{true, L"OLDQ"}, {false, L"OLDA"}});
@@ -8387,6 +8618,16 @@ int wmain(int argc, wchar_t** argv) {
     }
     {   // 4.0.1.3: the light that goes round the window, and the gradient
         Check(AnubisParseGlow(L"اقفل اللمعة اللي بتلف").key == L"enablePerimeterOrbit" && AnubisParseGlow(L"سرع اللمعة اللي بتلف").value == L"8000" && AnubisParseGlow(L"اقفل تدرج اللمعة").key == L"usePaletteGradient", "4.0.1.3: the orbiting light and the gradient");
+    }
+    {   // 4.2.x: answered at once from this PC
+        PcNow pc; pc.cpu = 12.4; pc.cpuTemp = 55; pc.ramUsed = 8ull << 30; pc.ramTotal = 16ull << 30; pc.diskFree = 100ull << 30; pc.diskTotal = 500ull << 30; pc.uptimeMs = 90ull * 60000;
+        Check(AnubisSumText(L"2+3*4") == L"= 14" && AnubisSumText(L"(10-4)/3") == L"= 2" && AnubisSumText(L"احسب ١٥% من ٣٠٠") == L"= 45", "instant: sums, brackets, percent and Arabic digits");
+        Check(AnubisSumText(L"2026").empty() && AnubisSumText(L"5/0").empty() && AnubisSumText(L"windows 11").empty() && AnubisSumText(std::wstring(60, L'(') + L"1+1").empty(), "instant: what is not a sum is left alone");
+        Check(AnubisInstantText(L"حرارة المعالج كام", pc, true).find(L"55") != std::wstring::npos && AnubisInstantText(L"cpu usage", pc, false) == L"Processor load 12%, temperature 55 \x00B0" L"C.", "instant: processor");
+        Check(AnubisInstantText(L"الرامات قد ايه", pc, true).find(L"50%") != std::wstring::npos && AnubisInstantText(L"how much disk space is free", pc, false).find(L"100 of 500") != std::wstring::npos, "instant: memory and disk");
+        Check(AnubisInstantText(L"الجهاز شغال من امتى", pc, true).find(L"30 دقيقة") != std::wstring::npos && !AnubisInstantText(L"تقدر تعمل ايه", pc, true).empty(), "instant: uptime and help");
+        Check(AnubisInstantText(L"ليه المعالج عالي", pc, true).empty() && AnubisInstantText(L"نضف الرامات", pc, true).empty() && AnubisInstantText(L"حرارة كارت الشاشة كام", PcNow{}, true).empty(), "instant: why, fix and unknown readings go to him");
+        Check(AnubisOrderOf(L"اسكت") == AnubisOrder::Quiet && AnubisOrderOf(L"انسخ الرد") == AnubisOrder::Copy && AnubisOrderOf(L"make it shorter") == AnubisOrder::Shorter && AnubisOrderOf(L"ترجم الفيديو ده لو سمحت") == AnubisOrder::None, "instant: short orders about the last reply");
     }
     std::printf("%s (%d passed)\n", fails ? "FAILED" : "ALL PASSED", passes);
     return fails ? 1 : 0;

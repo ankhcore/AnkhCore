@@ -12,6 +12,7 @@
 #include <dwrite.h>
 #include <d3d11.h>
 #include <dxgi1_3.h>
+#include <dxgi1_6.h>
 #include <dcomp.h>
 #include <wincodec.h>
 #include <d2d1effects.h>
@@ -33,6 +34,8 @@ using Microsoft::WRL::ComPtr;
 inline D2D1_COLOR_F D2DCol(COLORREF c, float a = 1.0f) { return D2D1::ColorF(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, a); }
 inline D2D1_RECT_F D2DRect(const RECT& r) { return D2D1::RectF(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right), static_cast<float>(r.bottom)); }
 
+// 4.1.5.6: the window being painted now; each window keeps its own gliding card light (CardHoverGlow).
+inline HWND g_glowPaintWnd = nullptr;
 struct D2DSurface {
     HWND hwnd = nullptr;
     ComPtr<ID3D11Device> d3d; ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIFactory2> fac;
@@ -41,16 +44,18 @@ struct D2DSurface {
     ComPtr<ID2D1StrokeStyle> roundCap;
     ComPtr<ID2D1Bitmap1> layer; UINT layerW = 0, layerH = 0; ComPtr<ID2D1Effect> blur;   // offscreen scene for blur effects
     std::vector<D2D1_RECT_F> cardLog; bool logCards = false;   // cards drawn in this frame (glass reveal)
-    ComPtr<IDCompositionVisual> pulseV; ComPtr<IDCompositionSurface> pulseS; ComPtr<IDCompositionEffectGroup> pulseE; bool pulseOn = false; int pulseSize = 0; COLORREF pulseColor = 0; float pulseX = -1, pulseY = -1;
+    ComPtr<IDCompositionVisual> pulseV; ComPtr<IDCompositionEffectGroup> pulseE; ComPtr<IDCompositionSurface> pulseS; bool pulseOn = false, pulseReady = false; HRESULT pulseHr = S_OK; int pulseSize = 0; COLORREF pulseColor = 0; float pulseX = -1, pulseY = -1, pulseAlpha = -1;
     LARGE_INTEGER drawStart{}; float lastFrameMs = 0;
-    ComPtr<ID2D1GradientStopCollection> haloStops; COLORREF haloColor = 0; float haloAlpha = -1;
+    std::unordered_map<COLORREF, ComPtr<ID2D1RadialGradientBrush>> halos;   // one glow brush per colour, kept: its strength is set each use
     ComPtr<IDCompositionDevice> dcomp; ComPtr<IDCompositionTarget> ct; ComPtr<IDCompositionVisual> visual;
+    ComPtr<IDCompositionEffectGroup> winEffect; float winOpacity = 1.0f;
     ComPtr<IDWriteFactory> dw; ComPtr<ID2D1SolidColorBrush> brush;
     struct Fmt { LOGFONTW lf{}; ComPtr<IDWriteTextFormat> fmt; ComPtr<IDWriteInlineObject> ellipsis; };   // the trim sign is sized by its own font
     std::unordered_map<HFONT, Fmt> formats;
     struct Bmp { int w = 0, h = 0; ComPtr<ID2D1Bitmap> bmp; };
     std::unordered_map<const void*, Bmp> bitmaps;    // HBITMAP / HICON / pixel buffer -> device bitmap
     std::unordered_map<uint64_t, ComPtr<ID2D1LinearGradientBrush>> gradients;
+    std::unordered_map<uint64_t, ComPtr<ID2D1RadialGradientBrush>> radials;   // owner: the edge light of a card/button is round, centred on the mouse
     UINT w = 0, h = 0; bool warp = false, drawing = false;
     uint64_t frames = 0, deviceResets = 0;
     POINT cursorLocal{-10000, -10000};
@@ -63,11 +68,24 @@ struct D2DSurface {
         if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.GetAddressOf())))) return false;
         return SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&fac)));
     }
+    // 4.1.0.7 (owner): on a laptop with two graphics cards the window draws on the stronger one (set before the first device).
+    static inline bool highPerformanceGpu = true;
+    std::wstring adapterName;
     // Device-dependent resources (recreated after a GPU reset). Hardware first, WARP (software) as a fallback.
     bool CreateDevice() {
         const D3D_FEATURE_LEVEL fl[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
         warp = false;
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 4, D3D11_SDK_VERSION, &d3d, nullptr, nullptr);
+        HRESULT hr = E_FAIL;
+        ComPtr<IDXGIFactory6> f6; ComPtr<IDXGIAdapter1> ad;
+        if (fac && SUCCEEDED(fac.As(&f6)) &&
+            SUCCEEDED(f6->EnumAdapterByGpuPreference(0, highPerformanceGpu ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE : DXGI_GPU_PREFERENCE_MINIMUM_POWER, IID_PPV_ARGS(&ad)))) {
+            DXGI_ADAPTER_DESC1 ds{};
+            if (SUCCEEDED(ad->GetDesc1(&ds)) && !(ds.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                hr = D3D11CreateDevice(ad.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 4, D3D11_SDK_VERSION, &d3d, nullptr, nullptr);
+                if (SUCCEEDED(hr)) adapterName = ds.Description;
+            }
+        }
+        if (FAILED(hr)) hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 4, D3D11_SDK_VERSION, &d3d, nullptr, nullptr);
         if (FAILED(hr)) { warp = true; hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 4, D3D11_SDK_VERSION, &d3d, nullptr, nullptr); }
         if (FAILED(hr) || FAILED(d3d.As(&dxgi)) || FAILED(f->CreateDevice(dxgi.Get(), &dev)) ||
             FAILED(dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)) || FAILED(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&dcomp)))) return false;
@@ -86,7 +104,20 @@ struct D2DSurface {
         if (FAILED(fac->CreateSwapChainForComposition(d3d.Get(), &d, nullptr, &sc))) return false;
         if (FAILED(dcomp->CreateTargetForHwnd(h, TRUE, &ct)) || FAILED(dcomp->CreateVisual(&visual))) return false;
         visual->SetContent(sc.Get()); ct->SetRoot(visual.Get()); dcomp->Commit();
+        if (winOpacity < 0.999f) SetWindowOpacity(winOpacity);
         return BindTarget();
+    }
+    void SetWindowOpacity(float alpha) {
+        winOpacity = std::clamp(alpha, 0.25f, 1.0f);
+        if (!dcomp || !visual) return;
+        if (winOpacity >= 0.999f) {
+            if (winEffect) { visual->SetEffect(nullptr); winEffect.Reset(); dcomp->Commit(); }
+            return;
+        }
+        if (!winEffect && FAILED(dcomp->CreateEffectGroup(&winEffect))) return;
+        winEffect->SetOpacity(winOpacity);
+        visual->SetEffect(winEffect.Get());
+        dcomp->Commit();
     }
     bool BindTarget() {
         ComPtr<IDXGISurface> surf;
@@ -106,8 +137,8 @@ struct D2DSurface {
     }
     void Reset() {   // GPU reset / driver update / remote session change: drop every device resource and rebuild
         ++deviceResets;
-        readback.Reset(); bmpW = bmpH = 0; haloStops.Reset(); haloAlpha = -1; layer.Reset(); layerW = layerH = 0; blur.Reset(); pulseV.Reset(); pulseS.Reset(); pulseE.Reset(); pulseOn = false; pulseSize = 0;
-        bitmaps.clear(); gradients.clear(); brush.Reset(); target.Reset(); visual.Reset(); ct.Reset(); sc.Reset();
+        readback.Reset(); bmpW = bmpH = 0; halos.clear(); layer.Reset(); layerW = layerH = 0; blur.Reset(); pulseV.Reset(); pulseE.Reset(); pulseS.Reset(); pulseOn = pulseReady = false; pulseHr = S_OK; pulseSize = 0; pulseAlpha = -1;
+        bitmaps.clear(); gradients.clear(); radials.clear(); brush.Reset(); target.Reset(); winEffect.Reset(); visual.Reset(); ct.Reset(); sc.Reset();
         dcomp.Reset(); dc.Reset(); dev.Reset(); dxgi.Reset(); d3d.Reset();
         if (!hwnd) { if (!CreateDevice()) LogE(L"Graphics device was lost and could not be rebuilt."); return; }   // offscreen surface
         if (CreateDevice() && Attach(hwnd)) LogW(L"Graphics device was reset; the window renderer was rebuilt.");
@@ -122,6 +153,7 @@ struct D2DSurface {
         dc->BeginDraw(); dc->SetTransform(D2D1::Matrix3x2F::Identity());
         dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         drawing = true;
+        g_glowPaintWnd = hwnd;
         if (g_ignoreCursor) cursorLocal = {-10000, -10000}; else if (hwnd) { POINT pt{}; GetCursorPos(&pt); ScreenToClient(hwnd, &pt); cursorLocal = pt; }
         QueryPerformanceCounter(&drawStart);
         return true;
@@ -205,31 +237,31 @@ struct D2DSurface {
         }
     }
     // A live indicator's pulse: its own compositor visual with a repeating opacity animation, so it costs the app no frames.
-    void SetPulse(bool on, float x, float y, int size, COLORREF color) {
+    void SetPulse(bool on, float x, float y, int size, COLORREF color, float alpha) {
         if (!visual || !dcomp || !sc) return;
         if (!on) { if (pulseOn) { visual->RemoveVisual(pulseV.Get()); dcomp->Commit(); pulseOn = false; } return; }
         bool changed = false;
         if (!pulseV || pulseSize != size || pulseColor != color) {
             if (pulseOn) { visual->RemoveVisual(pulseV.Get()); pulseOn = false; }
-            pulseV.Reset(); pulseS.Reset(); pulseE.Reset();
-            ComPtr<IDCompositionAnimation> a; ComPtr<IDXGISurface> ds; POINT off{0, 0}; ComPtr<ID2D1Bitmap1> bt;
-            if (FAILED(dcomp->CreateVisual(&pulseV)) || FAILED(dcomp->CreateSurface(size, size, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &pulseS)) ||
-                FAILED(dcomp->CreateEffectGroup(&pulseE)) || FAILED(dcomp->CreateAnimation(&a)) || FAILED(pulseS->BeginDraw(nullptr, IID_PPV_ARGS(&ds), &off))) { LogW(L"Pulse visual could not be created."); pulseV.Reset(); pulseS.Reset(); pulseE.Reset(); return; }
+            pulseV.Reset(); pulseE.Reset(); pulseS.Reset(); pulseReady = false; pulseHr = S_OK; pulseAlpha = -1;
+            if (FAILED(pulseHr = dcomp->CreateVisual(&pulseV)) || FAILED(pulseHr = dcomp->CreateEffectGroup(&pulseE)) || FAILED(pulseHr = dcomp->CreateSurface(size, size, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &pulseS))) { LogW(L"Pulse surface could not be created (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); pulseV.Reset(); pulseE.Reset(); pulseS.Reset(); return; }
+            ComPtr<IDXGISurface> ds; ComPtr<ID2D1Bitmap1> bt; POINT off{0, 0};
+            if (FAILED(pulseHr = pulseS->BeginDraw(nullptr, IID_PPV_ARGS(&ds), &off))) { LogW(L"Pulse surface could not begin drawing (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; }
             const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-            if (SUCCEEDED(dc->CreateBitmapFromDxgiSurface(ds.Get(), &bp, &bt))) {
-                dc->SetTarget(bt.Get()); dc->BeginDraw(); dc->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(off.x), static_cast<float>(off.y)));
-                dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-                Halo(size / 2.f, size / 2.f, size / 2.f, color, .85f);
-                dc->EndDraw(); dc->SetTransform(D2D1::Matrix3x2F::Identity()); dc->SetTarget(target.Get());
-            }
-            pulseS->EndDraw();
-            a->AddSinusoidal(0, .55f, .45f, .5f, 0.f);   // a 2 s period, 0.1 to 1.0
-            pulseE->SetOpacity(a.Get()); pulseV->SetEffect(pulseE.Get()); pulseV->SetContent(pulseS.Get());
-            pulseSize = size; pulseColor = color; pulseX = pulseY = -1; changed = true;
+            if (FAILED(pulseHr = dc->CreateBitmapFromDxgiSurface(ds.Get(), &bp, &bt))) { pulseS->EndDraw(); LogW(L"Pulse bitmap could not be created (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; }
+            dc->SetTarget(bt.Get()); dc->BeginDraw(); dc->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(off.x), static_cast<float>(off.y)));
+            dc->Clear(D2D1::ColorF(0, 0, 0, 0)); Halo(size / 2.f, size / 2.f, size / 2.f, color, .85f);
+            const HRESULT drawHr = dc->EndDraw(); dc->SetTransform(D2D1::Matrix3x2F::Identity()); dc->SetTarget(target.Get());
+            const HRESULT surfaceHr = pulseS->EndDraw(); pulseHr = FAILED(drawHr) ? drawHr : surfaceHr;
+            if (FAILED(pulseHr)) { LogW(L"Pulse content could not be drawn (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; }
+            if (FAILED(pulseHr = pulseV->SetContent(pulseS.Get())) || FAILED(pulseHr = pulseV->SetEffect(pulseE.Get()))) { LogW(L"Pulse content could not be attached (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; }
+            pulseSize = size; pulseColor = color; pulseX = pulseY = -1; pulseReady = true; changed = true;
         }
-        if (pulseX != x || pulseY != y) { pulseV->SetOffsetX(x); pulseV->SetOffsetY(y); pulseX = x; pulseY = y; changed = true; }
-        if (!pulseOn) { visual->AddVisual(pulseV.Get(), TRUE, nullptr); pulseOn = true; changed = true; }
-        if (changed) dcomp->Commit();
+        // Animate the compositor property directly: no app paint and no repeated bitmap work.
+        if (pulseAlpha < 0.f || std::abs(pulseAlpha - alpha) >= .025f) { if (FAILED(pulseHr = pulseE->SetOpacity(alpha))) { LogW(L"Pulse opacity could not be set (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; } pulseAlpha = alpha; changed = true; }
+        if (pulseX != x || pulseY != y) { if (FAILED(pulseHr = pulseV->SetOffsetX(x)) || FAILED(pulseHr = pulseV->SetOffsetY(y))) { LogW(L"Pulse visual could not be positioned (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; } pulseX = x; pulseY = y; changed = true; }
+        if (!pulseOn) { if (FAILED(pulseHr = visual->AddVisual(pulseV.Get(), TRUE, nullptr))) { LogW(L"Pulse visual could not be attached (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); return; } pulseOn = true; changed = true; }
+        if (changed && FAILED(pulseHr = dcomp->Commit())) { pulseOn = false; LogW(L"Pulse visual could not be committed (HRESULT " + std::to_wstring(static_cast<unsigned long>(pulseHr)) + L")."); }
     }
     ID2D1StrokeStyle* RoundCap() {
         if (!roundCap) f->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &roundCap);
@@ -255,15 +287,17 @@ struct D2DSurface {
     }
     // Soft round light that fades to nothing at its edge.
     void Halo(float cx, float cy, float radius, COLORREF c, float a) {
-        if (!haloStops || haloColor != c || haloAlpha != a) {
-            haloStops.Reset();
-            const D2D1_GRADIENT_STOP st[2] = {{0.f, D2DCol(c, a)}, {1.f, D2DCol(c, 0.f)}};
-            if (FAILED(dc->CreateGradientStopCollection(st, 2, &haloStops))) return;
-            haloColor = c; haloAlpha = a;
+        // 4.2.5: the glows breathe, so making the brush for each strength meant new device objects for every glow in every frame
+        if (halos.size() > 256) halos.clear();
+        ComPtr<ID2D1RadialGradientBrush>& b = halos[c];
+        if (!b) {
+            const D2D1_GRADIENT_STOP st[2] = {{0.f, D2DCol(c, 1.f)}, {1.f, D2DCol(c, 0.f)}};
+            ComPtr<ID2D1GradientStopCollection> stops;
+            if (FAILED(dc->CreateGradientStopCollection(st, 2, &stops)) ||
+                FAILED(dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), radius, radius), stops.Get(), &b))) { halos.erase(c); return; }
         }
-        ComPtr<ID2D1RadialGradientBrush> b;
-        if (SUCCEEDED(dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), radius, radius), haloStops.Get(), &b)))
-            dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), b.Get());
+        b->SetCenter(D2D1::Point2F(cx, cy)); b->SetRadiusX(radius); b->SetRadiusY(radius); b->SetOpacity(a);
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), b.Get());
     }
     ID2D1SolidColorBrush* Brush(COLORREF c, float a = 1.0f) { brush->SetColor(D2DCol(c, a)); return brush.Get(); }
     // Linear gradient between two colours, cached per colour/alpha pair (only the end points change between calls).
@@ -279,6 +313,19 @@ struct D2DSurface {
         b->SetStartPoint(p0); b->SetEndPoint(p1);
         return b.Get();
     }
+    // Round gradient c0/a0 at the centre to c1/a1 at `radius` (and beyond), cached per colour/alpha pair.
+    ID2D1RadialGradientBrush* Radial(COLORREF c0, float a0, COLORREF c1, float a1, float cx, float cy, float radius) {
+        const uint64_t key = (static_cast<uint64_t>(c0) << 32) ^ c1 ^ (static_cast<uint64_t>(a0 * 255) << 56) ^ (static_cast<uint64_t>(a1 * 255) << 24);
+        ComPtr<ID2D1RadialGradientBrush>& b = radials[key];
+        if (!b) {
+            const D2D1_GRADIENT_STOP st[2] = {{0.f, D2DCol(c0, a0)}, {1.f, D2DCol(c1, a1)}};
+            ComPtr<ID2D1GradientStopCollection> sc2;
+            if (FAILED(dc->CreateGradientStopCollection(st, 2, &sc2)) ||
+                FAILED(dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), radius, radius), sc2.Get(), &b))) { radials.erase(key); return nullptr; }
+        }
+        b->SetCenter(D2D1::Point2F(cx, cy)); b->SetRadiusX(radius); b->SetRadiusY(radius);
+        return b.Get();
+    }
     void Forget(const void* key) { bitmaps.erase(key); }   // the owner freed the handle: Windows may reuse it for other pixels
     IDWriteTextFormat* Format(HFONT font) {
         LOGFONTW lf{};
@@ -292,12 +339,20 @@ struct D2DSurface {
         if (FAILED(dw->CreateTextFormat(lf.lfFaceName, nullptr, static_cast<DWRITE_FONT_WEIGHT>(lf.lfWeight ? lf.lfWeight : 400),
                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"en-us", &fmt))) return nullptr;
         formats[font] = Fmt{lf, fmt};
+        layouts.clear();   // a new or changed font: nothing laid out with the old one is kept
         return fmt.Get();
     }
     // Lays text out the way DrawTextW does for the flags AnkhCore uses.
+    // 4.2.5: shaping text (Arabic above all) was done again for every line in every frame; a line laid out once is kept.
+    std::unordered_map<std::wstring, ComPtr<IDWriteTextLayout>> layouts;
     ComPtr<IDWriteTextLayout> Layout(const std::wstring& s, HFONT font, float width, float height, UINT fmt) {
         ComPtr<IDWriteTextLayout> l;
         IDWriteTextFormat* tf = Format(font);
+        std::wstring key = s;
+        key += L'\x1';
+        for (const uint64_t v : {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(font)), static_cast<uint64_t>(static_cast<int>(width)), static_cast<uint64_t>(static_cast<int>(height)), static_cast<uint64_t>(fmt)})
+            key += std::to_wstring(v) + L',';
+        if (const auto kept = layouts.find(key); tf && kept != layouts.end()) return kept->second;
         if (!tf || FAILED(dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), tf, std::max(0.0f, width), std::max(0.0f, height), &l))) return nullptr;
         const bool rtl = (fmt & DT_RTLREADING) != 0;   // Arabic paragraphs: the "leading" edge is then the right one
         if (rtl) l->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
@@ -311,6 +366,8 @@ struct D2DSurface {
             DWRITE_TRIMMING t{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
             l->SetTrimming(&t, ff.ellipsis.Get());
         }
+        if (layouts.size() >= 1500) layouts.clear();
+        layouts.emplace(std::move(key), l);
         return l;
     }
     // Device bitmap for premultiplied BGRA pixels, keyed by their owner (`copy`: refresh the pixels every call).

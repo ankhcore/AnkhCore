@@ -124,6 +124,7 @@ struct EngineProcess {
                 else LogW(L"Engine: a manual fan speed was refused (fan control is switched off in this build).");
             }
             else if (type == IpcCmdNet) { const uint32_t mode = r.U32(); const std::wstring guid = r.S(); if (!r.Done() || mode > NetManual || guid.size() > 64) return; tel.SetNetSelection(static_cast<int>(mode), guid); }
+            else if (type == IpcCmdGuard) { const bool on = r.B(); const int lim = static_cast<int>(r.D()); if (!r.Done()) return; Hub().SetHeatGuard(on, lim); }
             else if (type == IpcCmdShutdown) { PostMessageW(wnd, WM_CLOSE, 0, 0); return; }
             else return;   // unknown message: drop the connection
         }
@@ -150,6 +151,7 @@ struct EngineProcess {
         tel.Configure(Cfg().Int(L"monitor.intervalSec", 1, 1, 60), Cfg().Int(L"monitor.historyMin", 15, 1, 1440) * 60, AlertEngine().rules);
         tel.SetNetSelection(Cfg().Int(L"sidebar.netMode", NetAuto, NetAuto, NetManual), Cfg().Str(L"sidebar.netAdapter", L""));
         if (Cfg().Bool(L"monitoring.autoStart", true)) Hub().Start();
+        if (!kTestBuild) Hub().SetHeatGuard(Cfg().Bool(L"cpuguard.on", true), Cfg().Int(L"cpuguard.limit", 85, 70, 90));
         tel.Start(wnd, WM_APP + 77);
         HANDLE srv = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { Get().Serve(); return 0; }, nullptr, 0, nullptr);
         // its own thread: a frozen window can also block the pipe the other threads write to
@@ -201,6 +203,7 @@ public:
         EnterCriticalSection(&cs_); net_ = w.b; LeaveCriticalSection(&cs_);
         if (connected_) conn_.Send(IpcCmdNet, w.b);
     }
+    void Guard(bool on, int limitC) { IpcWriter w; w.B(on); w.D(limitC); if (connected_) conn_.Send(IpcCmdGuard, w.b); }
     void Fan(int percent, int fanIndex = -1) { IpcWriter w; w.D(percent); if (fanIndex >= 0) w.D(fanIndex); if (connected_) conn_.Send(IpcCmdFan, w.b); }
     // Tray Exit and session end (D26): the engine, poller and helper all stop.
     void Shutdown() {

@@ -14,6 +14,7 @@
 // another version), --allow-downgrade, and in the test build --sandbox-test (automated scenarios inside
 // the test folder; report in %LOCALAPPDATA%\AnkhCore-Test\setup-sandbox-report.txt).
 #include <filesystem>
+#include <sstream>
 #include "base.h"
 #include "eng_powertoys.h"
 #include "inflate.h"
@@ -29,10 +30,15 @@
 #include "package_components.h"
 #include "ankpack.h"
 #include "eng_modsupdate.h"
+#include "eng_ptah.h"
+#include "res_download.h"
 #include <thread>
 #include <mutex>
 #include "ui.h"
 #include "material.h"
+#include "update_txn.h"
+#include "install_check.h"
+#include "update_preflight.h"
 #include <tlhelp32.h>
 #include <map>
 #pragma comment(lib, "version.lib")
@@ -58,6 +64,18 @@ bool CopyTree(const std::wstring& from, const std::wstring& to) {
     for (const auto& d : ListDir(from, true)) if (!CopyTree(from + L"\\" + d, to + L"\\" + d)) return false;
     for (const auto& f : ListDir(from, false)) if (!CopyFileW((from + L"\\" + f).c_str(), (to + L"\\" + f).c_str(), FALSE)) return false;
     return true;
+}
+// Writes back every file of a copy that differs now. All of them are attempted.
+bool RestoreCopy(const std::wstring& copy, const std::wstring& to) {
+    bool ok = true;
+    for (const auto& d : ListDir(copy, true)) ok = RestoreCopy(copy + L"\\" + d, to + L"\\" + d) && ok;
+    for (const auto& f : ListDir(copy, false)) {
+        const std::wstring source = copy + L"\\" + f, target = to + L"\\" + f;
+        if (FileExists(target) && Sha256File(target) == Sha256File(source)) continue;
+        EnsureDir(to);
+        ok = CopyFileW(source.c_str(), target.c_str(), FALSE) && ok;
+    }
+    return ok;
 }
 // One optional file whose SHA-256 is known (a component listed in COMPONENTS.sha256): written beside its target, checked, then swapped in
 // (PlaceFile), so a cut in the middle never leaves a half-written file at the target.
@@ -153,7 +171,18 @@ bool WaitGone(const wchar_t* name, DWORD ms) {
 }
 // Closes AnkhCore through its own Exit command (the tray menu's), then the helper with "quit" (it restores
 // automatic fan control). Ending the helper by force is the last resort, as in AnkhCore itself.
+// 4.1.5.6: the browser toolkit starts AnkhCore.exe as its bridge again within 30 s of losing it (background.js alarm),
+// so an update that killed it found a new one and gave up ("AnkhCore is still running"). Take the bridge out of the
+// browsers' list first; AnkhCore puts it back at its next start (BrowserAiRegister).
+void UnregisterBrowserBridge() {
+    if (kTestBuild) return;
+    HKEY hive = OpenUserHive();
+    for (const wchar_t* root : {L"Software\\Google\\Chrome", L"Software\\Microsoft\\Edge", L"Software\\BraveSoftware\\Brave-Browser"})
+        RegDeleteTreeW(hive ? hive : HKEY_CURRENT_USER, (std::wstring(root) + L"\\NativeMessagingHosts\\com.ankhcore.bridge").c_str());
+    if (hive) RegCloseKey(hive);
+}
 bool StopAnkhCore(std::wstring& why) {
+    UnregisterBrowserBridge();
     const auto app = ProcessesInAppDir(L"AnkhCore.exe");
     if (!app.empty()) {
         struct PidList { const std::vector<DWORD>* pids; } ctx{&app};
@@ -165,7 +194,16 @@ bool StopAnkhCore(std::wstring& why) {
                 PostMessageW(h, WM_COMMAND, 103, 0);   // "Exit" (2.2 and 2.5)
             return TRUE; }, reinterpret_cast<LPARAM>(&ctx));
         LogI(L"Setup: asked the running AnkhCore to exit.");
-        if (!WaitGone(L"AnkhCore.exe", 20000)) { why = L"AnkhCore is still running. Close it from its tray icon (Exit), then run the setup again."; return false; }
+        if (!WaitGone(L"AnkhCore.exe", 20000)) {   // 4.1.0.4: an update must not stop here
+            // 4.1.5.6: end every copy in the program folder, several times: a bridge started just before the
+            // browsers lost it must not stop the update.
+            for (int i = 0; i < 8 && !ProcessesInAppDir(L"AnkhCore.exe").empty(); ++i) {
+                for (DWORD pid : ProcessesInAppDir(L"AnkhCore.exe"))
+                    if (HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) { TerminateProcess(h, 0); CloseHandle(h); }
+                WaitGone(L"AnkhCore.exe", 1500);
+            }
+            if (!WaitGone(L"AnkhCore.exe", 3000)) { why = L"AnkhCore is still running. Close it from its tray icon (Exit), then run the setup again."; return false; }
+        }
     }
     if (!ProcessesInAppDir(L"AnkhSensors.exe").empty()) {
         Hub().StopHelper();
@@ -220,6 +258,12 @@ struct Options {
     bool hideWindhawkTray = true;         // Official Windhawk HideTrayIcon=1 setting. 4.0.1: always applied, no longer a choice in the window
     bool failUserBackupForTest = false;   // test seam: simulates user-data backup failure before CleanInstall
     bool modsUpdateOnly = false;          // 4.0.1.2: the package is an update pack with changed mods (no Windhawk setup): settings are kept
+    // 4.1.0.5 (owner): the new pages. Effects: every mod and AnkhCore's own motion and lights are on; the person may switch some off.
+    std::wstring iconPack = L"amy-dark";  // Icons page: the pack applied after the install (empty: keep Windows' icons)
+    std::vector<std::wstring> modsOff;    // mod ids the person switched off on the Effects page
+    bool appMotion = true, appGlow = true;
+    bool agreed = false;                  // Agreement page: Install stays off until this is ticked
+    bool holdModsRecord = false;          // in-app update: keep the record of the replaced mods until the new version has started
 };
 struct Outcome {
     bool ok = false;
@@ -227,6 +271,7 @@ struct Outcome {
     InstallKind kind = InstallKind::Fresh;
     Ver from;
     std::wstring backup;
+    std::wstring modsRecord;   // set only with holdModsRecord
     bool deferred = false;
     std::vector<std::wstring> warnings;
     bool taskbarApplied = false;
@@ -245,6 +290,7 @@ struct Outcome {
     std::wstring suxSummary;
     std::wstring themeAssetsSummary;
     bool restartRequired = false;
+    int leftovers = 0;   // files of older versions cleared before the new ones were placed
 };
 using Progress = std::function<void(const std::wstring&, int)>;
 
@@ -280,6 +326,36 @@ bool StagePackages(const std::wstring& exeDir, const std::function<void(const st
     }
     return true;
 }
+// 4.1.0.4: one exe. The packs live in the "resources" release; components.txt names them with their SHA-256 and is signed
+// with AnkhCore's key, so a newer pack can be published without a new installer. Lines: <sha256> <size> <local name> <asset>.
+// A pack already downloaded and unchanged is not fetched again.
+bool FetchOnlinePackage(const std::wstring& dir, const std::function<void(const std::wstring&)>& onText) {
+    const AuBackend be = AuLiveBackend();
+    EnsureDir(dir);
+    const std::wstring list = dir + L"\\components.txt", sig = dir + L"\\components.sig";
+    onText(L"Checking the latest installation files...");
+    const std::string base = kResBaseUrl;
+    if (!be.download(base + "components.txt", list, 65536) || !be.download(base + "components.sig", sig, 4096)) { StageError() = L"The installation files could not be downloaded. Check the internet connection and run Setup again."; return false; }
+    const std::string text = ReadText(list);
+    if (!AuVerify(kAuPublicKey, AuSigText("components", Sha256File(list), ""), ReadText(sig))) { StageError() = L"The list of installation files is not signed by AnkhCore. Nothing was installed."; return false; }
+    std::istringstream in(text);
+    std::string sha, name, asset; uint64_t size = 0;
+    std::vector<std::wstring> wanted;
+    while (in >> sha >> size >> name >> asset) {
+        if (name.find_first_of("\\/:") != std::string::npos) { StageError() = L"The list of installation files is not valid."; return false; }
+        const std::wstring wname = Utf8ToW(name);
+        wanted.push_back(wname);
+        std::wstring why; int last = -1;
+        if (!AuFetch(be, base + asset, sha, size, dir + L"\\" + wname, [&](uint64_t d, uint64_t t) {
+                const int pct = t ? static_cast<int>(d * 100 / t) : 0;
+                if (pct != last) { last = pct; onText(L"Downloading " + wname + L" (" + std::to_wstring(pct) + L"%)"); }
+            }, why)) { StageError() = wname + L": " + why; return false; }
+    }
+    if (wanted.empty()) { StageError() = L"The list of installation files is empty."; return false; }
+    for (const auto& f : ListDir(dir, false, L"*.ankhcore"))
+        if (std::find(wanted.begin(), wanted.end(), f) == wanted.end()) DeleteFileW((dir + L"\\" + f).c_str());
+    return true;
+}
 std::wstring ComponentRoot() {
     if (kTestBuild) { wchar_t b[MAX_PATH]{}; if (GetEnvironmentVariableW(L"ANKH_COMPONENT_ROOT", b, MAX_PATH) && *b) return b; }
     if (!StagedRoot().empty()) return StagedRoot();
@@ -306,6 +382,29 @@ std::wstring VerifyComponent(const Components& c, const std::wstring& rel) {
     if (DirExists(c.root + L"\\" + rel)) ListFilesRel(c.root, rel, present);
     else if (FileExists(c.root + L"\\" + rel)) present.push_back(rel);
     return CheckComponent(c.m, rel, present, [&](const std::wstring& k) { return Sha256File(c.root + L"\\" + k); });
+}
+// Since 4.1, preview packages contain metadata and optional PNGs. Never copy
+// arbitrary siblings or overwrite a locally installed complete theme.
+bool InstallIconPreviews(const Components& comp, const std::wstring& app) {
+    const auto from = comp.root + L"\\IconThemes";
+    bool ok = true;
+    for (const auto& d : ListDir(from, true)) {
+        const auto rel = L"IconThemes\\" + d;
+        if (FileExists(from + L"\\" + d + L"\\theme.ini")) continue;
+        if (!FileExists(from + L"\\" + d + L"\\theme.json") || !VerifyComponent(comp, rel).empty()) {
+            ok = false;
+            continue;
+        }
+        const auto target = app + L"\\" + rel;
+        if (FileExists(target + L"\\theme.ini")) continue;
+        EnsureDir(target);
+        for (const auto f : {L"theme.json", L"preview.png"}) {
+            const auto src = from + L"\\" + d + L"\\" + f;
+            const auto dst = target + L"\\" + f;
+            if (FileExists(src) && !FileExists(dst) && !CopyFileW(src.c_str(),dst.c_str(),TRUE)) ok = false;
+        }
+    }
+    return ok;
 }
 std::wstring FindTaskbarProfileRegPath() { return ComponentRoot() + L"\\AnkhCore_Taskbar_Profile.reg"; }
 
@@ -427,12 +526,12 @@ bool RestoreTaskbarProfileBackup(const std::wstring& backupFilePath) {
 // Prebuilt icon themes in this package (D41 / INS-3): IconPacks() ids whose folder is beside the setup.
 std::vector<std::wstring> PackageIconThemes() {
     std::vector<std::wstring> v;
-    for (const auto& p : IconPacks()) if (DirExists(ComponentRoot() + L"\\IconThemes\\" + IconThemeFolderName(p.id))) v.push_back(p.id);
+    for (const auto& p : IconPacks()) if (FileExists(ComponentRoot() + L"\\IconThemes\\" + IconThemeFolderName(p.id) + L"\\theme.ini")) v.push_back(p.id);
     return v;
 }
 constexpr wchar_t kRedirectModRel[] = L"Mods\\icon-resource-redirect.wh.cpp";
 constexpr wchar_t kWhBundleDir[]    = L"Windhawk";
-constexpr wchar_t kWhSetupRel[]     = L"Windhawk\\windhawk_setup_offline.exe";
+constexpr wchar_t kPtahAppRel[]     = L"Windhawk\\app";   // the Ptah engine files
 constexpr wchar_t kWhRegRel[]       = L"Windhawk\\Windhawk_Mods_Settings.reg";
 constexpr wchar_t kWhSrcRel[]       = L"Windhawk\\ModsSource";
 constexpr wchar_t kWhMods64Rel[]    = L"Windhawk\\Mods64";
@@ -443,7 +542,7 @@ int PackageWindhawkModCount() {   // 3.1.0: the number shown on the Options page
 }
 bool PackageHasWindhawkBundle() {
     const std::wstring root = ComponentRoot();
-    return FileExists(root + L"\\" + kWhSetupRel) &&
+    return FileExists(root + L"\\" + kPtahAppRel + L"\\windhawk.exe") &&
            FileExists(root + L"\\" + kWhRegRel) &&
            DirExists(root + L"\\" + kWhSrcRel) &&
            DirExists(root + L"\\" + kWhMods64Rel);
@@ -522,6 +621,13 @@ inline std::wstring SetupWhTrayRegSubkey() {
                       : std::wstring(L"SOFTWARE\\Windhawk\\Settings");
 }
 
+// Owner: people must not see Windhawk's "Mod tasks in progress" window. Windhawk has no off switch for it, only the wait
+// before it shows (milliseconds), so the longest wait is set.
+constexpr DWORD kModDialogNever = 0x7FFFFFFF;
+bool DelayModTasksDialog(HKEY root, const std::wstring& subkey) {
+    return RegSetKeyValueW(root, subkey.c_str(), L"ModTasksDialogDelay", REG_DWORD, &kModDialogNever, sizeof(kModDialogNever)) == ERROR_SUCCESS;
+}
+
 bool ApplyWindhawkHideTrayIcon(std::wstring& outSummary) {
     const HKEY root = SetupWhTrayRegRoot();
     const std::wstring subkey = SetupWhTrayRegSubkey();
@@ -541,6 +647,7 @@ bool ApplyWindhawkHideTrayIcon(std::wstring& outSummary) {
         const DWORD v = 1;
         rc = RegSetValueExW(k, L"HideTrayIcon", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&v), sizeof(v));
         RegCloseKey(k);
+        DelayModTasksDialog(root, subkey);
         DWORD got = 0, sz = sizeof(got), type = 0;
         const bool ok = (rc == ERROR_SUCCESS) &&
                         (RegGetValueW(root, subkey.c_str(), L"HideTrayIcon", RRF_RT_REG_DWORD, &type, &got, &sz) == ERROR_SUCCESS) &&
@@ -558,6 +665,7 @@ bool ApplyWindhawkHideTrayIcon(std::wstring& outSummary) {
         outSummary = L"Windhawk tray icon: Windhawk is not installed yet (skipped)";
         return false;
     }
+    if (!DelayModTasksDialog(root, subkey)) LogW(L"Setup: Windhawk's mod window delay could not be set.");   // before the restart below, so it is read
 
     if (hasCli) {
         JVal doc; std::wstring cliErr;
@@ -631,26 +739,122 @@ bool ReplacePowerToysClean(const std::wstring& installerExe, std::wstring& note,
     note = L"PowerToys: the old version was removed and cleaned" + (bak.empty() ? std::wstring() : L" (settings backed up to " + bak + L")");
     return true;
 }
+// 4.1.0.4 (owner): Windhawk's own uninstaller left a PC half removed (neither usable nor gone), so Setup removes it itself:
+// service stopped and deleted, processes ended, registry exported then deleted, folders renamed to .old.
 bool ReplaceWindhawkClean(std::wstring& note, std::vector<std::wstring>& warnings) {
-    const std::wstring data = WindhawkData();
-    std::wstring bak;
-    if (!BackupToolData(data, L"Windhawk", bak)) { note = L"Windhawk: left as it is (its data could not be backed up first)"; warnings.push_back(L"Windhawk was not replaced: its data could not be backed up, so nothing was removed."); return false; }
-    StopWindhawk();
-    const std::wstring dir = KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk", un = dir + L"\\uninstall.exe";
-    if (FileExists(un)) {
-        LogI(L"Setup: uninstalling the installed Windhawk (" + un + L")");
-        Run(un, L"/S _?=" + dir, true, 5u * 60u * 1000u);   // _?= keeps the NSIS uninstaller in place so that Run waits for it
+    EnsureDir(BackupRoot());
+    const std::wstring stamp = ToolStamp();
+    const std::wstring reg = SysDir() + L"\\reg.exe";
+    Run(reg, L"export HKLM\\SOFTWARE\\Windhawk \"" + BackupRoot() + L"\\Windhawk-registry-" + stamp + L".reg\" /y /reg:64", true, 60000);
+    ServiceControlWait(L"Windhawk", false);
+    for (int i = 0; i < 3; ++i) { KillProcess(L"windhawk-ui.exe", 400); KillProcess(L"windhawk-mod.exe", 0); KillProcess(L"windhawk.exe", 400); }
+    Run(SysDir() + L"\\sc.exe", L"delete Windhawk", true, 30000);
+    bool reboot = false;
+    for (const std::wstring& d : {KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk", WindhawkData()}) {
+        if (!DirExists(d)) continue;
+        std::wstring to = d + L".old";
+        if (DirExists(to)) to += L"-" + stamp;
+        if (MoveFileExW(d.c_str(), to.c_str(), 0)) continue;
+        // Something still holds a file inside: take away what marks it as installed; Setup writes its own files over the rest.
+        reboot = true;
+        for (const wchar_t* f : {L"\\windhawk-ui.exe", L"\\uninstall.exe", L"\\windhawk.exe"})
+            if (FileExists(d + f)) MoveFileExW((d + f).c_str(), (d + f + L".old-" + stamp).c_str(), 0);
     }
-    if (FileExists(WindhawkExePath())) { note = L"Windhawk: the old version could not be removed; left as it is"; warnings.push_back(L"The installed Windhawk could not be uninstalled; it was kept and the new one was not installed over it."); return false; }
-    RemoveItem(dir); RemoveItem(data);   // the clean: its data was copied to the Backup folder above
-    note = L"Windhawk: the old version was removed and cleaned" + (bak.empty() ? std::wstring() : L" (data backed up to " + bak + L")");
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk");
+    Run(reg, L"delete HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Windhawk /f /reg:64", true, 30000);
+    Run(reg, L"delete HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Windhawk /f /reg:32", true, 30000);
+    RemoveItem(KnownFolder(FOLDERID_CommonPrograms) + L"\\Windhawk.lnk");
+    if (FullWindhawkInstalled()) { note = L"Windhawk: it could not be removed; restart Windows and run Setup again"; warnings.push_back(note); return false; }
+    note = L"Windhawk: removed (folders kept as .old, registry saved in the Backup folder)";
+    if (reboot) warnings.push_back(L"Some Windhawk files were in use. Restart Windows once to finish.");
     return true;
 }
+bool CopyPtahFiles(const Components& comp, const std::wstring& rel, const std::wstring& dst) {
+    EnsureDir(dst);
+    for (const auto& d : ListDir(comp.root + L"\\" + rel, true)) if (!CopyPtahFiles(comp, rel + L"\\" + d, dst + L"\\" + d)) return false;
+    for (const auto& f : ListDir(comp.root + L"\\" + rel, false)) {
+        const std::wstring r = rel + L"\\" + f, to = dst + L"\\" + f;
+        const auto it = comp.m.sha.find(ComponentKey(r));
+        if (it == comp.m.sha.end()) return false;
+        if (!PlaceVerifiedFile(comp.root + L"\\" + r, to, it->second) && !(FileExists(to) && Sha256File(to) == it->second)) return false;
+    }
+    return true;
+}
+// A mod the package ships as local@<id> replaces <id>: left beside it, both copies run and fight (owner, 2026-12-12).
+std::vector<std::wstring> PackageModIds(const Components& comp) {
+    std::vector<std::wstring> ids;
+    for (const auto& f : ListDir(comp.root + L"\\" + kWhSrcRel, false)) if (f.size() > 7 && f.compare(f.size() - 7, 7, L".wh.cpp") == 0) ids.push_back(f.substr(0, f.size() - 7));
+    return ids;
+}
+#include "mod_choices.h"
+// The sandbox works on keys of its own under the test build's key.
+inline HKEY ModsHive() { return kTestBuild ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE; }
+std::wstring ModsKey() { return kTestBuild ? std::wstring(kPrefKey) + L"\\Sandbox\\Mods" : std::wstring(L"SOFTWARE\\Windhawk\\Engine\\Mods"); }
+std::wstring ModMarksKey() { return kTestBuild ? std::wstring(kPrefKey) + L"\\Sandbox\\ModMoves" : std::wstring(L"SOFTWARE\\AnkhCore\\ModMoves"); }
+bool OpenModKeys(HKEY& mods, HKEY& marks) {
+    return RegCreateKeyExW(ModsHive(), ModsKey().c_str(), 0, nullptr, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, nullptr, &mods, nullptr) == ERROR_SUCCESS &&
+           RegCreateKeyExW(ModsHive(), ModMarksKey().c_str(), 0, nullptr, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, nullptr, &marks, nullptr) == ERROR_SUCCESS;
+}
+// Capture ownership before import. Never retire an old mod when both IDs already existed.
+std::vector<std::wstring> PendingModMoves(const std::vector<std::wstring>& ids) {
+    std::vector<std::wstring> moves;
+    HKEY mods = nullptr, marks = nullptr;
+    if (OpenModKeys(mods, marks)) moves = PlanModMoves(mods, marks, ids);
+    if (marks) RegCloseKey(marks);
+    if (mods) RegCloseKey(mods);
+    return moves;
+}
+
+// Import defaults first, then overlay the user's choices. A failed copy never authorizes deletion.
+bool FinishModMoves(const std::vector<std::wstring>& moves, const std::wstring& data) {
+    if (moves.empty()) return true;
+    HKEY mods = nullptr, marks = nullptr;
+    bool ok = OpenModKeys(mods, marks);
+    for (const auto& id : moves) {
+        if (!mods || !marks) break;
+        const auto old = id.substr(6);
+        const LONG rc = FinishModMove(mods, marks, id);
+        if (rc) {
+            LogI(L"Setup: could not migrate " + old + L", error " + std::to_wstring(rc) + L"; it is tried again at the next update.");
+            ok = false;
+            continue;
+        }
+        if (!DeleteFileW((data + L"\\ModsSource\\" + old + L".wh.cpp").c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+            LogI(L"Setup: obsolete source still present for " + old);
+    }
+    if (marks) RegCloseKey(marks);
+    if (mods) RegCloseKey(mods);
+    return ok;
+}
+// Everything the mods part of an update overwrites, recorded before the first change (files, mod settings, AnkhCore's settings).
+bool RecordModsState(const Components& comp, const std::wstring& data, UpdateTxn& txn) {
+    EnsureDir(BackupRoot());
+    if (!txn.Begin(BackupRoot() + L"\\update-record-" + ToolStamp() + L"-" + std::to_wstring(GetTickCount64()))) return false;
+    bool ok = txn.SaveFile((kTestBuild ? SetupDataRoot() : KnownFolder(FOLDERID_RoamingAppData) + L"\\AnkhCore") + L"\\settings.json");
+    ok = ok && txn.SaveKey(ModsHive(), ModMarksKey(), std::wstring(kPrefKey) + L"\\UpdateRecord\\ModMoves");
+    ok = ok && txn.SaveKey(ModsHive(), ModsKey(), std::wstring(kPrefKey) + L"\\UpdateRecord\\Mods");
+    const std::pair<const wchar_t*, std::wstring> dirs[] = {{kWhSrcRel, data + L"\\ModsSource"}, {kWhMods64Rel, data + L"\\Engine\\Mods\\64"}, {kWhMods32Rel, data + L"\\Engine\\Mods\\32"}};
+    for (const auto& [rel, dst] : dirs) for (const auto& f : ListDir(comp.root + L"\\" + rel, false)) ok = ok && txn.SaveFile(dst + L"\\" + f);
+    for (const auto& id : PackageModIds(comp)) {   // the sources a move to local@ removes
+        const std::wstring old = id.size() > 6 && id.rfind(L"local@", 0) == 0 ? data + L"\\ModsSource\\" + id.substr(6) + L".wh.cpp" : std::wstring();
+        if (!old.empty() && FileExists(old)) ok = ok && txn.SaveFile(old);
+    }
+    return ok;
+}
+// A failed stage puts back what the record holds. Returns the sentence for the person.
+std::wstring RestoreModsState(const std::wstring& record) {
+    if (UpdateTxn::Restore(record)) { UpdateTxn::Discard(record); return L" The previous mods and their settings were put back."; }
+    return L" Some previous mod files could not be put back; they are in " + record + L".";
+}
 // 4.0.1.2: mods that came in an update pack. Verified like the full package; the person's choices stay (see eng_modsupdate.h).
-bool ApplyModsUpdate(const Components& comp, std::wstring& note) {
+bool ApplyModsUpdate(const Components& comp, std::wstring& note, std::wstring* record = nullptr) {
     if (!comp.loaded) { note = L"The mods in the update were not applied: " + comp.err; return false; }
     if (!kTestBuild && !FileExists(WindhawkExePath())) { note = L"The mods in the update were not applied: Windhawk is not installed. Run the full AnkhCore package once."; return false; }
     const std::wstring data = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
+    UpdateTxn txn;
+    if (!RecordModsState(comp, data, txn)) { UpdateTxn::Discard(txn.Dir()); note = L"The mods in the update were not applied: the current ones could not be backed up first."; return false; }
+    if (record) *record = txn.Dir();
+    if (UpdateState s = ReadUpdateState(SetupDataRoot()); s.Interrupted()) { s.mods = txn.Dir(); WriteUpdateState(SetupDataRoot(), s); }   // a cut from here on puts the mods back too
     int copied = 0, failed = 0;
     const std::pair<const wchar_t*, std::wstring> dirs[] = {{kWhSrcRel, data + L"\\ModsSource"}, {kWhMods64Rel, data + L"\\Engine\\Mods\\64"}, {kWhMods32Rel, data + L"\\Engine\\Mods\\32"}};
     for (const auto& [rel, dst] : dirs) {
@@ -664,8 +868,15 @@ bool ApplyModsUpdate(const Components& comp, std::wstring& note) {
             else ++failed;
         }
     }
+    if (failed) {
+        note = L"Mod files incomplete. Registry import and replacement skipped." + RestoreModsState(txn.Dir());
+        if (record) record->clear();
+        return false;
+    }
     bool regOk = true;
+    const auto moves = PendingModMoves(PackageModIds(comp));
     const std::wstring reg = comp.root + L"\\" + kWhRegRel;
+    if (!kTestBuild && !FileExists(reg) && !moves.empty()) regOk = false;
     if (!kTestBuild && FileExists(reg)) {
         const auto it = comp.m.sha.find(ComponentKey(kWhRegRel));
         std::vector<uint8_t> b;
@@ -685,8 +896,119 @@ bool ApplyModsUpdate(const Components& comp, std::wstring& note) {
             }
         }
     }
-    note = L"Mods updated: " + std::to_wstring(copied) + L" file(s)" + (failed ? L", " + std::to_wstring(failed) + L" could not be written" : L"") + (regOk ? L"; your mod settings were kept." : L"; their settings could not be applied.");
-    return failed == 0 && regOk;
+    if (failed == 0 && regOk) regOk = FinishModMoves(moves, data);
+    bool listOk = true;
+    if (regOk) {   // the list of the package's mods follows the update too: a stale one reported renamed mods as missing (2026-12-14)
+        std::string list; for (const auto& id : PackageModIds(comp)) list += WToUtf8(id) + "\n";
+        if (!list.empty()) { EnsureDir(DataDir()); listOk = WriteAtomic(DataDir() + L"\\windhawk-bundle-mods.txt", reinterpret_cast<const uint8_t*>(list.data()), list.size()); }
+    }
+    note = L"Mods updated: " + std::to_wstring(copied) + L" file(s)" + (regOk ? L"; your mod settings were kept." : L"; their settings could not be applied.");
+    if (!listOk) note += L" The list of the package's mods could not be saved, so AnkhCore may report renamed mods as missing.";
+    if (!regOk) note += RestoreModsState(txn.Dir());
+    if (record && !regOk) record->clear();
+    if (!record && regOk) UpdateTxn::Discard(txn.Dir());
+    return regOk;
+}
+// ---------------------------------------------------------------- before the first write, and after a cut
+// One setup at a time changes the program folder.
+struct SetupLock {
+    HANDLE h = CreateMutexW(nullptr, FALSE, (std::wstring(L"Global\\AnkhCoreSetupRun") + kInstanceTag).c_str());
+    bool held = h && GetLastError() != ERROR_ALREADY_EXISTS;
+    ~SetupLock() { if (h) CloseHandle(h); }
+};
+// Tests only: stands in for the free space of a drive.
+std::function<bool(const std::wstring&, uint64_t&)>& FreeFault() { static std::function<bool(const std::wstring&, uint64_t&)> f; return f; }
+std::wstring VolumeOf(const std::wstring& p) { wchar_t b[MAX_PATH]{}; return GetVolumePathNameW(p.c_str(), b, MAX_PATH) ? std::wstring(b) : p; }
+// Empty when there is room, or when Windows does not say how much is free.
+std::wstring SpaceShortfall(uint64_t incoming, bool copiesCurrent) {
+    const std::wstring appVolume = VolumeOf(AppDir()), backupVolume = VolumeOf(BackupRoot());
+    const bool otherDrive = Lower(appVolume) != Lower(backupVolume);
+    uint64_t app = incoming + (256ull << 20), backup = 0;
+    if (copiesCurrent || otherDrive) (otherDrive ? backup : app) += ProgramBytes(AppDir());
+    for (const auto& [dir, need] : {std::pair<std::wstring, uint64_t>{AppDir(), app}, {BackupRoot(), backup}}) {
+        uint64_t free = 0;
+        if (!need || !(FreeFault() ? FreeFault()(dir, free) : FreeBytes(dir, free)) || free >= need) continue;
+        return L"Not enough free space on " + VolumeOf(dir) + L": about " + FormatBytes(need) + L" are needed and " + FormatBytes(free) + L" are free.";
+    }
+    return {};
+}
+// The first file of the current program (or of the mods an update pack replaces) that another program holds. A scanner gets 5 s to let go.
+std::wstring BusyBeforeUpdate(bool mods) {
+    for (int attempt = 0;; ++attempt) {
+        std::wstring busy;
+        for (const auto& item : ReplacedItems()) if (busy.empty() && Exists(AppDir() + L"\\" + item)) busy = FirstBusy(AppDir() + L"\\" + item);
+        if (mods && busy.empty()) {
+            const Components comp = LoadComponents();
+            const std::wstring data = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
+            const std::pair<const wchar_t*, std::wstring> dirs[] = {{kWhSrcRel, data + L"\\ModsSource"}, {kWhMods64Rel, data + L"\\Engine\\Mods\\64"}, {kWhMods32Rel, data + L"\\Engine\\Mods\\32"}};
+            for (const auto& [rel, dst] : dirs) for (const auto& f : ListDir(comp.root + L"\\" + rel, false))
+                if (busy.empty() && FileExists(dst + L"\\" + f) && Sha256File(dst + L"\\" + f) != Sha256File(comp.root + L"\\" + rel + L"\\" + f) && FileBusy(dst + L"\\" + f)) busy = dst + L"\\" + f;
+        }
+        if (busy.empty() || attempt >= 10) return busy;
+        Sleep(500);
+    }
+}
+std::wstring BusyMessage(const std::wstring& path) {
+    return L"Another program is using " + path + L". Nothing was changed. AnkhCore does not close your programs: close the one using it (or restart Windows), then run the update again.";
+}
+// Puts back what an update that stopped half way had changed. Safe to run again if it is cut too.
+bool RecoverInterrupted(std::wstring& note) {
+    const std::wstring dir = SetupDataRoot();
+    const UpdateState s = ReadUpdateState(dir);
+    if (!s.Interrupted()) return true;
+    const auto ours = [](const std::wstring& p) { return p.empty() || (Lower(p).rfind(Lower(BackupRoot() + L"\\"), 0) == 0 && p.find(L"..") == std::wstring::npos); };
+    if (!ours(s.backup) || !ours(s.repair) || !ours(s.mods)) { note = L"The record of the unfinished update points outside AnkhCore's backup folder. Nothing was changed."; return false; }
+    std::wstring err;
+    if (!StopAnkhCore(err)) { note = err + L" Nothing was changed."; return false; }
+    if (const std::wstring busy = BusyBeforeUpdate(false); !busy.empty()) { note = BusyMessage(busy); return false; }
+    bool ok = true;
+    if (!s.repair.empty()) {
+        if (DirExists(s.repair)) { ok = RestoreCopy(s.repair, AppDir()); if (ok) RemoveItem(s.repair); }
+    } else if (!s.backup.empty()) {
+        for (const auto& item : ReplacedItems()) {
+            const std::wstring live = AppDir() + L"\\" + item, kept = s.backup + L"\\" + item;
+            const bool had = (L";" + s.had).find(L";" + item + L";") != std::wstring::npos;
+            if (!had) { if (s.phase == L"replace" && Exists(live)) RemoveItem(live); }
+            else if (Exists(kept)) {
+                if (s.phase == L"replace" && Exists(live)) RemoveItem(live);
+                // still moving aside: an item that is still in place is the whole original; its partial copy is left alone
+                if (!Exists(live)) ok = MoveItem(kept, live) && ok;
+                else if (s.phase == L"replace") ok = false;
+            }
+        }
+    }
+    if (!s.mods.empty() && FileExists(s.mods + L"\\index.txt")) {
+        if (!kTestBuild) StopWindhawk();
+        if (UpdateTxn::Restore(s.mods)) UpdateTxn::Discard(s.mods); else ok = false;
+        if (!kTestBuild) StartWindhawk();
+    }
+    if (!ok) { note = L"An earlier update did not finish and the previous version could not be fully put back. Nothing new was installed; the copy is kept in " + (s.repair.empty() ? s.backup : s.repair) + L"."; return false; }
+    if (!s.backup.empty()) { DeleteFileW((s.backup + L"\\backup.txt").c_str()); RemoveDirectoryW(s.backup.c_str()); }
+    if (!s.from.empty() && s.from != L"unknown") RegSetStr(UninstallHive(), UninstallKey(), L"DisplayVersion", s.from);
+    DeleteFileW((dir + L"\\" + kUpdateStateFile).c_str());
+    note = L"An earlier update had stopped half way. The previous version was put back first.";
+    return true;
+}
+// Sets the phase of the record of the last update, when there is one.
+void MarkUpdate(const wchar_t* phase) {
+    if (UpdateState s = ReadUpdateState(SetupDataRoot()); s.present) { s.phase = phase; WriteUpdateState(SetupDataRoot(), s); }
+}
+// Owner 2026-12-14: what a cut-off or older installation left behind is cleared before the new files are placed, in every mode.
+// Only Setup's own temporary names and the pre-2.5 Fan folder (moved to the backup, never deleted); nothing of the person's.
+int CleanLeftovers(const std::wstring& dir, const std::wstring& backup, int depth = 0) {
+    int n = 0;
+    for (const bool dirs : {false, true})
+        for (const auto& f : ListDir(dir, dirs)) {
+            const std::wstring p = dir + L"\\" + f, low = Lower(f);
+            if (low.ends_with(L".ankh-old") || low.ends_with(L".ankh-new") || low.ends_with(L".ankh-stage")) {
+                if (dirs) { RemoveItem(p); ++n; } else if (DeleteFileW(p.c_str())) ++n;
+            } else if (dirs && depth == 0 && low == L"fan") {
+                EnsureDir(backup);
+                if (MoveItem(p, backup + L"\\Fan")) ++n;
+            } else if (dirs && depth < 2 && !(GetFileAttributesW(p.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)) n += CleanLeftovers(p, backup, depth + 1);
+        }
+    if (depth == 0 && n) LogOk(L"Setup: cleared " + std::to_wstring(n) + L" leftover(s) of older versions");
+    return n;
 }
 Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, const Progress& status) {
     Outcome o;
@@ -696,6 +1018,13 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
              L", Taskbar Profile " + (opt.taskbarProfile ? L"yes" : L"no") + (opt.osIsWin11 ? L" (Windows 11)" : L" (not Windows 11)") +
              L", hide Windhawk tray " + (opt.hideWindhawkTray ? L"yes" : L"no") + L", icon themes: " + (themes.empty() ? std::wstring(L"none") : themes) +
              L"; components are read from " + ComponentRoot() + L".");
+    }
+    const SetupLock lock;
+    if (!lock.held) { o.message = L"Another AnkhCore setup is running. Nothing was changed."; return o; }
+    {   // first, so that half-written files are never taken for the installed version or backed up as one
+        std::wstring note;
+        if (!RecoverInterrupted(note)) { o.message = note; LogE(L"Setup: " + note); return o; }
+        if (!note.empty()) { LogW(L"Setup: " + note); o.warnings.push_back(note); }
     }
     const ExistingInstallInfo existing = DetectExistingInstall();
     const bool installed = existing.found;
@@ -720,7 +1049,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     // finished steps out of that count, and inside "Installing files" the files written out of all files.
     const bool backsUp = o.kind == InstallKind::Upgrade || o.kind == InstallKind::Downgrade;
     const bool doWhBundle = opt.installWindhawkBundle && PackageHasWindhawkBundle();
-    OpSteps steps(1 /*check*/ + (installed ? 1 : 0) + (backsUp ? 1 : 0) + 1 /*files*/ + 3 /*monitoring, helper, shortcuts*/ +
+    OpSteps steps(1 /*check*/ + (installed ? 1 : 0) + (backsUp ? 1 : 0) + 1 /*files*/ + 1 /*leftovers*/ + 3 /*monitoring, helper, shortcuts*/ +
                   (opt.iconThemes.empty() ? 0 : 1) + (opt.smartctl ? 1 : 0) + (opt.taskbarProfile && opt.osIsWin11 ? 1 : 0) +
                   (doWhBundle ? 1 : 0) + (opt.hideWindhawkTray ? 1 : 0) + (opt.adInstall && !opt.osIsWin11 ? 1 : 0));
     auto step = [&](const std::wstring& what) { steps.Next(); status(steps.Label(what), steps.Pct()); };
@@ -732,9 +1061,16 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     if (o.kind == InstallKind::Downgrade && !opt.allowDowngrade) {
         o.message = L"A newer AnkhCore (" + VerText(o.from) + L") is already installed. Nothing was changed."; return o;
     }
+    {
+        uint64_t incoming = 0; for (const auto& e : files) incoming += e.raw;
+        if (const std::wstring shortfall = SpaceShortfall(incoming, o.kind == InstallKind::Repair); !shortfall.empty()) {
+            o.message = shortfall + L" Nothing was changed. Free some space, then run the update again."; LogE(L"Setup: " + o.message); return o;
+        }
+    }
     if (installed) {
         step(L"Closing AnkhCore and the hardware-monitoring helper...");
         if (!StopAnkhCore(err)) { o.message = err + L" Nothing was changed."; return o; }
+        if (const std::wstring busy = BusyBeforeUpdate(opt.modsUpdateOnly); !busy.empty()) { o.message = BusyMessage(busy); LogE(L"Setup: " + o.message); return o; }
     }
     // Clean Install: back up user settings and application data first; if backup fails, stop safely without changing anything.
     std::wstring userDataBak;
@@ -768,12 +1104,19 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     }
     // previous version: moved aside, restored automatically if anything below fails
     std::vector<std::pair<std::wstring, std::wstring>> moved;
+    // The record that lets a later run finish the job when this one is cut (power, a forced close).
+    UpdateState state;
+    state.from = o.from.valid ? VerText(o.from) : std::wstring(L"unknown"); state.to = kVersion;
+    for (const auto& item : ReplacedItems()) if (Exists(AppDir() + L"\\" + item)) state.had += item + L";";
+    const auto forget = [] { DeleteFileW((SetupDataRoot() + L"\\" + kUpdateStateFile).c_str()); };
     if (backsUp) {
         o.backup = BackupFor(o.from);
         step(L"Backing up AnkhCore " + (o.from.valid ? VerText(o.from) : std::wstring(L"(unknown version)")) + L"...");
+        state.phase = L"backup"; state.backup = o.backup;
+        if (!WriteUpdateState(SetupDataRoot(), state)) { o.message = L"The update record could not be written. Nothing was changed."; return o; }
         std::wstring failed;
         if (!MoveReplacedTo(o.backup, o.from, moved, failed)) {
-            UndoMoves(moved); o.message = L"The previous version could not be backed up (" + failed + L"). Nothing was changed."; return o;
+            UndoMoves(moved); forget(); o.message = L"The previous version could not be backed up (" + failed + L"). Nothing was changed."; return o;
         }
         if (opt.mode == SetupMode::CleanInstall) {
             const std::wstring oldFan = AppDir() + L"\\Fan";
@@ -794,7 +1137,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                     EnsureDir(whBak);
                     // Back up custom/user mods and AnkhCore-managed mod before touching only AnkhCore-managed files
                     if (!CopyTree(whRoot, whBak)) {
-                        UndoMoves(moved);
+                        UndoMoves(moved); forget();
                         o.message = L"Could not back up Windhawk data before Clean Install. Existing installation was preserved.";
                         return o;
                     }
@@ -809,15 +1152,40 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         }
         LogOk(L"Setup: previous version backed up to " + o.backup);
     }
+    std::wstring repairCopy;   // a repair overwrites in place: keep the current files until the new ones are verified
+    if (o.kind == InstallKind::Repair) {
+        repairCopy = BackupRoot() + L"\\repair-" + ToolStamp() + L"-" + std::to_wstring(GetTickCount64());
+        for (const auto& item : ReplacedItems()) if (Exists(AppDir() + L"\\" + item) && !CopyTree(AppDir() + L"\\" + item, repairCopy + L"\\" + item)) {
+            RemoveItem(repairCopy);
+            o.message = L"The current files could not be backed up before the repair (" + item + L"). Nothing was changed.";
+            return o;
+        }
+    }
+    if (backsUp || !repairCopy.empty()) {   // from here on the program files change
+        state.phase = L"replace"; state.repair = repairCopy;
+        if (!WriteUpdateState(SetupDataRoot(), state)) {
+            if (!repairCopy.empty()) RemoveItem(repairCopy);
+            UndoMoves(moved); forget(); o.message = L"The update record could not be written. Nothing was changed."; return o;
+        }
+    }
     auto failWith = [&](const std::wstring& m) {
-        if (!moved.empty()) {   // put the previous version back
+        if (!repairCopy.empty()) {
+            const bool back = RestoreCopy(repairCopy, AppDir());
+            if (back) { RemoveItem(repairCopy); forget(); }
+            o.message = m + (back ? L" The files were put back as they were." : L" Some files could not be put back; the copy is in " + repairCopy + L".");
+        } else if (!moved.empty()) {   // put the previous version back
             for (const auto& item : ReplacedItems()) RemoveItem(AppDir() + L"\\" + item);
-            UndoMoves(moved); RemoveItem(o.backup);
-            o.message = m + L" The previous version was restored.";
+            UndoMoves(moved);
+            bool back = true;
+            for (const auto& item : ReplacedItems()) if (state.had.find(item + L";") != std::wstring::npos) back &= Exists(AppDir() + L"\\" + item) && !Exists(o.backup + L"\\" + item);
+            if (back) { RemoveItem(o.backup); forget(); }   // the copy for going back is never removed while something is still only in it
+            o.message = m + (back ? L" The previous version was restored." : L" The previous version could not be fully restored; run the installer again. The copy is in " + o.backup + L".");
         } else o.message = m;
         LogE(L"Setup: " + o.message);
         return o;
     };
+    step(L"Cleaning leftovers of older versions...");
+    o.leftovers = CleanLeftovers(AppDir(), o.backup.empty() ? BackupRoot() + L"\\leftovers-" + ToolStamp() : o.backup);
     size_t n = 0;
     steps.Next();
     for (const auto& e : files) {
@@ -832,6 +1200,11 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             return failWith(why == L"verify" ? L"Verification failed for " + dest + L"." : L"Could not write " + dest + L".");
         if (Sha256File(deferred ? dest + L".ankh-new" : dest) != want) return failWith(L"Verification failed for " + dest + L".");
         o.deferred |= deferred;
+    }
+    {   // the list the Health Center checks the program files against
+        std::map<std::wstring, std::string> listed;
+        for (const auto& e : files) { std::wstring dest; if (PayloadDest(e.path, AppDir(), dest)) listed[dest.substr(AppDir().size() + 1)] = sha[e.path]; }
+        if (!WriteInstalledList(AppDir(), kVersion, listed)) o.warnings.push_back(L"The list of installed files could not be written.");
     }
     if (PlaceFileRetries() > 0) LogW(L"Setup: " + std::to_wstring(PlaceFileRetries()) + L" file write(s) had to wait for a locked file and then succeeded (a scanner or indexer held it).");
     LogOk(L"Setup: " + std::to_wstring(files.size()) + L" files written and verified (SHA-256).");
@@ -932,6 +1305,8 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         if (!SetStartWithWindows(opt.startup)) o.warnings.push_back(L"Start with Windows could not be changed; set it in AnkhCore > Startup & Background.");
 
     // INS-3 (D41): Optional prebuilt icon themes (copied without conversion, never auto-applied)
+    if (!InstallIconPreviews(LoadComponents(), AppDir()))
+        o.warnings.push_back(L"Some icon previews were missing, damaged or could not be copied.");
     if (!opt.iconThemes.empty()) {
         step(L"Installing selected prebuilt icon themes...");
         const Components comp = LoadComponents();   // every file is checked against COMPONENTS.sha256 before it is used
@@ -944,6 +1319,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             const std::wstring sDir = srcThemesRoot + L"\\" + folder;
             const std::wstring dDir = dstThemesRoot + L"\\" + folder;
             std::wstring valErr;
+            if (!FileExists(sDir + L"\\theme.ini")) continue;   // not in this package: AnkhCore downloads it
             const std::wstring bad = VerifyComponent(comp, L"IconThemes\\" + folder);
             if (!bad.empty()) { o.warnings.push_back(L"Icon theme '" + id + L"' skipped: " + bad + L"."); continue; }
             if (!ValidateIconThemeDir(sDir, nullptr, &valErr)) {
@@ -954,8 +1330,15 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             if (!PlaceVerifiedTree(sDir, dDir, [](const std::wstring& dir, std::wstring& vErr) {
                     return ValidateIconThemeDir(dir, nullptr, &vErr);
                 }, valErr)) {
-                o.warnings.push_back(L"Icon theme '" + id + L"' could not be copied (" + valErr + L").");
-                continue;
+                // 4.0.3.10: if the destination folder is currently locked by Explorer because this icon theme is
+                // actively loaded, and the existing installed theme already passes validation, keep it cleanly!
+                std::wstring curErr;
+                if (DirExists(dDir) && ValidateIconThemeDir(dDir, nullptr, &curErr)) {
+                    LogI(L"Setup: Icon theme '" + id + L"' is currently active/locked and already valid; keeping installed copy.");
+                } else {
+                    o.warnings.push_back(L"Icon theme '" + id + L"' could not be copied (" + valErr + L").");
+                    continue;
+                }
             }
             ++okThemes;
             const IconPack* pk = FindPack(id);
@@ -969,6 +1352,12 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             if (!bad.empty()) o.warnings.push_back(L"The Resource Redirect mod was not installed (" + bad + L"); the icon themes cannot be applied until it is.");
             else if (!PlaceVerifiedFile(comp.root + L"\\" + kRedirectModRel, modDst, comp.m.sha.at(ComponentKey(kRedirectModRel))) || Sha256File(modDst) != comp.m.sha.at(ComponentKey(kRedirectModRel)))
                 o.warnings.push_back(L"The Resource Redirect mod could not be copied to " + modDst + L"; the icon themes cannot be applied until it is.");
+            else if (!kTestBuild) {
+                // Ensure Windhawk's ModsSource copy is also present so `windhawk-cli mod settings write` never fails with "source file is missing"
+                const std::wstring whModsSrc = L"C:\\ProgramData\\Windhawk\\ModsSource\\local@icon-resource-redirect.wh.cpp";
+                if (DirExists(DirOf(whModsSrc)) && !FileExists(whModsSrc))
+                    CopyFileW(modDst.c_str(), whModsSrc.c_str(), FALSE);
+            }
         }
         o.iconThemesInstalled = okThemes;
         o.iconThemesSummary = L"Icon Themes: " + std::to_wstring(okThemes) + L" / " + std::to_wstring(opt.iconThemes.size()) +
@@ -983,7 +1372,12 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     if (opt.adInstall && !opt.osIsWin11) {
         step(L"Installing the After Dark theme for Windows 10...");
         const Components comp = LoadComponents();
-        const std::wstring adRoot = comp.root + L"\\AfterDark";
+        std::wstring adRoot = comp.root + L"\\AfterDark", adWhy;
+        const bool adFetched = !kTestBuild && !DirExists(adRoot);
+        if (adFetched) {
+            adRoot = DataDir() + L"\\Downloads\\AfterDark";
+            if (!ResFetchFolder(L"afterdark.ankhcore", adRoot, [&](const std::wstring& s, int) { status(s, 90); }, adWhy)) LogW(L"Setup: After Dark: " + adWhy);
+        }
         const AdPack pk = AdFindPack(adRoot, opt.osBuild);
         if (!pk.found) {
             o.afterDarkSummary = L"After Dark: not installed (" + pk.reason + L")";
@@ -992,7 +1386,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             const std::wstring variant = (opt.adVariant >= 0 && opt.adVariant < static_cast<int>(pk.variants.size())) ? pk.variants[opt.adVariant] : pk.variants[0];
             const bool useOffice = opt.adOffice && pk.officeAvailable;
             const std::vector<AdFile> plan = AdPlanFiles(adRoot, pk, useOffice, variant);
-            const std::wstring bad = VerifyComponent(comp, AdComponentDir(pk, useOffice, variant));
+            const std::wstring bad = adFetched ? std::wstring() : VerifyComponent(comp, AdComponentDir(pk, useOffice, variant));   // a fetched pack was checked as a whole
             const std::wstring label = L"Windows 10 " + pk.release + L", " + variant + (useOffice ? L", Office background fix" : (pk.officeOnly ? L", Office background fix (the only pack for this release)" : L""));
             if (plan.empty() || !bad.empty()) {
                 o.afterDarkSummary = L"After Dark: not installed (" + (bad.empty() ? std::wstring(L"the pack has no files") : bad) + L")";
@@ -1143,47 +1537,52 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
     }
 
     if (doWhBundle) {
-        step(L"Installing Windhawk, " + std::to_wstring(PackageWindhawkModCount()) + L" mods, and registry settings...");
+        step(L"Installing AnkhCore Ptah, " + std::to_wstring(PackageWindhawkModCount()) + L" mods, and registry settings...");
         const Components comp = LoadComponents();
         const std::wstring bad = VerifyComponent(comp, kWhBundleDir);
         if (!bad.empty()) {
-            o.windhawkBundleSummary = L"Windhawk & Mods: skipped (" + bad + L")";
-            o.warnings.push_back(L"Windhawk & mods were not installed (" + bad + L").");
+            o.windhawkBundleSummary = L"AnkhCore Ptah & mods: skipped (" + bad + L")";
+            o.warnings.push_back(L"AnkhCore Ptah & mods were not installed (" + bad + L").");
             LogW(L"Setup: " + o.windhawkBundleSummary);
         } else {
             const std::wstring whDataDir = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
-            bool whExeReady = kTestBuild ? true : FileExists(WindhawkExePath());
+            bool whExeReady = kTestBuild;
             bool installedNow = false;
-            std::wstring whReplaceNote;
-            if (!kTestBuild && whExeReady && PlanToolInstall(true, opt.replaceWindhawk) == ToolPlan::ReplaceClean) {   // 2.8.3: the person chose to replace the Windhawk that is already here
-                if (ReplaceWindhawkClean(whReplaceNote, o.warnings)) whExeReady = false;   // removed and cleaned: the packaged installer runs below
-            } else if (kTestBuild && opt.replaceWindhawk) { TestRefused(L"remove and reinstall Windhawk"); whReplaceNote = L"it would be removed, cleaned and reinstalled (sandbox: nothing is run)"; }
-            if (!kTestBuild && (!whExeReady || opt.reinstallWindhawk)) {
-                const std::wstring whSetup = comp.root + L"\\" + kWhSetupRel;
-                LogI(L"Setup: running offline Windhawk installer (/S): " + whSetup);
-                Run(whSetup, L"/S", false, 240000);
-                whExeReady = FileExists(WindhawkExePath());
-                if (!whExeReady) {
-                    LogW(L"Setup: silent Windhawk install did not produce windhawk.exe; retrying interactive installer...");
-                    Run(whSetup, L"", false, 300000);
-                    whExeReady = FileExists(WindhawkExePath());
-                }
-                installedNow = whExeReady;
-                if (installedNow) {   // 2.8.7: no Windhawk icon on the desktop
-                    int removed = 0;
-                    for (const std::wstring& dir : {KnownFolder(FOLDERID_PublicDesktop), KnownFolder(FOLDERID_Desktop)}) {
-                        if (dir.empty() || !DirExists(dir)) continue;
-                        for (const std::wstring& f : ListDir(dir, false, L"*.lnk")) if (IsWindhawkDesktopShortcut(f) && DeleteFileW((dir + L"\\" + f).c_str())) ++removed;
-                    }
-                    if (removed) LogI(L"Setup: removed " + std::to_wstring(removed) + L" Windhawk desktop shortcut(s).");
-                }
+            std::wstring whReplaceNote, keptReg;
+            if (!kTestBuild && FullWindhawkInstalled() && opt.replaceWindhawk) {
+                // The person agreed to remove it. Their mod settings are saved first and put back after Ptah is in.
+                EnsureDir(BackupRoot());
+                keptReg = BackupRoot() + L"\\Windhawk-mods-" + ToolStamp() + L".reg";
+                HKEY existing = nullptr;
+                const LONG probe = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk\\Engine\\Mods", 0, KEY_READ | KEY_WOW64_64KEY, &existing);
+                if (existing) RegCloseKey(existing);
+                // An access error is not proof of an empty installation.
+                const bool hasMods = probe != ERROR_FILE_NOT_FOUND && probe != ERROR_PATH_NOT_FOUND;
+                if (!hasMods) keptReg.clear();
+                std::vector<uint8_t> backup;
+                if (hasMods && (Run(SysDir() + L"\\reg.exe", L"export HKLM\\SOFTWARE\\Windhawk\\Engine\\Mods \"" + keptReg + L"\" /y /reg:64", true, 60000) != 0 ||
+                    !ReadAll(keptReg, backup) || backup.size() < 8 || backup.size()%2 || backup[0] != 0xff || backup[1] != 0xfe)) {
+                    o.warnings.push_back(L"Windhawk was left in place because its settings could not be backed up.");
+                    keptReg.clear();
+                } else ReplaceWindhawkClean(whReplaceNote, o.warnings);
+            }
+            if (!kTestBuild && !FullWindhawkInstalled()) {
+                StopWindhawk();
+                std::wstring perr;
+                if (!CopyPtahFiles(comp, kPtahAppRel, KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk")) perr = L"the engine files could not be copied";
+                else installedNow = RegisterPtahEngine(perr);
+                whExeReady = installedNow;
+                if (!perr.empty()) LogW(L"Setup: AnkhCore Ptah: " + perr);
             }
             if (!whExeReady) {
-                o.windhawkBundleSummary = L"Windhawk & Mods: Windhawk installer did not complete";
-                o.warnings.push_back(L"Windhawk was not installed. Run Windhawk\\windhawk_setup_offline.exe manually, then re-run setup.");
+                o.windhawkBundleSummary = !kTestBuild && FullWindhawkInstalled() ? L"AnkhCore Ptah: not installed, Windhawk is still on this PC" : L"AnkhCore Ptah: the engine could not be installed";
+                o.warnings.push_back(o.windhawkBundleSummary + (FullWindhawkInstalled() ? L". It conflicts with AnkhCore: remove it, then run Setup again." : L"."));
                 LogW(L"Setup: " + o.windhawkBundleSummary);
             } else {
                 if (!kTestBuild) StopWindhawk();
+                UpdateTxn txn;
+                const bool recorded = RecordModsState(comp, whDataDir, txn);
+                if (!recorded) { o.warnings.push_back(L"The current mods could not be backed up first, so they cannot be put back if this step fails."); UpdateTxn::Discard(txn.Dir()); }
                 int copiedSrc = 0, copied64 = 0, copied32 = 0, copyFail = 0;
                 auto copyBundleFolder = [&](const wchar_t* relSub, const std::wstring& dstDir, int& count) {
                     if (!DirExists(comp.root + L"\\" + relSub)) return;
@@ -1207,9 +1606,12 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                     EnsureDir(DataDir()); WriteAll(DataDir() + L"\\windhawk-bundle-mods.txt", reinterpret_cast<const uint8_t*>(list.data()), list.size());
                 }
 
+                const auto moves = PendingModMoves(PackageModIds(comp));
                 bool regOk = false;
                 const std::wstring regSrc = comp.root + L"\\" + kWhRegRel;
-                if (kTestBuild) {
+                if (copyFail || copiedSrc == 0 || copied64 == 0) {
+                    o.warnings.push_back(L"Skipped mod registration because the files were incomplete.");
+                } else if (kTestBuild) {
                     TestRefused(L"import Windhawk mod settings registry " + regSrc);
                     regOk = true;
                 } else {
@@ -1217,9 +1619,41 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                     regOk = (rc == 0);
                     if (!regOk) o.warnings.push_back(L"Windhawk mod registry settings import returned error " + std::to_wstring(rc) + L".");
                 }
+                if (regOk && !keptReg.empty()) {
+                    regOk = false;
+                    std::vector<uint8_t> b;
+                    if (ReadAll(keptReg, b) && b.size() > 2 && b[0] == 0xFF && b[1] == 0xFE) {
+                        std::vector<std::wstring> ids;
+                        for (const auto& f : ListDir(comp.root + L"\\" + kWhSrcRel, false)) if (f.size() > 7 && f.compare(f.size() - 7, 7, L".wh.cpp") == 0) ids.push_back(f.substr(0, f.size() - 7));
+                        const std::wstring kept = PtahKeptSettings(std::wstring(reinterpret_cast<const wchar_t*>(b.data() + 2), (b.size() - 2) / 2), ids);
+                        std::vector<uint8_t> w{0xFF, 0xFE};
+                        w.insert(w.end(), reinterpret_cast<const uint8_t*>(kept.data()), reinterpret_cast<const uint8_t*>(kept.data() + kept.size()));
+                        const std::wstring tmp = keptReg + L".restore.reg";
+                        regOk = WriteAll(tmp, w.data(), w.size()) && Run(SysDir() + L"\\reg.exe", L"import \"" + tmp + L"\" /reg:64", true, 60000) == 0;
+                        DeleteFileW(tmp.c_str());
+                    }
+                }
+                if (!regOk && !keptReg.empty()) o.warnings.push_back(L"Your previous mod settings could not be put back. Backup: " + keptReg);
+                if (copyFail == 0 && regOk && !FinishModMoves(moves, whDataDir)) {
+                    regOk = false;
+                    o.warnings.push_back(L"Could not migrate all previous mod settings. Check the setup log.");
+                }
+                if (regOk) for (const auto& id : opt.modsOff) {   // 4.1.0.5: the effects the person switched off on the Effects page
+                    if (kTestBuild) { TestRefused(L"switch off mod " + id); continue; }
+                    HKEY k = nullptr;
+                    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, (L"SOFTWARE\\Windhawk\\Engine\\Mods\\" + id).c_str(), 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &k, nullptr) == ERROR_SUCCESS) {
+                        const DWORD one = 1; RegSetValueExW(k, L"Disabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one)); RegCloseKey(k);
+                        LogI(L"Setup: mod switched off as chosen: " + id);
+                    }
+                }
+                if (recorded) {
+                    if (copyFail || !regOk) o.warnings.push_back(L"The mods step failed." + RestoreModsState(txn.Dir()));
+                    else if (opt.holdModsRecord) o.modsRecord = txn.Dir();
+                    else UpdateTxn::Discard(txn.Dir());
+                }
                 if (!kTestBuild) StartWindhawk();
                 o.windhawkBundleInstalled = (copyFail == 0 && regOk && copiedSrc > 0 && copied64 > 0);
-                o.windhawkBundleSummary = L"Windhawk & Mods: " + (whReplaceNote.empty() ? std::wstring() : whReplaceNote + L"; ") + std::wstring(installedNow ? L"installed Windhawk + " : L"Windhawk kept as it is + ") +
+                o.windhawkBundleSummary = L"AnkhCore Ptah & mods: " + (whReplaceNote.empty() ? std::wstring() : whReplaceNote + L"; ") + std::wstring(installedNow ? L"engine installed + " : L"engine kept as it is + ") +
                     std::to_wstring(copiedSrc) + L" mod sources, " + std::to_wstring(copied64) + L" x64 DLLs, " +
                     std::to_wstring(copied32) + L" x86 DLLs" + (regOk ? L", registry settings applied" : L", registry import failed");
                 if (copyFail > 0) o.warnings.push_back(L"Windhawk bundle: " + std::to_wstring(copyFail) + L" file(s) could not be copied.");
@@ -1228,10 +1662,11 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         }
     }
 
+    std::wstring modsRecord;   // kept until the whole run is recorded as done, so a cut puts program and mods back together
     if (opt.modsUpdateOnly) {
         status(L"Updating the AnkhCore mods...", 92);
         std::wstring note;
-        if (ApplyModsUpdate(LoadComponents(), note)) LogOk(L"Setup: " + note);
+        if (ApplyModsUpdate(LoadComponents(), note, &modsRecord)) LogOk(L"Setup: " + note);
         else { o.warnings.push_back(note); LogW(L"Setup: " + note); }
         o.windhawkBundleSummary = note;
     }
@@ -1241,7 +1676,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         (toolOk ? LogOk : LogI)(L"Setup: " + toolNote);
     }
     if (opt.hideWindhawkTray) {
-        step(L"Configuring Windhawk tray icon visibility...");
+        step(L"Hiding the AnkhCore Ptah tray icon...");
         o.windhawkTrayHidden = ApplyWindhawkHideTrayIcon(o.windhawkTraySummary);
         if (o.windhawkTrayHidden) LogOk(L"Setup: " + o.windhawkTraySummary);
         else LogI(L"Setup: " + o.windhawkTraySummary);
@@ -1250,15 +1685,29 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         LogI(L"Setup: " + o.windhawkTraySummary);
     }
 
-    if (opt.defaultLook && !kTestBuild && o.iconThemesInstalled > 0 && IsIconThemeInstalled(L"hud")) {
-        // 3.0.4: before Setup asks about the restart, the HUD Machine Blue icons become the default and Explorer is restarted so they show now.
-        step(L"Applying the default icons (HUD Machine Blue)...");
+    if (opt.defaultLook && !kTestBuild && !opt.iconPack.empty()) {
+        // 4.1.0.5 (owner): the pack chosen on the Icons page (Amy Dark by default) becomes the icons, and Explorer is restarted so they show now.
+        const std::wstring packName = FindPack(opt.iconPack) ? std::wstring(FindPack(opt.iconPack)->name) : opt.iconPack;
+        step(L"Applying the icons (" + packName + L")...");
         Cfg().Load();   // 3.8.0: the person's settings are read before the icon engine reads and saves them
-        const bool applied = ApplyIconThemeRedirect(L"hud", [&](const std::wstring& s, int) { step(s); });
-        if (applied) { RestartExplorerShell(); LogOk(L"Setup: HUD Machine Blue icons applied as the default; Explorer restarted."); }
-        else o.warnings.push_back(L"The default icons (HUD Machine Blue) could not be applied now. Open AnkhCore > Windows Studio > Icon Manager and apply them there.");
+        const bool applied = ApplyIconThemeRedirect(opt.iconPack, [&](const std::wstring& s, int) { step(s); });
+        if (applied) { RestartExplorerShell(); LogOk(L"Setup: " + packName + L" icons applied; Explorer restarted."); }
+        else o.warnings.push_back(L"The icons (" + packName + L") could not be applied now. Open AnkhCore > Windows Studio > Icon Manager and apply them there.");
+    }
+    if (!kTestBuild && (!opt.appMotion || !opt.appGlow)) {   // 4.1.0.5: AnkhCore's own motion and lights, as chosen on the Effects page
+        Cfg().Load();
+        if (!opt.appMotion) Cfg().SetInt(L"appearance.motion", 2);
+        if (!opt.appGlow) Cfg().SetInt(L"appearance.glow", 0);
+        Cfg().Save();
+        LogI(L"Setup: AnkhCore's own effects set as chosen (motion " + std::wstring(opt.appMotion ? L"on" : L"off") + L", glow " + (opt.appGlow ? L"on" : L"off") + L").");
     }
     WriteUninstallEntry(FolderSize(AppDir()));
+    if (backsUp || !repairCopy.empty()) {
+        state.phase = opt.holdModsRecord ? L"confirm" : L"done";
+        if (!WriteUpdateState(SetupDataRoot(), state)) forget();   // the new files are complete: an old "unfinished" record must not remain
+    }
+    if (!repairCopy.empty()) RemoveItem(repairCopy);
+    if (opt.holdModsRecord) o.modsRecord = modsRecord; else if (!modsRecord.empty()) UpdateTxn::Discard(modsRecord);
     o.restartRequired = true;   // Mandatory Windows restart after verified installation
     for (const auto& w : o.warnings) LogW(L"Setup: " + w);
     LogOk(L"AnkhCore " + std::wstring(kVersionLabel) + L" (" + kVersion + L") Setup finished; mandatory Windows restart required" + (o.deferred ? L" (deferred files queued for restart)." : L"."));
@@ -1271,6 +1720,13 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
 // as a backup themselves, so a rollback can be undone with the setup.
 Outcome RollbackCore(const Progress& status) {
     Outcome o;
+    const SetupLock lock;
+    if (!lock.held) { o.message = L"Another AnkhCore setup is running. Nothing was changed."; return o; }
+    if (const UpdateState s = ReadUpdateState(SetupDataRoot()); s.Interrupted()) {   // going back from a cut update is the rollback
+        std::wstring note;
+        if (!RecoverInterrupted(note)) { o.message = note; return o; }
+        LogOk(L"Setup: " + note); status(L"Done.", 100); o.ok = true; o.from = ParseVer(s.from); return o;
+    }
     const Ver cur = InstalledVersion();
     std::wstring best, bestStamp; Ver bestV;
     for (const auto& d : ListDir(BackupRoot(), true, L"AnkhCore-*")) {
@@ -1317,7 +1773,8 @@ Outcome RollbackCore(const Progress& status) {
 // ---------------------------------------------------------------- wizard
 Options g_opt;
 HWND g_wnd; Ui g_ui; Logo g_logo; Image32 g_brandLogo, g_brandLogoSmall; HICON g_ankh = nullptr; WinVer g_ver;
-int g_step = 0;   // 0 welcome, 1 options, 2 installing/done
+int g_step = 0;   // 0 welcome, 1 components, 2 effects, 3 icons, 4 agreement, 5 installing/done (4.1.0.5)
+constexpr int kStepInstall = 5, kStepAgree = 4;
 std::wstring g_status = L"Ready."; int g_progress = 0;
 bool g_busy = false, g_done = false, g_failed = false, g_rollbackMode = false;
 Outcome g_out; bool g_installed = false; Ver g_have; InstallKind g_kind = InstallKind::Fresh; bool g_pawn = false; ExistingInstallInfo g_existing;
@@ -1329,8 +1786,8 @@ int OptMaxScroll() { return std::max(0, g_optContent - g_optView); }
 // 2.9.5 (Task 8): the final page. The choice is explicit and defaults to "Restart later"; nothing restarts before Finish is clicked.
 bool g_restartNow = false, g_finishing = false;
 // The success page with a restart to offer scrolls like the Options page and keeps its Finish button in a fixed footer.
-bool FinalPageHasRestart() { return g_step == 2 && g_done && !g_failed && g_out.restartRequired && !g_rollbackMode; }
-bool PageScrolls() { return g_step == 1 || (g_step == 2 && g_done); }
+bool FinalPageHasRestart() { return g_step == kStepInstall && g_done && !g_failed && g_out.restartRequired && !g_rollbackMode; }
+bool PageScrolls() { return (g_step >= 0 && g_step <= kStepAgree) || (g_step == kStepInstall && g_done); }
 
 void Status(const std::wstring& s, int pct) {
     LogI(s);
@@ -1344,7 +1801,8 @@ DWORD WINAPI InstallThread(LPVOID) {
     PostMessageW(g_wnd, WM_DONE, 0, reinterpret_cast<LPARAM>(r));
     return 0;
 }
-const wchar_t* kSteps[] = {L"Welcome", L"Options", L"Install"};
+const wchar_t* kSteps[] = {L"Welcome", L"Components", L"Effects", L"Icons", L"Agreement", L"Install"};
+constexpr int kStepCount = 6;
 std::wstring PlanText() {
     if (g_existing.found) {
         const std::wstring ver = g_existing.version.valid ? VerText(g_existing.version) : (g_existing.partial ? L"(partial / damaged)" : L"(unknown version)");
@@ -1386,6 +1844,22 @@ void PageWelcome(Ctx& c) {
     }
     Para(c, PlanText(), c.u.f.text, g_kind == InstallKind::Downgrade ? col::warn : col::text);
     c.y += c.S(6);
+    // Owner 2026-12-14: one press for the recommended choices (straight to the agreement), and what will happen said plainly.
+    if (g_kind != InstallKind::Downgrade) {
+        Buttons(c, {{L"Install with recommended settings", Btn::Primary, true, [] { g_step = kStepAgree; g_optScroll = 0; InvalidateRect(g_wnd, nullptr, FALSE); }}});
+        Para(c, L"Or press Next to choose the components, effects and icons yourself.", c.u.f.small, col::sub);
+        c.y += c.S(6);
+        Text(c.dc, L"What will happen", RECT{c.x, c.y, c.x + c.w, c.y + c.S(24)}, c.u.f.btn, col::accent);
+        c.y += c.S(28);
+        std::vector<std::wstring> does;
+        if (g_installed) does.push_back(L"AnkhCore is closed and the version you have is backed up first, so you can go back to it.");
+        does.push_back(L"Leftovers of older versions are cleared. Your own files and backups are not touched.");
+        does.push_back(L"AnkhCore and its sensor service are copied to " + AppDir() + L" and every file is checked.");
+        does.push_back(L"The mod engine (AnkhCore Ptah) and the Windows looks you keep ticked are added. Each can be switched off later.");
+        does.push_back(L"Shortcuts are created. Nothing restarts by itself: at the end you choose Restart now or Restart later.");
+        for (size_t i = 0; i < does.size(); ++i) Para(c, std::to_wstring(i + 1) + L".  " + does[i], c.u.f.text, col::text);
+        c.y += c.S(6);
+    }
     Para(c, L"User backups (Backup\\), Windhawk, mods, themes, cursors, wallpapers, icons, and unrelated personal files are never deleted. "
             L"Only AnkhCore application files and obsolete AnkhCore runtime folders (in Clean Install) are replaced.", c.u.f.small, col::sub);
     Para(c, L"Detected OS: " + WinVerText(g_ver), c.u.f.small, col::sub);
@@ -1393,6 +1867,291 @@ void PageWelcome(Ctx& c) {
     std::vector<BtnSpec> links;
     for (const auto& l : kLinks) { const std::wstring url = l.url; links.push_back({l.text, Btn::Ghost, true, [url] { ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }}); }
     Buttons(c, links);
+}
+// 4.1.0.5 (owner): the installer's choices are cards in two columns: icon, title, the description under it, and the tick.
+int g_cardCol = 0, g_cardRowTop = 0, g_cardRowH = 0;
+void CardFlush(Ctx& c) { if (g_cardCol) { c.y = g_cardRowTop + g_cardRowH + c.S(12); g_cardCol = 0; g_cardRowH = 0; } }
+void Card(Ctx& c, const RowSpec& r) {
+    const int gap = c.S(12), cw = (c.w - gap) / 2;
+    if (g_cardCol == 0) { g_cardRowTop = c.y; g_cardRowH = 0; }
+    const int x = c.x + g_cardCol * (cw + gap), y = g_cardRowTop;
+    const int descH = std::max(c.S(34), TextHeight(c.dc, r.desc, cw - c.S(28), c.u.f.small));
+    int h = c.S(58) + descH + (r.chips.empty() ? 0 : c.S(26)) + (r.buttons.empty() ? 0 : c.S(36)) + c.S(10);
+    const RECT box{x, y, x + cw, y + h};
+    const bool hov = c.Hover(box), on = r.check == 1;
+    if (hov && r.enabled && r.onCheck) Halo(c.dc, (box.left + box.right) / 2, (box.top + box.bottom) / 2, cw / 2, col::accent, .10f);
+    Round(c.dc, box, c.S(18), on ? Mix(col::panel, col::accent, .10) : col::panel, on ? Mix(col::border, col::accent, .55) : hov ? col::borderHi : col::border);
+    if (r.icon) {
+        const RECT ib{x + c.S(14), y + c.S(14), x + c.S(46), y + c.S(46)};
+        Round(c.dc, ib, c.S(16), col::overlay, Mix(col::border, r.iconColor, .45));
+        Text(c.dc, r.icon, ib, c.u.f.icon, r.enabled ? r.iconColor : col::faint, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (r.check >= 0) DrawCheck(c.u, c.dc, box.right - c.S(36), y + c.S(18), on, r.enabled, hov);
+    Text(c.dc, r.title, RECT{x + c.S(56), y + c.S(12), box.right - c.S(44), y + c.S(48)}, c.u.f.btn, r.enabled ? col::text : col::sub, DT_WORDBREAK | DT_END_ELLIPSIS);
+    int ty = y + c.S(54);
+    RECT dr{x + c.S(14), ty, box.right - c.S(14), ty + descH};
+    Text(c.dc, r.desc, dr, c.u.f.small, col::sub, DT_WORDBREAK);
+    ty += descH + c.S(4);
+    int cx = x + c.S(14);
+    for (const auto& ch : r.chips) { const int w = TextWidth(c.dc, ch.first, c.u.f.tiny) + c.S(16); Round(c.dc, RECT{cx, ty, cx + w, ty + c.S(20)}, c.S(10), Mix(col::panel, ch.second, .16), Mix(col::panel, ch.second, .6)); Text(c.dc, ch.first, RECT{cx, ty, cx + w, ty + c.S(20)}, c.u.f.tiny, ch.second, DT_CENTER | DT_VCENTER | DT_SINGLELINE); cx += w + c.S(6); }
+    if (!r.chips.empty()) ty += c.S(26);
+    if (!r.buttons.empty()) {
+        int bx = x + c.S(14);
+        for (const auto& b : r.buttons) { const int bw = TextWidth(c.dc, b.label, c.u.f.btn) + c.S(30); const RECT br{bx, ty, bx + bw, ty + c.S(30)}; DrawButton(c.u, c.dc, br, b.label, b.kind, b.enabled, c.Hover(br)); if (b.enabled && b.fn) c.Hit(br, b.fn); bx += bw + c.S(8); }
+    }
+    if (r.enabled && r.onCheck) c.Hit(box, r.onCheck);
+    g_cardRowH = std::max(g_cardRowH, h);
+    if (++g_cardCol == 2) CardFlush(c);
+}
+std::wstring SetupSummaryText() {
+        std::wstring sum = L"Core: AnkhCore " + std::wstring(kVersionLabel) + L" + Sensors";
+        if (g_opt.driver && !g_pawn) sum += L" + PawnIO driver";
+        if (g_opt.startup) sum += L" + Startup";
+        if (g_opt.desktop) sum += L" + Desktop shortcut";
+        if (g_opt.taskbarProfile) sum += L" + Win11 Taskbar Profile";
+        if (g_opt.smartctl) sum += L" + smartctl";
+        if (g_opt.powertoys) sum += L" + PowerToys";
+        if (g_opt.installWindhawkBundle && PackageHasWindhawkBundle()) sum += L" + Ptah & " + std::to_wstring(PackageWindhawkModCount()) + L" Mods";
+        if (g_opt.mode == SetupMode::CleanInstall && g_existing.found) {
+            sum += L"\nClean Install replaces: AnkhCore.exe, Sensors\\, obsolete Fan\\, Mods\\icon-resource-redirect.wh.cpp";
+            sum += g_opt.reinstallWindhawk ? L", + Ptah managed mod (custom mods & backup preserved)." : L" (Ptah kept as-is).";
+        }
+        sum += g_opt.iconThemes.empty()
+             ? L"\nOptional icon themes: 0 selected (click Select all above if you want prebuilt icon packs)."
+             : L"\nOptional icon themes: " + std::to_wstring(g_opt.iconThemes.size()) + L" pack(s) will be copied to IconThemes\\.";
+        sum += L"\nA restart of Windows is required to finish. Setup will tell you when, and you choose: Restart now or Restart later. Nothing restarts by itself.";
+        return sum;
+}
+// Effects: the mods this package brings and AnkhCore's own motion and lights. All on; a click switches one off.
+struct EffectItem { std::wstring id, name, desc; };
+std::vector<EffectItem> PackageEffects() {
+    std::vector<EffectItem> out;
+    const std::wstring dir = ComponentRoot() + L"\\" + kWhSrcRel;
+    for (const auto& f : ListDir(dir, false, L"*.wh.cpp")) {
+        const std::wstring id = f.substr(0, f.size() - 7);
+        const std::wstring low = Lower(id);
+        if (low.find(L"uxtheme-hook") != std::wstring::npos || low.find(L"resource-redirect") != std::wstring::npos) continue;   // plumbing other mods need
+        const std::string src = ReadText(dir + L"\\" + f);
+        std::wstring name = ModMeta(src.substr(0, 8000), "name"), desc = ModMeta(src.substr(0, 8000), "description");
+        if (name.empty()) name = id;
+        out.push_back({id, name, desc});
+    }
+    return out;
+}
+void PageEffects(Ctx& c) {
+    Section(c, L"3. Effects and animations", L"Everything below is switched on. Untick anything you do not want; you can turn it back on later from AnkhCore > Ptah Mods.");
+    {
+        RowSpec r; r.icon = L"\xE916"; r.title = L"AnkhCore window animations"; r.desc = L"Pages, circles and buttons move in smoothly.";
+        r.check = g_opt.appMotion ? 1 : 0; r.onCheck = [] { g_opt.appMotion = !g_opt.appMotion; InvalidateRect(g_wnd, nullptr, FALSE); };
+        Card(c, r);
+    }
+    {
+        RowSpec r; r.icon = L"\xE706"; r.title = L"AnkhCore glow and lights"; r.desc = L"Soft light around buttons and circles that follows the mouse and breathes.";
+        r.check = g_opt.appGlow ? 1 : 0; r.onCheck = [] { g_opt.appGlow = !g_opt.appGlow; InvalidateRect(g_wnd, nullptr, FALSE); };
+        Card(c, r);
+    }
+    CardFlush(c);
+    static const std::vector<EffectItem> items = PackageEffects();
+    if (items.empty()) { Para(c, L"This package carries no mods.", c.u.f.small, col::sub); return; }
+    Section(c, L"Windows effects (" + std::to_wstring(items.size()) + L" mods)");
+    for (const auto& it : items) {
+        const bool off = std::find(g_opt.modsOff.begin(), g_opt.modsOff.end(), it.id) != g_opt.modsOff.end();
+        RowSpec r; r.icon = L"\xE771"; r.title = it.name; r.desc = it.desc.empty() ? std::wstring(L"Part of the AnkhCore look.") : it.desc;
+        r.check = off ? 0 : 1;
+        const std::wstring id = it.id;
+        r.onCheck = [id] { auto f = std::find(g_opt.modsOff.begin(), g_opt.modsOff.end(), id); if (f == g_opt.modsOff.end()) g_opt.modsOff.push_back(id); else g_opt.modsOff.erase(f); InvalidateRect(g_wnd, nullptr, FALSE); };
+        Card(c, r);
+    }
+    CardFlush(c);
+}
+// 4.1.0.5 (owner): look inside a pack before installing it. The pack's own icon files (imageres, shell32, ...) are opened as
+// resource files only (nothing runs) and their icons are shown in a grid. Back returns to the list.
+std::wstring g_browsePack;
+std::vector<HICON> g_browseIcons;
+void BrowseClose() { for (HICON h : g_browseIcons) DestroyIcon(h); g_browseIcons.clear(); g_browsePack.clear(); g_optScroll = 0; }
+void BrowseOpen(const std::wstring& id) {
+    BrowseClose();
+    g_browsePack = id;
+    const std::wstring dir = ComponentRoot() + L"\\IconThemes\\" + IconThemeFolderName(id);
+    for (const wchar_t* f : {L"imageres.dll", L"shell32.dll", L"explorer.dll", L"Display.dll", L"imagesp1.dll", L"zipfldr.dll"}) {
+        if (g_browseIcons.size() >= 360) break;
+        HMODULE m = LoadLibraryExW((dir + L"\\" + f).c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
+        if (!m) continue;
+        struct Ctx2 { HMODULE m; std::vector<HICON>* out; };
+        Ctx2 cx{m, &g_browseIcons};
+        EnumResourceNamesW(m, RT_GROUP_ICON, [](HMODULE mod, LPCWSTR, LPWSTR name, LONG_PTR p) -> BOOL {
+            auto* c2 = reinterpret_cast<Ctx2*>(p);
+            if (c2->out->size() >= 360) return FALSE;
+            if (HICON h = static_cast<HICON>(LoadImageW(mod, name, IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR))) c2->out->push_back(h);
+            return TRUE;
+        }, reinterpret_cast<LONG_PTR>(&cx));
+        FreeLibrary(m);
+    }
+    g_optScroll = 0;
+    InvalidateRect(g_wnd, nullptr, FALSE);
+}
+void PageIconBrowse(Ctx& c) {
+    const IconPack* pk = FindPack(g_browsePack);
+    const std::wstring name = pk ? std::wstring(pk->name) + (*pk->variant ? L" " + std::wstring(pk->variant) : L"") : g_browsePack;
+    {
+        const RECT back{c.x, c.y, c.x + c.S(130), c.y + c.S(32)};
+        DrawButton(c.u, c.dc, back, L"\x2039  All packs", Btn::Secondary, true, c.Hover(back));
+        c.Hit(back, [] { BrowseClose(); InvalidateRect(g_wnd, nullptr, FALSE); });
+        const bool chosen = g_opt.iconPack == g_browsePack;
+        const RECT use{back.right + c.S(10), c.y, back.right + c.S(10) + c.S(170), c.y + c.S(32)};
+        DrawButton(c.u, c.dc, use, chosen ? L"\xE73E  Chosen" : L"Use this pack", chosen ? Btn::Secondary : Btn::Primary, !chosen, c.Hover(use));
+        if (!chosen) c.Hit(use, [] { g_opt.iconPack = g_browsePack; InvalidateRect(g_wnd, nullptr, FALSE); });
+        c.y += c.S(44);
+    }
+    Section(c, name, std::to_wstring(g_browseIcons.size()) + L" icons from the pack's own files. They replace Windows' icons when the pack is applied.");
+    if (g_browseIcons.empty()) { Para(c, L"No icons could be read from this pack.", c.u.f.small, col::sub); return; }
+    const int cell = c.S(64), perRow = std::max(1, c.w / cell);
+    for (size_t i = 0; i < g_browseIcons.size(); ++i) {
+        const int col0 = static_cast<int>(i % perRow), row = static_cast<int>(i / perRow);
+        const int x = c.x + col0 * cell, y = c.y + row * cell;
+        if (y + cell < c.clip.top || y > c.clip.bottom) continue;
+        const RECT cr{x + c.S(4), y + c.S(4), x + cell - c.S(4), y + cell - c.S(4)};
+        Round(c.dc, cr, c.S(12), c.Hover(cr) ? col::panel2 : col::panel, col::border);
+        const int sz = c.S(40);
+        const int ix = x + (cell - sz) / 2, iy = y + (cell - sz) / 2;
+        if (c.dc.d2d()) { if (ID2D1Bitmap* b = c.dc.d->IconBitmap(g_browseIcons[i])) c.dc.d->dc->DrawBitmap(b, D2D1::RectF(static_cast<float>(ix), static_cast<float>(iy), static_cast<float>(ix + sz), static_cast<float>(iy + sz)), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
+        else DrawIconEx(c.dc.hdc, ix, iy, g_browseIcons[i], sz, sz, 0, nullptr, DI_NORMAL);
+    }
+    c.y += static_cast<int>((g_browseIcons.size() + perRow - 1) / perRow) * cell + c.S(12);
+}
+// Icons: one pack becomes the Windows icons after the install. Amy Dark is ours; "Keep Windows icons" changes nothing.
+void PageIcons(Ctx& c) {
+    if (!g_browsePack.empty()) { PageIconBrowse(c); return; }
+    Section(c, L"4. Icons", L"The icon pack AnkhCore applies when it is installed. Amy Dark is our choice. Every pack is also kept, so you can switch later from AnkhCore > Icon Manager.");
+    static const std::vector<std::wstring> inPackage = PackageIconThemes();
+    std::vector<std::pair<std::wstring, std::wstring>> list;   // id, label
+    for (const auto& p : IconPacks()) if (std::find(inPackage.begin(), inPackage.end(), p.id) != inPackage.end())
+        list.push_back({p.id, std::wstring(p.name) + (*p.variant ? L" " + std::wstring(p.variant) : L"")});
+    list.push_back({L"", L"Keep Windows icons"});
+    for (const auto& [id, label] : list) {
+        const IconPack* pk = id.empty() ? nullptr : FindPack(id);
+        RowSpec r; r.icon = id.empty() ? L"\xE8B9" : L"\xE8B7"; r.title = label + (id == L"amy-dark" ? L"  (recommended)" : L"");
+        r.desc = pk ? std::wstring(pk->desc) + L" By " + pk->author + L"." : L"Windows keeps its own icons.";
+        r.check = g_opt.iconPack == id ? 1 : 0;
+        const std::wstring pick = id;
+        r.onCheck = [pick] { g_opt.iconPack = pick; InvalidateRect(g_wnd, nullptr, FALSE); };
+        if (!id.empty()) r.buttons = {{L"Browse icons", Btn::Secondary, true, [pick] { BrowseOpen(pick); }}};
+        Card(c, r);
+    }
+    CardFlush(c);
+}
+// Agreement: what AnkhCore does to this PC, in plain words, in a box that scrolls with the page. Copy it, or ask an AI to explain it.
+std::wstring AgreementText() {
+    std::wstring t =
+        L"AnkhCore " + std::wstring(kVersionLabel) + L" \x2014 what this installer does and what you agree to\n\n"
+        // 4.1.5.6 (owner): the agreement says plainly what AnkhCore is and how it changes Windows, so an AI asked about it
+        // (Copy and ask Gemini) gets the whole picture.
+        L"WHAT ANKHCORE IS\n"
+        L"AnkhCore is a free Windows 11 control center made by one developer (As3aD). In one window it gives: live monitoring (processor, "
+        L"graphics, memory, drives, network, temperatures and fans), fan control (a minimum speed you set), cleaning and repair tools "
+        L"(temporary files, startup programs, services, Windows tweaks, each shown before it is done and each one undoable), app updates "
+        L"(through Windows' own winget / UniGetUI), Game Mode, work profiles, an icon and theme manager, a desktop Sidebar and Mini monitor, "
+        L"a browser toolkit for WhatsApp Web and Facebook, and Anubis, an assistant you can write or talk to.\n\n"
+        L"HOW IT CHANGES WINDOWS\n"
+        L"\x2022 Windows' own system files are NOT patched or replaced on disk. Looks and animations come from mods loaded by the Ptah engine "
+        L"(see 3): they are injected into the memory of running programs (Explorer, the taskbar, open windows) while Ptah runs, and they are gone "
+        L"as soon as Ptah or the mod is switched off. Some antivirus programs warn about this kind of code injection even though nothing harmful is done.\n"
+        L"\x2022 Settings are changed through Windows' normal settings and the registry, and AnkhCore keeps a record so each change can be put back.\n"
+        L"\x2022 Services and programs are only paused or closed when you ask (Game Mode, a tool you run) and are started again afterwards.\n"
+        L"\x2022 It runs with administrator rights, because fans, sensors, services and system settings need them.\n\n"
+        L"WHAT THE INSTALLER DOES\n"
+        L"1. It installs AnkhCore Control Center into " + AppDir() + L" and the sensor service that reads temperatures, fan speeds and loads.\n"
+        L"2. It can install the signed PawnIO driver (if ticked) so the processor's temperature can be read.\n"
+        L"3. It installs AnkhCore Ptah, a mod engine (Windhawk's engine, without its window) that loads small add-ons (mods) into the memory of Windows "
+        L"programs such as Explorer and the taskbar to change how they look and move: window animations, glass, the taskbar dock, light that follows the "
+        L"mouse, wobbly windows, the mouse trail and more. Each mod can be switched off on its own in AnkhCore. ";
+    if (FullWindhawkInstalled()) t += L"WINDHAWK IS INSTALLED ON THIS PC AND WILL BE REMOVED: its service is stopped and deleted, its folders are renamed to .old and its registry settings are saved to the Backup folder before they are removed. ";
+    else t += L"If Windhawk is found it is removed the same way (service stopped, folders kept as .old, registry saved first). ";
+    t += L"\n4. It applies the As3aD theme: the visual style, cursors and Anubis wallpapers. To load the style it sets up SecureUxTheme, which lets Windows use themes that Microsoft did not sign. The theme is applied at your next sign-in and checked.\n"
+         L"5. It applies the icon pack you chose by redirecting the icons Windows loads (nothing in Windows' own files is changed).\n"
+         L"6. It adds a Start menu shortcut, and if ticked a desktop shortcut and a start with Windows.\n"
+         L"7. A restart of Windows is needed to finish. Nothing restarts by itself: you choose.\n"
+         L"8. AnkhCore connects to GitHub (github.com/ankhcore) to download its packs and updates; each one is checked against AnkhCore's signature before it is used.\n"
+         L"9. Anubis, the assistant, sends what you ask him to the AI service you chose (your own Gemini or Groq key, AnkhCore's relay, or the AI built "
+         L"into your browser through the toolkit); simple orders are understood on this PC without any service. Nothing else about you is sent. "
+         L"Insulting Anubis stops the Sidebar and the effects, and a second time AnkhCore, until you apologise to him.\n"
+         L"9b. The browser toolkit (only if you add it to your browser) changes how WhatsApp Web and Facebook look on your PC; your messages are not sent anywhere by it.\n"
+         L"10. Your files, your Backup folder and your other programs are not deleted. Every change can be undone from AnkhCore or by uninstalling it.\n"
+         L"11. Some parts are third-party software under their own licences (for example the mods under GPL, PowerToys under MIT, smartctl under GPL-2.0); their licences are installed with them.\n"
+         L"12. AnkhCore is a Beta. It is given as it is, without a warranty; you use it at your own risk.\n\n"
+         // 4.2.1.5 (owner): "the agreement must be written in full": the terms themselves, after the list of what the installer does.
+         L"THE FULL AGREEMENT\n"
+         L"A. Who gives it. AnkhCore is made by one developer (As3aD) and is given to you free of charge. Support is voluntary (Patreon, PayPal); "
+         L"supporting does not change these terms. The AnkhCore name, logo, and the Anubis character and drawings belong to their author; "
+         L"third-party parts belong to their authors and keep their own licences (see 11).\n"
+         L"B. What you may do. You may install and use AnkhCore on your own PCs, back it up, and remove it at any time. Do not sell it, rename it as "
+         L"your own, or remove its notices.\n"
+         L"C. Administrator rights. The installer and the app run with administrator rights. You allow them to install and start a Windows service, "
+         L"to read hardware sensors, to set fan speeds, to change the Windows settings and services you ask them to change, and to start with Windows if you choose that.\n"
+         L"D. Fans, temperatures and hardware. Fan control and the sensor readings depend on your PC's own hardware, drivers and firmware. A fan "
+         L"setting that is too low, a wrong reading, a driver or a BIOS that behaves differently can make a PC hotter or less stable. AnkhCore keeps "
+         L"safety rules, but you stay responsible for watching your PC's temperatures. The developer is not responsible for hardware damage.\n"
+         L"E. Windows changes and backups. Every change AnkhCore makes can be undone from AnkhCore, but you should keep your own backup of anything that matters "
+         L"before using cleaning, repair, tweak or theme tools. The developer is not responsible for lost files, lost settings or a Windows that needs repair.\n"
+         L"F. Your data and privacy. Readings, settings, the chat with Anubis, backups and logs stay on your PC in AnkhCore's own folders "
+         L"(C:\\ProgramData\\AnkhCore and your user profile). AnkhCore has no account, no advertising and no tracking of you. It does not read your location. "
+         L"AnkhCore itself contacts: GitHub (updates, its packs and a small public links file), the AI service you chose for Anubis (what you type or say to him, and "
+         L"the text of his reply when your browser speaks it), and the websites you open from inside it. Parts it starts for you, such as winget or UniGetUI "
+         L"when you update apps, contact their own sources. You can use Anubis without sending anything by "
+         L"leaving the AI services off; then only simple orders understood on this PC work.\n"
+         L"G. Third-party services. Gemini, Groq, your browser and its voices, GitHub, Patreon and PayPal have their own terms and privacy rules, "
+         L"which apply when you use them through AnkhCore. Keys you enter are kept on your PC.\n"
+         L"H. Updates. AnkhCore checks GitHub for new versions and can install them from inside the app after you press Update. A new version may show a new "
+         L"agreement. Updates are checked against AnkhCore's signature before they are used. Beta versions can have bugs; a version can be withdrawn.\n"
+         L"I. Antivirus. Mods loaded into the memory of other programs (see 3) and the fan driver can be flagged by some antivirus programs. If yours "
+         L"blocks something, AnkhCore may work with fewer features; it will not turn your antivirus off.\n"
+         L"J. Removing AnkhCore. Uninstall it from Windows Settings. The uninstaller removes what this installer put in; your own files and the Backup folder are kept (see 10).\n"
+         L"K. No warranty and limit of responsibility. To the fullest extent the law allows, AnkhCore is provided \"as is\", without a warranty of any kind, "
+         L"and the developer is not liable for any damage or loss that comes from installing or using it.\n"
+         L"L. Contact. github.com/ankhcore/AnkhCore (issues) or the Contact Developer link inside AnkhCore.\n"
+         L"By ticking the box below and pressing Install, you say that you read this agreement and accept it.\n\n"
+         L"What will be installed:\n" + SetupSummaryText();
+    if (!g_opt.modsOff.empty()) { t += L"\nEffects you switched off: "; for (size_t i = 0; i < g_opt.modsOff.size(); ++i) t += (i ? L", " : L"") + g_opt.modsOff[i]; t += L"."; }
+    t += L"\nIcons: " + (g_opt.iconPack.empty() ? std::wstring(L"Windows' own icons are kept.") : (FindPack(g_opt.iconPack) ? std::wstring(FindPack(g_opt.iconPack)->name) : g_opt.iconPack) + L" will be applied.");
+    return t;
+}
+void SetupCopyText(const std::wstring& t) {
+    if (!OpenClipboard(g_wnd)) return;
+    EmptyClipboard();
+    if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * sizeof(wchar_t))) {
+        if (void* p = GlobalLock(h)) { memcpy(p, t.c_str(), (t.size() + 1) * sizeof(wchar_t)); GlobalUnlock(h); if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h); }
+        else GlobalFree(h);
+    }
+    CloseClipboard();
+}
+void PageAgreement(Ctx& c) {
+    Section(c, L"5. Agreement", L"Read what AnkhCore will do. This is the last step before Install.");
+    const std::wstring text = AgreementText();
+    {
+        const int bw = c.S(120), bw2 = c.S(190);
+        const RECT b1{c.x, c.y, c.x + bw, c.y + c.S(32)}, b2{b1.right + c.S(8), c.y, b1.right + c.S(8) + bw2, c.y + c.S(32)};
+        DrawButton(c.u, c.dc, b1, L"Copy", Btn::Secondary, true, c.Hover(b1));
+        DrawButton(c.u, c.dc, b2, L"Copy and ask Gemini", Btn::Secondary, true, c.Hover(b2));
+        c.Hit(b1, [text] { SetupCopyText(text); MessageBeep(MB_OK); });
+        c.Hit(b2, [text] {
+            SetupCopyText(L"Explain simply, point by point, what this Windows program will do to my PC and whether anything is risky:\n\n" + text);
+            if (!kTestBuild) ShellExecuteW(nullptr, L"open", L"https://gemini.google.com/app", nullptr, nullptr, SW_SHOWNORMAL);
+            MessageBoxW(g_wnd, L"The text is copied. Paste it in Gemini (Ctrl+V).", L"AnkhCore Setup", MB_OK | MB_ICONINFORMATION);
+        });
+        c.y += c.S(42);
+    }
+    const int th = TextHeight(c.dc, text, c.w - c.S(32), c.u.f.small);
+    const RECT box{c.x, c.y, c.x + c.w, c.y + th + c.S(28)};
+    Round(c.dc, box, c.S(16), col::panel, FullWindhawkInstalled() ? col::warn : col::border);
+    Text(c.dc, text, RECT{box.left + c.S(16), box.top + c.S(14), box.right - c.S(16), box.bottom - c.S(14)}, c.u.f.small, col::text, DT_WORDBREAK);
+    c.y = box.bottom + c.S(14);
+    {
+        const RECT hit{c.x, c.y, c.x + c.w, c.y + c.S(32)};
+        DrawCheck(c.u, c.dc, c.x, c.y + c.S(4), g_opt.agreed, true, c.Hover(hit));
+        Text(c.dc, L"I have read this and I agree. Install AnkhCore.", RECT{c.x + c.S(34), c.y, c.x + c.w, c.y + c.S(32)}, c.u.f.btn, col::text, DT_VCENTER | DT_SINGLELINE);
+        c.Hit(hit, [] { g_opt.agreed = !g_opt.agreed; InvalidateRect(g_wnd, nullptr, FALSE); });
+        c.y += c.S(40);
+    }
 }
 void PageOptions(Ctx& c) {
     // 2.8.9: two ways to run the wrong file and think the install is "fake" / incomplete. Both are said at the top, in red.
@@ -1407,7 +2166,7 @@ void PageOptions(Ctx& c) {
         core.desc = L"Core control center application and LibreHardwareMonitor sensor service. Always installed.";
         core.check = 1; core.enabled = false;
         core.chips.push_back({L"Required", col::ok});
-        Row(c, core);
+        Card(c, core);
     }
     {
         RowSpec r; r.icon = L"\xE9D2"; r.title = L"Hardware monitoring driver (PawnIO)";
@@ -1415,59 +2174,19 @@ void PageOptions(Ctx& c) {
         r.check = g_pawn ? 1 : g_opt.driver; r.enabled = !g_pawn;
         r.chips.push_back({g_pawn ? L"Installed" : L"Default", col::ok});
         r.onCheck = [] { g_opt.driver = !g_opt.driver; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
+        Card(c, r);
     }
-    Section(c, L"2. Optional icon themes (Resource Redirect 1.3)",
-            L"Prebuilt icon packs copied to IconThemes\\ (never applied automatically). Select individual packs or use Select all.");
-    {
-        static const std::vector<std::wstring> inPackage = PackageIconThemes();   // only what this package really carries
-        if (inPackage.empty()) Para(c, L"This setup package contains no icon themes.", c.u.f.small, col::sub);
-        else {   // FT-G01: how many themes this package carries, and a quick way to take all or none
-            Para(c, std::to_wstring(g_opt.iconThemes.size()) + L" of " + std::to_wstring(inPackage.size()) + L" icon theme(s) selected. Themes marked (partial) redirect icons supported on Windows 11.", c.u.f.small, col::sub);
-            const std::wstring allLabel = L"Select all (" + std::to_wstring(inPackage.size()) + L")";
-            int lx = c.x;
-            for (const auto& [label, all] : {std::pair<std::wstring, bool>{allLabel, true}, {L"Select none", false}}) {
-                const int bw = TextWidth(c.dc, label, c.u.f.tiny) + c.S(22);
-                RECT cr{lx, c.y, lx + bw, c.y + c.S(24)};
-                const bool active = all ? (g_opt.iconThemes.size() == inPackage.size()) : g_opt.iconThemes.empty();
-                Round(c.dc, cr, c.S(12), active ? col::accentDeep : (c.Hover(cr) ? col::panel2 : col::panel), active ? col::accent : col::border);
-                Text(c.dc, label, cr, c.u.f.tiny, active ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                c.Hit(cr, [all] { g_opt.iconThemes = all ? PackageIconThemes() : std::vector<std::wstring>{}; InvalidateRect(g_wnd, nullptr, FALSE); });
-                lx += bw + c.S(8);
-            }
-            c.y += c.S(32);
-        }
-        int x = c.x;
-        for (const auto& p : IconPacks()) {
-            if (std::find(inPackage.begin(), inPackage.end(), p.id) == inPackage.end()) continue;
-            const std::wstring label = std::wstring(p.name) + (*p.variant ? L" " + std::wstring(p.variant) : L"") + (p.partial ? L" (partial)" : L"");
-            const int bw = TextWidth(c.dc, label, c.u.f.tiny) + c.S(22);
-            if (x + bw > c.x + c.w) { x = c.x; c.y += c.S(28); }
-            RECT cr{x, c.y, x + bw, c.y + c.S(24)};
-            const bool sel = std::find(g_opt.iconThemes.begin(), g_opt.iconThemes.end(), p.id) != g_opt.iconThemes.end();
-            Round(c.dc, cr, c.S(12), sel ? col::accentDeep : (c.Hover(cr) ? col::panel2 : col::panel), sel ? col::accent : col::border);
-            Text(c.dc, label, cr, c.u.f.tiny, sel ? col::accent : col::text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            const std::wstring id = p.id;
-            c.Hit(cr, [id] {
-                auto it = std::find(g_opt.iconThemes.begin(), g_opt.iconThemes.end(), id);
-                if (it == g_opt.iconThemes.end()) g_opt.iconThemes.push_back(id);
-                else g_opt.iconThemes.erase(it);
-                InvalidateRect(g_wnd, nullptr, FALSE);
-            });
-            x += bw + c.S(8);
-        }
-        c.y += c.S(30);
-    }
-    Section(c, L"3. System integration & optional tools");
+    CardFlush(c);
+    Section(c, L"2. System integration & optional tools", L"Our choices are already ticked. Untick what you do not want.");
     {
         RowSpec r; r.icon = L"\xE7E8"; r.title = L"Start AnkhCore with Windows"; r.desc = L"Starts in the system tray when you sign in, so monitoring and desktop widgets stay active.";
         r.check = g_opt.startup; r.onCheck = [] { g_opt.startup = !g_opt.startup; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
+        Card(c, r);
     }
     {
         RowSpec r; r.icon = L"\xE8FC"; r.title = L"Desktop shortcut"; r.desc = L"A Start menu shortcut is always created.";
         r.check = g_opt.desktop; r.onCheck = [] { g_opt.desktop = !g_opt.desktop; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
+        Card(c, r);
     }
     {
         const bool w11 = g_ver.win11(), inPkg = FileExists(FindTaskbarProfileRegPath()), can = w11 && inPkg;
@@ -1480,7 +2199,7 @@ void PageOptions(Ctx& c) {
         r.enabled = can;
         r.chips.push_back({!inPkg ? L"Not in package" : w11 ? L"Windows 11" : L"Windows 11 only", can ? col::accent : col::faint});
         r.onCheck = [can] { if (!can) return; g_opt.taskbarProfile = !g_opt.taskbarProfile; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
+        Card(c, r);
     }
     {   // WT-03: the optional smartctl component, offered only when this package carries it
         static const SmartctlOffer offer = CheckSmartctlComponent(LoadComponents());
@@ -1494,7 +2213,7 @@ void PageOptions(Ctx& c) {
             r.enabled = offer.ok;
             r.chips.push_back({offer.ok ? L"Verified" : L"Not verified", offer.ok ? col::ok : col::warn});
             r.onCheck = [] { if (!offer.ok) return; g_opt.smartctl = !g_opt.smartctl; InvalidateRect(g_wnd, nullptr, FALSE); };
-            Row(c, r);
+            Card(c, r);
         }
     }
     {   // 2.8: PowerToys, offered only when this package carries its installer
@@ -1509,7 +2228,7 @@ void PageOptions(Ctx& c) {
             r.enabled = ptOffer.ok;
             r.chips.push_back({ptOffer.ok ? L"Verified" : L"Not verified", ptOffer.ok ? col::ok : col::warn});
             r.onCheck = [] { if (!ptOffer.ok) return; g_opt.powertoys = !g_opt.powertoys; InvalidateRect(g_wnd, nullptr, FALSE); };
-            Row(c, r);
+            Card(c, r);
         }
     }
     {   // 2.8.4: After Dark for Windows 10: the pack for the release of THIS PC and only the options that pack really has
@@ -1524,7 +2243,7 @@ void PageOptions(Ctx& c) {
             r.check = g_opt.adInstall ? 1 : 0;
             r.chips.push_back({adPk.officeOnly ? L"Office background fix version" : L"Matches this Windows", col::accent});
             r.onCheck = [] { g_opt.adInstall = !g_opt.adInstall; InvalidateRect(g_wnd, nullptr, FALSE); };
-            Row(c, r);
+            Card(c, r);
             // 3.1.0: always rendered (dimmed when After Dark is off) so ticking the parent box never changes the page's height and
             // throws the scroll position at the end of it; a sub-row's own control still refuses the change while its parent is off.
             {
@@ -1534,19 +2253,19 @@ void PageOptions(Ctx& c) {
                     o1.desc = L"The After Dark pack has a version with the command bar shown and one with it hidden. Press Change to switch.";
                     const size_t nv = adPk.variants.size();
                     o1.buttons = {{L"Change", Btn::Secondary, g_opt.adInstall, [nv] { g_opt.adVariant = (g_opt.adVariant + 1) % static_cast<int>(nv); InvalidateRect(g_wnd, nullptr, FALSE); }}};
-                    Row(c, o1);
+                    Card(c, o1);
                 }
                 if (adPk.officeAvailable) {
                     RowSpec o2; o2.icon = L"\xE790"; o2.title = L"Use the version that fixes the white background in Microsoft Office"; o2.enabled = g_opt.adInstall;
                     o2.desc = L"A second After Dark pack for this release with the Office white-background fix. Unchecked: the standard pack.";
                     o2.check = g_opt.adOffice ? 1 : 0; o2.onCheck = [] { if (!g_opt.adInstall) return; g_opt.adOffice = !g_opt.adOffice; InvalidateRect(g_wnd, nullptr, FALSE); };
-                    Row(c, o2);
+                    Card(c, o2);
                 }
                 if (adPk.sleepFix) {
                     RowSpec o3; o3.icon = L"\xE790"; o3.title = L"Fix the white colour that can appear after sleep (registry)"; o3.enabled = g_opt.adInstall;
                     o3.desc = L"Changes the Windows DefaultColors registry keys the way the pack's own FIX.reg does. The key is exported to the Setup backup first and the undo file is kept in AnkhCore's folder. Unchecked by default.";
                     o3.check = g_opt.adSleepFix ? 1 : 0; o3.onCheck = [] { if (!g_opt.adInstall) return; g_opt.adSleepFix = !g_opt.adSleepFix; InvalidateRect(g_wnd, nullptr, FALSE); };
-                    Row(c, o3);
+                    Card(c, o3);
                 }
             }
         }
@@ -1561,53 +2280,28 @@ void PageOptions(Ctx& c) {
             r.check = g_opt.replacePowerToys ? 1 : 0;
             r.chips.push_back({g_opt.replacePowerToys ? L"Replace" : L"Keep existing", g_opt.replacePowerToys ? col::warn : col::ok});
             r.onCheck = [] { g_opt.replacePowerToys = !g_opt.replacePowerToys; InvalidateRect(g_wnd, nullptr, FALSE); };
-            Row(c, r);
+            Card(c, r);
         }
-    }
-    if (PackageHasWindhawkBundle() && g_opt.installWindhawkBundle && WindhawkInstalled()) {   // 2.8.3: Windhawk already on this PC
-        RowSpec r; r.icon = L"\xE74C"; r.title = L"Windhawk is already installed: reinstall it?";
-        r.desc = g_opt.replaceWindhawk ? L"Yes: its data (mods and settings) is backed up first, Windhawk is uninstalled, the leftovers are cleaned, then the packaged Windhawk and the AnkhCore mods are installed."
-                                       : L"No (default): the Windhawk you have stays installed and Setup carries on, adding the AnkhCore mods next to yours. Tick to remove it, clean it and install the packaged one.";
-        r.check = g_opt.replaceWindhawk ? 1 : 0;
-        r.chips.push_back({g_opt.replaceWindhawk ? L"Replace" : L"Keep existing", g_opt.replaceWindhawk ? col::warn : col::ok});
-        r.onCheck = [] { g_opt.replaceWindhawk = !g_opt.replaceWindhawk; InvalidateRect(g_wnd, nullptr, FALSE); };
-        Row(c, r);
     }
     if (PackageHasWindhawkBundle()) {   // 4.0.1 (owner): the mods are part of AnkhCore, put in again by every full setup
         RowSpec r; r.icon = L"\xE74C";
-        r.title = L"Windhawk + " + std::to_wstring(PackageWindhawkModCount()) + L" AnkhCore Mods & Settings";
-        r.desc = L"Always installed: Windhawk is installed offline if missing, then every AnkhCore mod, its source and its AnkhCore settings are put in again. Mods you added yourself stay.";
+        r.title = L"AnkhCore Ptah + " + std::to_wstring(PackageWindhawkModCount()) + L" AnkhCore Mods & Settings";
+        r.desc = L"Always installed: the AnkhCore Ptah mod engine, then every AnkhCore mod with its settings. If Windhawk is installed, Setup asks to remove it first.";
         r.chips.push_back(g_opt.installWindhawkBundle ? std::make_pair(std::wstring(L"Required"), col::accent) : std::make_pair(std::wstring(L"Skipped (command line)"), col::warn));
-        Row(c, r);
+        Card(c, r);
     }
     {
         if (g_opt.mode == SetupMode::CleanInstall && g_existing.found) {
             RowSpec r; r.icon = L"\xE74C";
-            r.title = L"Reinstall AnkhCore-managed Windhawk components (Clean Install)";
-            r.desc = L"Unchecked (Keep Existing): preserves your existing Windhawk and custom mods. Checked: backs up Windhawk data first, removes old AnkhCore-managed mod files, and reinstalls them cleanly.";
+            r.title = L"Reinstall AnkhCore-managed Ptah mods (Clean Install)";
+            r.desc = L"Unchecked (Keep Existing): preserves your existing Ptah and custom mods. Checked: backs up Ptah data first, removes old AnkhCore-managed mod files, and reinstalls them cleanly.";
             r.check = g_opt.reinstallWindhawk ? 1 : 0;
             r.onCheck = [] { g_opt.reinstallWindhawk = !g_opt.reinstallWindhawk; InvalidateRect(g_wnd, nullptr, FALSE); };
             r.chips.push_back({g_opt.reinstallWindhawk ? L"Reinstall managed" : L"Keep existing", g_opt.reinstallWindhawk ? col::warn : col::ok});
-            Row(c, r);
+            Card(c, r);
         }
-        std::wstring sum = L"Core: AnkhCore " + std::wstring(kVersionLabel) + L" + Sensors";
-        if (g_opt.driver && !g_pawn) sum += L" + PawnIO driver";
-        if (g_opt.startup) sum += L" + Startup";
-        if (g_opt.desktop) sum += L" + Desktop shortcut";
-        if (g_opt.taskbarProfile) sum += L" + Win11 Taskbar Profile";
-        if (g_opt.smartctl) sum += L" + smartctl";
-        if (g_opt.powertoys) sum += L" + PowerToys";
-        if (g_opt.installWindhawkBundle && PackageHasWindhawkBundle()) sum += L" + Windhawk & " + std::to_wstring(PackageWindhawkModCount()) + L" Mods";
-        if (g_opt.mode == SetupMode::CleanInstall && g_existing.found) {
-            sum += L"\nClean Install replaces: AnkhCore.exe, Sensors\\, obsolete Fan\\, Mods\\icon-resource-redirect.wh.cpp";
-            sum += g_opt.reinstallWindhawk ? L", + Windhawk managed mod (custom mods & backup preserved)." : L" (Windhawk kept as-is).";
-        }
-        sum += g_opt.iconThemes.empty()
-             ? L"\nOptional icon themes: 0 selected (click Select all above if you want prebuilt icon packs)."
-             : L"\nOptional icon themes: " + std::to_wstring(g_opt.iconThemes.size()) + L" pack(s) will be copied to IconThemes\\.";
-        sum += L"\nA restart of Windows is required to finish. Setup will tell you when, and you choose: Restart now or Restart later. Nothing restarts by itself.";
-        Section(c, L"4. Summary before install", sum);
     }
+    CardFlush(c);
 }
 int g_restartCountdownSec = 15;
 // 3.0.4: Finish with "Restart later" opens the program that was just installed. The test setup never starts anything.
@@ -1640,6 +2334,7 @@ inline void CancelScheduledRestart() {
     if (kTestBuild) { TestRefused(L"cancel of the post-install restart"); return; }
     Run(SysDir() + L"\\shutdown.exe", L"/a", true, 5000);
 }
+std::vector<std::wstring> g_stepLog;   // the steps the running installation has reached, in order
 void PageInstall(Ctx& c) {
     const std::wstring titleStr = !g_done ? (g_rollbackMode ? L"Restoring..." : L"Installing...")
                                 : g_failed ? L"Setup stopped — Restart Cancelled"
@@ -1650,10 +2345,20 @@ void PageInstall(Ctx& c) {
     DrawProgress(c.u, c.dc, RECT{c.x, c.y, c.x + c.w, c.y + c.S(8)}, g_progress, g_busy, g_failed);
     c.y += c.S(22);
     Para(c, g_failed ? g_out.message : g_status, c.u.f.text, g_failed ? col::err : col::sub);
+    if (!g_done) {
+        c.y += c.S(8);
+        for (size_t i = g_stepLog.size() > 9 ? g_stepLog.size() - 9 : 0; i < g_stepLog.size(); ++i) {
+            const bool now = i + 1 == g_stepLog.size();
+            Text(c.dc, now ? L"\xE768" : L"\xE73E", RECT{c.x, c.y, c.x + c.S(24), c.y + c.S(22)}, c.u.f.icon, now ? col::accent : col::ok, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            Text(c.dc, g_stepLog[i], RECT{c.x + c.S(32), c.y, c.x + c.w, c.y + c.S(22)}, c.u.f.text, now ? col::text : col::sub, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            c.y += c.S(26);
+        }
+    }
     if (g_done) {
         if constexpr (kIsBetaBuild) {
             if (!g_failed) Para(c, CurrentBetaVersionLabel(false), c.u.f.small, col::accent);
         }
+        if (g_out.leftovers > 0) Para(c, L"Leftovers of an older version were cleared: " + std::to_wstring(g_out.leftovers), c.u.f.small, col::ok);
         if (!g_out.suxSummary.empty()) Para(c, g_out.suxSummary, c.u.f.small, col::ok);
         if (!g_out.themeAssetsSummary.empty()) Para(c, g_out.themeAssetsSummary, c.u.f.small, col::ok);
         if (!g_out.taskbarSummary.empty()) Para(c, g_out.taskbarSummary, c.u.f.small, g_out.taskbarApplied ? col::ok : col::sub);
@@ -1680,7 +2385,7 @@ void PageInstall(Ctx& c) {
     }
 }
 void StartInstall() {
-    g_step = 2; g_busy = true; g_done = g_failed = false; g_progress = 0;   // nothing is done yet (LOG-2)
+    g_stepLog.clear(); g_step = kStepInstall; g_busy = true; g_done = g_failed = false; g_progress = 0;   // nothing is done yet (LOG-2)
     CloseHandle(CreateThread(nullptr, 0, InstallThread, nullptr, 0, nullptr));
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
@@ -1867,7 +2572,7 @@ void PaintAll(HWND h) {
     g_ui.Add(rc, [] { PostMessageW(g_wnd, WM_CLOSE, 0, 0); });
     g_ui.Add(rm, [] { ShowWindow(g_wnd, SW_MINIMIZE); });
     int sx = g_ui.S(36);
-    for (int i = 0; i < 3; ++i) {   // the three steps as dock pills
+    for (int i = 0; i < kStepCount; ++i) {   // the steps as dock pills
         const bool active = g_step == i, past = i < g_step;
         RECT pill{sx, g_ui.S(80), sx + g_ui.S(128), g_ui.S(110)};
         Round(dc, pill, g_ui.S(30), active ? col::accentDeep : col::panel, active ? col::accent : past ? col::accentDim : col::border);
@@ -1875,7 +2580,7 @@ void PaintAll(HWND h) {
         Ellipse2(dc, d, active ? col::accent : past ? col::accentDim : col::panel2, active ? col::accent : past ? col::accentDim : col::border);
         Text(dc, past ? L"\xE73E" : std::to_wstring(i + 1), d, past ? g_ui.f.icon : g_ui.f.tiny, active ? col::bg : past ? col::text : col::sub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         Text(dc, kSteps[i], RECT{d.right + g_ui.S(8), pill.top, pill.right, pill.bottom}, g_ui.f.small, active ? col::text : col::sub, DT_VCENTER | DT_SINGLELINE);
-        sx += g_ui.S(138);
+        sx += g_ui.S(136);
     }
     RECT cr = ContentRect();
     const int save = SaveDC(dc);
@@ -1883,7 +2588,7 @@ void PaintAll(HWND h) {
     g_optScroll = std::min(std::max(0, g_optScroll), OptMaxScroll());
     const int top0 = cr.top + g_ui.S(4) - (PageScrolls() ? g_optScroll : 0);
     Ctx c{dc, g_ui, cr.left, top0, g_ui.S(560), cr, g_busy};
-    switch (g_step) { case 0: PageWelcome(c); break; case 1: PageOptions(c); break; default: PageInstall(c); }
+    switch (g_step) { case 0: PageWelcome(c); break; case 1: PageOptions(c); break; case 2: PageEffects(c); break; case 3: PageIcons(c); break; case 4: PageAgreement(c); break; default: PageInstall(c); }
     RestoreDC(dc, save);
     if (PageScrolls()) {   // measured on this paint; a changed height corrects the scroll position on the next one
         g_optContent = c.y - top0 + g_ui.S(8); g_optView = cr.bottom - cr.top;
@@ -1924,12 +2629,12 @@ void PaintAll(HWND h) {
             InvalidateRect(g_wnd, nullptr, FALSE);
         });
     }
-    if (g_step < 2) {
+    if (g_step < kStepInstall) {
         RECT next = g_ui.R(kW - 36 - 130, kH - 62, 130, 40), back = g_ui.R(kW - 36 - 130 - 10 - 110, kH - 62, 110, 40);
-        const bool canNext = g_kind != InstallKind::Downgrade;
-        DrawButton(g_ui, dc, next, g_step == 1 ? L"Install" : L"Next", Btn::Primary, canNext, g_ui.Over(next));
+        const bool canNext = g_kind != InstallKind::Downgrade && (g_step != kStepAgree || g_opt.agreed);
+        DrawButton(g_ui, dc, next, g_step == kStepAgree ? L"Install" : L"Next", Btn::Primary, canNext, g_ui.Over(next));
         if (canNext) g_ui.Add(next, [] {
-            if (g_step == 1) {
+            if (g_step == kStepAgree) {
                 if (g_opt.mode == SetupMode::CleanInstall && !g_opt.cleanConfirmed) {
                     const int ans = MessageBoxW(g_wnd,
                         L"Clean Install will:\n"
@@ -1942,21 +2647,24 @@ void PaintAll(HWND h) {
                     if (ans != IDYES) return;
                     g_opt.cleanConfirmed = true;
                 }
-                if ((g_opt.replacePowerToys && g_opt.powertoys && PtDetect().installed) || (g_opt.replaceWindhawk && g_opt.installWindhawkBundle && WindhawkInstalled())) {
-                    std::wstring t = L"You chose to replace:\n";
-                    if (g_opt.replacePowerToys && g_opt.powertoys && PtDetect().installed) t += L"  " + std::wstring(1, wchar_t(0x2022)) + L" PowerToys\n";
-                    if (g_opt.replaceWindhawk && g_opt.installWindhawkBundle && WindhawkInstalled()) t += L"  " + std::wstring(1, wchar_t(0x2022)) + L" Windhawk\n";
-                    t += L"\nFor each: its data is copied to the Setup backup folder first, the old program is uninstalled, the leftovers are cleaned, then the new one is installed. If the backup or the uninstall fails, the old one is kept.\n\nContinue?";
-                    if (MessageBoxW(g_wnd, t.c_str(), L"Replace existing programs", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+                if (g_opt.installWindhawkBundle && PackageHasWindhawkBundle() && FullWindhawkInstalled()) {
+                    if (MessageBoxW(g_wnd, L"Windhawk is installed on this PC. It conflicts with AnkhCore, which has its own mod engine (AnkhCore Ptah).\n\n"
+                                           L"Remove Windhawk and continue? Its data and your mod settings are backed up first.",
+                                    L"Windhawk must be removed", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+                    g_opt.replaceWindhawk = true;
+                }
+                if (g_opt.replacePowerToys && g_opt.powertoys && PtDetect().installed) {
+                    if (MessageBoxW(g_wnd, L"You chose to replace PowerToys.\n\nIts data is copied to the Setup backup folder first, the old program is uninstalled, the leftovers are cleaned, then the new one is installed. If the backup or the uninstall fails, the old one is kept.\n\nContinue?",
+                                    L"Replace existing programs", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
                 }
                 StartInstall();
             } else {
-                ++g_step; InvalidateRect(g_wnd, nullptr, FALSE);
+                BrowseClose(); ++g_step; g_optScroll = 0; InvalidateRect(g_wnd, nullptr, FALSE);
             }
         });
         if (g_step > 0) {
             DrawButton(g_ui, dc, back, L"Back", Btn::Secondary, true, g_ui.Over(back));
-            g_ui.Add(back, [] { --g_step; InvalidateRect(g_wnd, nullptr, FALSE); });
+            g_ui.Add(back, [] { if (!g_browsePack.empty()) { BrowseClose(); InvalidateRect(g_wnd, nullptr, FALSE); return; } --g_step; g_optScroll = 0; InvalidateRect(g_wnd, nullptr, FALSE); });
         }
         Text(dc, L"Windows 10 / 11, 64-bit", RECT{g_ui.S(36), g_ui.S(kH - 62), g_ui.S(400), g_ui.S(kH - 22)}, g_ui.f.tiny, col::faint, DT_VCENTER | DT_SINGLELINE);
     }
@@ -1984,6 +2692,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_STATUS: {
         auto* s = reinterpret_cast<std::wstring*>(l); g_status = *s; delete s;
+        if (g_status.rfind(L"Step ", 0) == 0) {   // "Step k of n: what..." feeds the check list on the install page
+            const size_t a = g_status.find(L": ");
+            if (a != std::wstring::npos) {
+                std::wstring what = g_status.substr(a + 2, g_status.find(L" (", a + 2) - a - 2);
+                while (!what.empty() && what.back() == L'.') what.pop_back();
+                if (g_stepLog.empty() || g_stepLog.back() != what) g_stepLog.push_back(what);
+            }
+        }
         g_progress = std::max(g_progress, static_cast<int>(w));
         InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -2043,7 +2759,7 @@ std::map<std::wstring, std::string> HashTree(const std::wstring& root, const std
 std::map<std::wstring, std::string> Under(const std::map<std::wstring, std::string>& m, const std::wstring& prefix) {
     std::map<std::wstring, std::string> r; for (const auto& [k, v] : m) if (k == prefix || k.rfind(prefix + L"\\", 0) == 0) r[k] = v; return r;
 }
-int SandboxTest() {
+int SandboxTest(bool previewPackage) {
     // The upgrade scenarios need a real 2.2. Once 2.5 is installed on the PC, that is the copy the setup kept in its backup (read only).
     std::wstring realApp = KnownFolder(FOLDERID_ProgramFiles) + L"\\AnkhCore";
     if (!DirExists(realApp + L"\\Sensors\\FanConfigs")) {
@@ -2091,7 +2807,7 @@ int SandboxTest() {
     {
         std::vector<PkEntry> files; std::wstring err;
         const bool verified = VerifyPayload(g_entries, files, want, err);   // evaluated first: the message below reports its result
-        Chk(verified && files.size() == 366 && want.size() == 366, L"payload: manifest present, every entry listed and intact (" + std::to_wstring(files.size()) + L" files, 366 expected: 23 core + 3 of 7-Zip + 84 of the bundled UniGetUI + 4 PawnIO modules and licence + 243 notebook fan configurations + 8 licence texts + 1 notice)" + (err.empty() ? L"" : L": " + err));
+        Chk(verified && files.size() == 368 && want.size() == 368, L"payload: manifest present, every entry listed and intact (" + std::to_wstring(files.size()) + L" files, 368 expected: 23 core + 3 of 7-Zip + 86 of the bundled UniGetUI (routine upstream update) + 4 PawnIO modules and licence + 243 notebook fan configurations + 8 licence texts + 1 notice)" + (err.empty() ? L"" : L": " + err));
         bool onlyCore = true; int fanCfgs = 0;
         for (const auto& e : g_entries) { onlyCore &= e.path == L"MANIFEST" || e.path.rfind(L"APP/", 0) == 0 || e.path.rfind(L"SENS/", 0) == 0 || e.path.rfind(L"SUX/", 0) == 0 || e.path.rfind(L"THEMETOOLS/", 0) == 0 || e.path.rfind(L"UNIGET/", 0) == 0; if (e.path.rfind(L"SENS/FanConfigs/", 0) == 0 && e.path.size() > 4 && e.path.compare(e.path.size() - 4, 4, L".xml") == 0) ++fanCfgs; }
         Chk(onlyCore, L"payload: only APP/, SENS/, SUX/, and THEMETOOLS/ (verified core + application-local As3aD.theme & SecureUxTheme)");
@@ -2107,7 +2823,7 @@ int SandboxTest() {
     seen.clear();
     Outcome a = InstallCore(g_entries, opt, quiet);
     Chk(a.ok && a.kind == InstallKind::Fresh && a.restartRequired, L"fresh install succeeds and requires mandatory restart (" + (a.ok ? std::wstring(L"ok") : a.message) + L")");
-    { int n = 0; const bool ok = progressOk(true, n); Chk(ok && n == 6, L"fresh install: progress is counted steps (" + std::to_wstring(n) + L" steps, " + std::to_wstring(seen.size()) + L" reports), never goes back, 100 only at Done"); }
+    { int n = 0; const bool ok = progressOk(true, n); Chk(ok && n == 7, L"fresh install: progress is counted steps (" + std::to_wstring(n) + L" steps, " + std::to_wstring(seen.size()) + L" reports), never goes back, 100 only at Done"); }
     installedOk(L"fresh install");
     Chk(RegStr(UninstallHive(), UninstallKey(), L"DisplayVersion") == kVersion && RegStr(UninstallHive(), UninstallKey(), L"InstallLocation") == app,
         L"fresh install: uninstall entry written (version " + RegStr(UninstallHive(), UninstallKey(), L"DisplayVersion") + L", sandbox key)");
@@ -2147,7 +2863,7 @@ int SandboxTest() {
     seen.clear();
     Outcome b = InstallCore(g_entries, opt, quiet);
     Chk(b.ok && b.kind == InstallKind::Upgrade && b.from.valid && b.from.minor == 2, L"upgrade from 2.2 succeeds (" + (b.ok ? std::wstring(L"ok") : b.message) + L")");
-    { int n = 0; const bool ok = progressOk(true, n); Chk(ok && n == 8, L"upgrade: progress counts the two extra steps, close and back up (" + std::to_wstring(n) + L" steps)"); }
+    { int n = 0; const bool ok = progressOk(true, n); Chk(ok && n == 9, L"upgrade: progress counts the two extra steps, close and back up (" + std::to_wstring(n) + L" steps)"); }
     installedOk(L"upgrade");
     {
         const auto bk = HashTree(b.backup);
@@ -2481,7 +3197,7 @@ int SandboxTest() {
         Options w11Opt = defOpt;
         w11Opt.taskbarProfile = true;
         w11Opt.osIsWin11 = true;
-        w11Opt.iconThemes = {L"bigsur-dark", L"sweet"};
+        if (!previewPackage) w11Opt.iconThemes = {L"bigsur-dark", L"sweet"};
         Outcome g11 = InstallCore(g_entries, w11Opt, quiet);
         Chk(g11.ok && g11.taskbarApplied && FileExists(g11.taskbarBackupPath) &&
             g11.taskbarSummary.find(L"Result: Applied") != std::wstring::npos,
@@ -2500,6 +3216,27 @@ int SandboxTest() {
             !RegGet(HKEY_CURRENT_USER, tbKey + L"\\People", L"PeopleBand").exists,
             L"INS-3: RestoreTaskbarProfileBackup restores previous values and removes newly added values");
 
+        if (previewPackage) {
+            Components installed = comp;
+            installed.root = app;
+            const auto folders = ListDir(comp.root + L"\\IconThemes",true);
+            bool valid = folders.size() == 17 && PackageIconThemes().empty() && g11.iconThemesInstalled == 0;
+            for (const auto& d : folders) {
+                const auto rel = L"IconThemes\\" + d;
+                valid = valid && FileExists(app + L"\\" + rel + L"\\theme.json") &&
+                    !FileExists(app + L"\\" + rel + L"\\theme.ini") && VerifyComponent(installed,rel).empty();
+            }
+            Chk(valid,L"preview package: 17 verified theme folders, no full theme applied");
+            const auto tp = S + L"\\ChangedPreviews";
+            const auto rel = std::wstring(L"IconThemes\\sweet");
+            const auto file = tp + L"\\" + rel + L"\\theme.json";
+            Components changed = comp; changed.root = tp;
+            const uint8_t wrong[] = {123,125};
+            const auto isolated = S + L"\\PreviewTarget";
+            const bool staged = CopyTree(comp.root + L"\\" + rel,tp + L"\\" + rel) && WriteAll(file,wrong,sizeof(wrong));
+            Chk(staged && !InstallIconPreviews(changed,isolated) && !DirExists(isolated + L"\\" + rel),
+                L"preview package: reject altered metadata before copying");
+        } else {
         // Prebuilt icon themes copied and validated without auto-applying
         Chk(g11.iconThemesInstalled == 2 &&
             ValidateIconThemeDir(app + L"\\IconThemes\\bigsur-dark") &&
@@ -2656,6 +3393,7 @@ int SandboxTest() {
                 hostRrOffNow.exists == hostRrOff.exists && hostRrOffNow.data == hostRrOff.data,
                 L"runtime Apply: the Windhawk installed on this PC is untouched (same mods, same Resource Redirect state: " + std::wstring(hostHadRr ? L"it was installed before and is unchanged" : L"it was absent and still is") + L")");
         }
+        } // full legacy icon package
         wipe();
         }
     }
@@ -2719,6 +3457,13 @@ int SandboxTest() {
             ReadAll(app + L"\\MyPersonalNotes.txt", uAfter) && uAfter.size() == 9,
             L"smart installer: Clean Install removes obsolete Fan\\, installs 2.5 cleanly, restores settings, and preserves Backup\\ + unrelated files");
 
+        // Leftovers of older versions are cleared in every mode; personal files stay.
+        EnsureDir(app + L"\\Fan"); EnsureDir(app + L"\\Sensors");
+        WriteAll(app + L"\\Sensors\\old.dll.ankh-new", reinterpret_cast<const uint8_t*>("x"), 1);
+        const int cleared = CleanLeftovers(app, data + L"\\Backup\\leftovers-test");
+        Chk(cleared >= 2 && !DirExists(app + L"\\Fan") && !FileExists(app + L"\\Sensors\\old.dll.ankh-new") && FileExists(app + L"\\MyPersonalNotes.txt"),
+            L"smart installer: leftovers of older versions are cleared and personal files stay");
+
         // Clean Install with Windhawk reinstall opt-in vs Keep Existing: custom user mods preserved, managed mod refreshed
         const std::wstring whSand = SandboxRoot() + L"\\WindhawkManaged";
         if (DirExists(whSand)) Evict(whSand, true, false);
@@ -2747,6 +3492,9 @@ int SandboxTest() {
         const bool whRegOk = RegGetValueW(SetupWhTrayRegRoot(), SetupWhTrayRegSubkey().c_str(), L"HideTrayIcon", RRF_RT_REG_DWORD, &whTp, &whGot, &whSz) == ERROR_SUCCESS && whGot == 1;
         Chk(optUpd.hideWindhawkTray && rUpd.windhawkTrayHidden && whRegOk && rUpd.restartRequired && !rRefused.restartRequired,
             L"windhawk tray & mandatory restart: Setup applies official HideTrayIcon=1 by default in isolated sandbox key and requires mandatory restart only on success");
+        DWORD delay = 0, delaySz = sizeof(delay);
+        Chk(RegGetValueW(SetupWhTrayRegRoot(), SetupWhTrayRegSubkey().c_str(), L"ModTasksDialogDelay", RRF_RT_REG_DWORD, nullptr, &delay, &delaySz) == ERROR_SUCCESS && delay == 0x7FFFFFFF,
+            L"windhawk mod window: an update sets the wait before 'Mod tasks in progress' to the longest there is");
         RegDeleteTreeW(HKEY_CURRENT_USER, SetupWhTrayRegSubkey().c_str());
 
         // Windhawk offline bundle + mods + registry settings (sandboxed)
@@ -2754,16 +3502,17 @@ int SandboxTest() {
             const std::wstring whPkg = S + L"\\WhPkg";
             if (DirExists(whPkg)) Evict(whPkg, true, false);
             EnsureDir(whPkg + L"\\Windhawk\\ModsSource");
+            EnsureDir(whPkg + L"\\Windhawk\\app");
             EnsureDir(whPkg + L"\\Windhawk\\Mods64");
             EnsureDir(whPkg + L"\\Windhawk\\Mods32");
             const std::string fakeSetup = "MZ_FAKE_WINDHAWK_SETUP", fakeReg = "Windows Registry Editor Version 5.00\r\n", fakeSrc = "// mod src", fakeDll = "MZ_DLL";
-            WriteAll(whPkg + L"\\Windhawk\\windhawk_setup_offline.exe", reinterpret_cast<const uint8_t*>(fakeSetup.data()), fakeSetup.size());
+            WriteAll(whPkg + L"\\Windhawk\\app\\windhawk.exe", reinterpret_cast<const uint8_t*>(fakeSetup.data()), fakeSetup.size());
             WriteAll(whPkg + L"\\Windhawk\\Windhawk_Mods_Settings.reg", reinterpret_cast<const uint8_t*>(fakeReg.data()), fakeReg.size());
             WriteAll(whPkg + L"\\Windhawk\\ModsSource\\test-mod.wh.cpp", reinterpret_cast<const uint8_t*>(fakeSrc.data()), fakeSrc.size());
             WriteAll(whPkg + L"\\Windhawk\\Mods64\\test-mod_1.0_111.dll", reinterpret_cast<const uint8_t*>(fakeDll.data()), fakeDll.size());
             WriteAll(whPkg + L"\\Windhawk\\Mods32\\test-mod_1.0_111.dll", reinterpret_cast<const uint8_t*>(fakeDll.data()), fakeDll.size());
             std::wstring manifest;
-            for (const wchar_t* rel : {L"Windhawk\\windhawk_setup_offline.exe", L"Windhawk\\Windhawk_Mods_Settings.reg",
+            for (const wchar_t* rel : {L"Windhawk\\app\\windhawk.exe", L"Windhawk\\Windhawk_Mods_Settings.reg",
                                        L"Windhawk\\ModsSource\\test-mod.wh.cpp", L"Windhawk\\Mods64\\test-mod_1.0_111.dll", L"Windhawk\\Mods32\\test-mod_1.0_111.dll"}) {
                 manifest += Utf8ToW(Sha256File(whPkg + L"\\" + rel)) + L"  " + rel + L"\r\n";
             }
@@ -2783,6 +3532,140 @@ int SandboxTest() {
         }
 
         cleanSandbox();
+    }
+    {   // J. a mods update that fails puts files and settings back; a new version that does not start takes them back too
+        wipe();
+        const std::wstring data = SandboxRoot() + L"\\ProgramData\\Windhawk", pkg = SandboxRoot() + L"\\modpkg";
+        const std::wstring settings = SetupDataRoot() + L"\\settings.json";
+        const std::wstring srcOld = data + L"\\ModsSource\\demo.wh.cpp", src = data + L"\\ModsSource\\local@demo.wh.cpp";
+        const std::wstring dll = data + L"\\Engine\\Mods\\64\\demo.dll", added = data + L"\\Engine\\Mods\\64\\added.dll";
+        const auto put = [](const std::wstring& p, const char* v) { EnsureDir(DirOf(p)); WriteAll(p, reinterpret_cast<const uint8_t*>(v), strlen(v)); };
+        const auto read = [](const std::wstring& p) { return ReadText(p); };
+        const std::wstring demoKey = ModsKey() + L"\\demo";
+        const auto setDisabled = [&](const std::wstring& key, DWORD v) {
+            HKEY k = nullptr;
+            if (RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+            RegSetValueExW(k, L"Disabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&v), sizeof(v)); RegCloseKey(k);
+        };
+        const auto disabled = [&](const std::wstring& key) {
+            DWORD v = 999, n = sizeof(v);
+            return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Disabled", RRF_RT_REG_DWORD, nullptr, &v, &n) == ERROR_SUCCESS ? v : 999u;
+        };
+        Components comp; comp.root = pkg; comp.loaded = true;
+        const auto package = [&](const wchar_t* rel, const wchar_t* name, const char* body, bool good) {
+            const std::wstring r = std::wstring(rel) + L"\\" + name;
+            put(pkg + L"\\" + r, body);
+            comp.m.sha[ComponentKey(r)] = good ? Sha256File(pkg + L"\\" + r) : std::string(64, '0');
+        };
+        const auto records = [&] { return ListDir(BackupRoot(), true, L"update-record-*").size(); };
+        put(dll, "old-dll"); put(srcOld, "old-source"); put(settings, "old-settings"); setDisabled(demoKey, 1);
+        package(kWhMods64Rel, L"demo.dll", "new-dll", true);
+        package(kWhMods64Rel, L"added.dll", "added", true);
+        package(kWhSrcRel, L"demo.wh.cpp", "new-source", false);   // one damaged file
+        std::wstring note, record;
+        {
+            const bool ok = !ApplyModsUpdate(comp, note, &record) && record.empty() && read(dll) == "old-dll" && read(srcOld) == "old-source" && !FileExists(added) && records() == 0;
+            Chk(ok, L"mods update: a damaged file puts every file back and leaves no record (" + note + L")");
+        }
+        package(kWhSrcRel, L"demo.wh.cpp", "new-source", true);
+        {
+            const bool ok = ApplyModsUpdate(comp, note, &record) && !record.empty() && read(dll) == "new-dll" && read(srcOld) == "new-source" && read(added) == "added" && records() == 1;
+            Chk(ok, L"mods update: succeeds and keeps the record while the new version is unconfirmed (" + note + L")");
+        }
+        put(settings, "migrated-by-the-new-version"); setDisabled(demoKey, 0);
+        const std::wstring said = RestoreModsState(record);   // what setup_autoupdate.h does when the new version stops while starting
+        {
+            const bool ok = read(dll) == "old-dll" && read(srcOld) == "old-source" && !FileExists(added) && read(settings) == "old-settings" && disabled(demoKey) == 1 && records() == 0;
+            Chk(ok, L"mods update: the new version did not start: files, AnkhCore settings and mod settings are all back (" + said + L")");
+        }
+        // a move to local@demo that fails (the package registry is not imported in this build, so the new key does not exist)
+        comp.m.sha.erase(ComponentKey(std::wstring(kWhSrcRel) + L"\\demo.wh.cpp")); DeleteFileW((pkg + L"\\" + kWhSrcRel + L"\\demo.wh.cpp").c_str());
+        package(kWhSrcRel, L"local@demo.wh.cpp", "local-source", true);
+        {
+            const bool ok = !ApplyModsUpdate(comp, note) && FileExists(srcOld) && !FileExists(src) && disabled(demoKey) == 1 && records() == 0;
+            Chk(ok, L"mods update: a failed settings move keeps the old mod and takes the new one out (" + note + L")");
+        }
+        // cut off after the import and before the move (power loss): both keys and the mark are still there
+        setDisabled(ModsKey() + L"\\local@demo", 0);
+        const DWORD planned = 1;
+        RegSetKeyValueW(HKEY_CURRENT_USER, ModMarksKey().c_str(), L"local@demo", REG_DWORD, &planned, sizeof(planned));
+        {
+            const bool ok = ApplyModsUpdate(comp, note) && FileExists(src) && !FileExists(srcOld) && disabled(demoKey) == 999 && disabled(ModsKey() + L"\\local@demo") == 1;
+            Chk(ok, L"mods update: the next run finishes the move once and keeps the Disabled choice (" + note + L")");
+        }
+
+        // the installed list, and a repair that fails part way
+        Outcome first = InstallCore(g_entries, opt, quiet);
+        const InstallCheck good = CheckInstalled(app, kVersion);
+        Chk(first.ok && good.Clean() && good.total == want.size(), L"installed list: written by Setup and every listed file matches (" + std::to_wstring(good.total) + L")");
+        const std::wstring notices = app + L"\\THIRD-PARTY-NOTICES.txt";
+        put(notices, "changed-by-hand");
+        const InstallCheck bad = CheckInstalled(app, kVersion);
+        Chk(bad.changed.size() == 1 && bad.missing.empty(), L"installed list: a changed file is reported and left alone");
+        Options fix = opt; fix.mode = SetupMode::Repair;
+        const auto before = HashTree(app);
+        PlaceFileFaults& fl = PlaceFileFaultSet(); fl = PlaceFileFaults{}; fl.nameContains = L"\\THIRD-PARTY-NOTICES.txt"; fl.corrupt = true;
+        const Outcome broke = InstallCore(g_entries, fix, quiet);
+        fl = PlaceFileFaults{};
+        Chk(!broke.ok && HashTree(app) == before && ListDir(BackupRoot(), true, L"repair-*").empty(),
+            L"repair: a failure part way leaves every program file as it was (" + broke.message + L")");
+        const Outcome mended = InstallCore(g_entries, fix, quiet);
+        Chk(mended.ok && mended.backup.empty() && CheckInstalled(app, kVersion).Clean() && ListDir(BackupRoot(), true, L"repair-*").empty(),
+            L"repair: the changed file is put back and the temporary copy is removed (" + mended.message + L")");
+
+        // before the first write: room, files held by another program, a second setup
+        const auto whole = HashTree(app);
+        const size_t kept = ListDir(BackupRoot(), true).size();
+        auto untouched = [&] { return HashTree(app) == whole && ListDir(BackupRoot(), true).size() == kept && !ReadUpdateState(SetupDataRoot()).Interrupted(); };
+        FreeFault() = [](const std::wstring&, uint64_t& free) { free = 1 << 20; return true; };
+        const Outcome full = InstallCore(g_entries, fix, quiet);
+        FreeFault() = nullptr;
+        Chk(!full.ok && full.message.find(L"Not enough free space") != std::wstring::npos && untouched(), L"preflight: too little space stops before the first write (" + full.message + L")");
+        HANDLE held = CreateFileW(notices.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        const Outcome locked = InstallCore(g_entries, fix, quiet);
+        CloseHandle(held);
+        Chk(!locked.ok && locked.message.find(L"THIRD-PARTY-NOTICES.txt") != std::wstring::npos && untouched(), L"preflight: a file held by another program is named and nothing is written (" + locked.message + L")");
+        {
+            const SetupLock other;
+            const Outcome second = InstallCore(g_entries, fix, quiet);
+            Chk(!second.ok && second.message.find(L"Another AnkhCore setup") != std::wstring::npos && untouched(), L"preflight: a second setup is refused while one runs");
+        }
+
+        // an update that was cut: the state of the disk is made by hand, exactly as InstallCore leaves it
+        put(notices, "old-version-content");
+        const auto old = HashTree(app);
+        RegSetStr(UninstallHive(), UninstallKey(), L"DisplayVersion", L"2.2");
+        auto cut = [&](const wchar_t* phase, const std::vector<std::wstring>& movedAway) {
+            UpdateState st; st.phase = phase; st.from = L"2.2"; st.to = kVersion;
+            for (const auto& item : ReplacedItems()) if (Exists(app + L"\\" + item)) st.had += item + L";";
+            st.backup = BackupFor(ParseVer(L"2.2"));
+            EnsureDir(st.backup);
+            for (const auto& item : movedAway) MoveItem(app + L"\\" + item, st.backup + L"\\" + item);
+            WriteUpdateState(SetupDataRoot(), st);
+            return st;
+        };
+        std::wstring cutNote;
+        UpdateState st = cut(L"backup", {L"Sensors"});
+        Chk(RecoverInterrupted(cutNote) && HashTree(app) == old && !ReadUpdateState(SetupDataRoot()).present && !Exists(st.backup),
+            L"cut while moving the old files aside: they are all back (" + cutNote + L")");
+        std::vector<std::wstring> all; for (const auto& item : ReplacedItems()) if (Exists(app + L"\\" + item)) all.push_back(item);
+        st = cut(L"replace", all);
+        put(app + L"\\AnkhCore.exe", "half-written-new-program");
+        cutNote.clear();
+        Chk(RecoverInterrupted(cutNote) && HashTree(app) == old && RegStr(UninstallHive(), UninstallKey(), L"DisplayVersion") == L"2.2",
+            L"cut while writing the new files: the previous version is back, byte for byte (" + cutNote + L")");
+        Chk(RecoverInterrupted(cutNote) && HashTree(app) == old, L"recovery run again changes nothing");
+        st = cut(L"replace", all);
+        put(app + L"\\AnkhCore.exe", "half-written-new-program");
+        const Outcome resumed = InstallCore(g_entries, opt, quiet);
+        Chk(resumed.ok && resumed.kind == InstallKind::Upgrade && ReadText(resumed.backup + L"\\THIRD-PARTY-NOTICES.txt") == "old-version-content" && Sha256File(resumed.backup + L"\\AnkhCore.exe") == old.at(L"AnkhCore.exe"),
+            L"run again after a cut: the previous version is put back first, then updated; the copy for going back holds no half-written file (" + resumed.message + L")");
+        Chk(ReadUpdateState(SetupDataRoot()).phase == L"done" && CheckInstalled(app, kVersion).Clean(), L"the finished update is recorded as done");
+        RegSetStr(UninstallHive(), UninstallKey(), L"DisplayVersion", L"2.2");
+        const auto now = HashTree(app);
+        st = cut(L"replace", all);
+        const Outcome backed = RollbackCore(quiet);
+        Chk(backed.ok && HashTree(app) == now, L"rollback of a cut update restores what was there before it (" + backed.message + L")");
     }
     g_rep.push_back(L"INFO  refused system changes in the test build (expected: launch task, start-up task, helper build, shortcuts): " + std::to_wstring(TestRefusedCount()));
     g_rep.push_back((g_fails ? L"RESULT: " + std::to_wstring(g_fails) + L" failure(s)" : std::wstring(L"RESULT: all checks passed")) +
@@ -2832,14 +3715,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             if (WriteAll(ownPack + L"\\Core.ankhcore", packData, packSize)) { exeDir = ownPack; have = true; }
             else { RemoveDirectoryW(ownPack.c_str()); ownPack.clear(); LogW(L"Setup: the mods inside this installer could not be written to the temporary folder; the program is updated without them."); }
         }
-        if (have) {
+        const bool online = !kTestBuild && !have && !FileExists(exeDir + L"\\COMPONENTS.sha256") && cmd.find(L"--update") == std::wstring::npos && cmd.find(L"--rollback") == std::wstring::npos;
+        const bool installedAlready = online && DetectExistingInstall().found;
+        if (online) { SetUserToken(ShellUserToken()); SecureDataDir(); exeDir = DataDir() + L"\\Downloads\\setup"; }
+        if (have || online) {
             HWND wait = nullptr; std::wstring shown;
             if (cmd.find(L"--silent") == std::wstring::npos && cmd.find(L"--update") == std::wstring::npos && !intro.Active()) {
                 wait = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"Preparing installation files...", WS_POPUP | WS_VISIBLE | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
                                        GetSystemMetrics(SM_CXSCREEN) / 2 - 300, GetSystemMetrics(SM_CYSCREEN) / 2 - 30, 600, 60, nullptr, nullptr, inst, nullptr);
             }
             std::mutex mu; bool done = false, ok = false;
-            std::thread worker([&] { const bool r = StagePackages(exeDir, [&](const std::wstring& s) { std::lock_guard<std::mutex> lk(mu); shown = s; }); std::lock_guard<std::mutex> lk(mu); ok = r; done = true; });
+            std::thread worker([&] {
+                const std::function<void(const std::wstring&)> say = [&](const std::wstring& s) { std::lock_guard<std::mutex> lk(mu); shown = s; };
+                bool r = !online || FetchOnlinePackage(exeDir, say);
+                if (r) r = StagePackages(exeDir, say);
+                else if (installedAlready) { LogW(L"Setup: " + StageError()); r = true; }   // an installed PC can still be repaired without the packs
+                std::lock_guard<std::mutex> lk(mu); ok = r; done = true; });
             if (intro.Active()) intro.Play([&] { std::lock_guard<std::mutex> lk(mu); return done; }, [&] { std::lock_guard<std::mutex> lk(mu); return shown.empty() ? std::wstring(L"Preparing installation files...") : shown; });
             for (;;) {
                 { std::lock_guard<std::mutex> lk(mu); if (wait && !shown.empty()) SetWindowTextW(wait, shown.c_str()); if (done) break; }
@@ -2855,7 +3746,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     // the test build never looks at the real installation: every mode works on its sandbox program folder
     if (kTestBuild) AppDirOverride() = SandboxRoot() + L"\\Program Files\\AnkhCore";
 #ifdef ANKH_TEST_BUILD
-    if (cmd.find(L"--sandbox-test") != std::wstring::npos) return SandboxTest();
+    if (cmd.find(L"--sandbox-test") != std::wstring::npos) return SandboxTest(cmd.find(L"--preview-package") != std::wstring::npos);
     if (cmd.find(L"--update-window-test") != std::wstring::npos) {   // 4.0.1.2: the silent update's window, on the sandbox folder only
         g_opt.mode = SetupMode::Update; g_opt.driver = g_opt.startup = g_opt.desktop = g_opt.taskbarProfile = g_opt.hideWindhawkTray = false;
         g_opt.modsUpdateOnly = !PackageHasWindhawkBundle() && DirExists(LoadComponents().root + L"\\Windhawk\\ModsSource");
@@ -2881,17 +3772,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     if (g_kind == InstallKind::Downgrade && g_opt.allowDowngrade) g_kind = InstallKind::Upgrade;
     g_pawn = PawnIOInstalled();
-    g_opt.startup = g_installed && !kTestBuild ? StartupTaskRegistered() : false;
+    g_opt.startup = !kTestBuild && (!g_installed || StartupTaskRegistered());   // 4.3 (owner): a fresh install starts with Windows
     // an upgrade keeps what the user has: a desktop shortcut only if there already is one (fresh: on)
     g_opt.desktop = !g_installed || FileExists(UserFolder(FOLDERID_Desktop) + L"\\AnkhCore.lnk");
     if (cmd.find(L"--no-icon-themes") == std::wstring::npos) g_opt.iconThemes = PackageIconThemes();
     if (cmd.find(L"--no-windhawk-bundle") == std::wstring::npos && PackageHasWindhawkBundle()) g_opt.installWindhawkBundle = true;
-    if (!kTestBuild && DirExists(LoadComponents().root + L"\\IconThemes\\" + IconThemeFolderName(L"hud"))) {   // 3.0.4: HUD Machine Blue is the default look: always installed and applied
+    if (!DirExists(LoadComponents().root + L"\\IconThemes\\" + IconThemeFolderName(L"amy-dark"))) g_opt.iconPack = DirExists(LoadComponents().root + L"\\IconThemes\\" + IconThemeFolderName(L"hud")) ? L"hud" : L"";
+    if (!kTestBuild && !g_opt.iconPack.empty()) {   // 4.1.0.5 (owner): the icons are chosen on the Icons page; Amy Dark by default
         g_opt.defaultLook = true;
-        if (std::find(g_opt.iconThemes.begin(), g_opt.iconThemes.end(), L"hud") == g_opt.iconThemes.end()) g_opt.iconThemes.push_back(L"hud");
+        if (std::find(g_opt.iconThemes.begin(), g_opt.iconThemes.end(), g_opt.iconPack) == g_opt.iconThemes.end()) g_opt.iconThemes.push_back(g_opt.iconPack);
     }
-    if (!g_opt.osIsWin11 && cmd.find(L"--no-after-dark") == std::wstring::npos && AdFindPack(LoadComponents().root + L"\\AfterDark", g_opt.osBuild).found) g_opt.adInstall = true;   // 2.8.4: the pack for this Windows 10 release, on by default
-    if (g_installed && !g_rollbackMode && g_opt.mode == SetupMode::Update && cmd.find(L"--silent") == std::wstring::npos) {
+    if (!g_opt.osIsWin11 && cmd.find(L"--no-after-dark") == std::wstring::npos && (AdFindPack(LoadComponents().root + L"\\AfterDark", g_opt.osBuild).found || !DirExists(LoadComponents().root + L"\\AfterDark"))) g_opt.adInstall = !kTestBuild;   // 2.8.4: the pack for this Windows 10 release, on by default
+    if (g_installed && !g_rollbackMode && g_opt.mode == SetupMode::Update) {   // with or without --silent: only this path opens AnkhCore again
         // 4.0.1.2 (owner): an update from inside AnkhCore asks nothing: it installs, closes and opens AnkhCore again by itself.
         // The older program passes only --update, so this holds for the update from it too.
         g_opt.defaultLook = false;                    // an update keeps the person's icons and does not restart Explorer
@@ -2911,7 +3803,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     wc.lpfnWndProc = WndProc; wc.hInstance = inst; wc.lpszClassName = L"AnkhCoreSetup";
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)); wc.hIconSm = wc.hIcon; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassExW(&wc);
-    if (g_rollbackMode) g_step = 2;
+    if (g_rollbackMode) g_step = kStepInstall;
     const int w = g_ui.S(kW), h = g_ui.S(kH);
     RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     HWND wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, kInstallerProduct, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,

@@ -6,7 +6,7 @@
 namespace ak {
 
 constexpr uint32_t kIpcMagic = 0x31434B41, kIpcVersion = 4, kIpcMaxPayload = 1u << 20;
-enum IpcType : uint32_t { IpcHello = 1, IpcFrame = 2, IpcHistory = 3, IpcCmdConfigure = 10, IpcCmdMonitor = 11, IpcCmdFan = 12, IpcCmdShutdown = 13, IpcCmdNet = 14 };
+enum IpcType : uint32_t { IpcHello = 1, IpcFrame = 2, IpcHistory = 3, IpcCmdConfigure = 10, IpcCmdMonitor = 11, IpcCmdFan = 12, IpcCmdShutdown = 13, IpcCmdNet = 14, IpcCmdGuard = 15 };
 
 class IpcWriter {
 public:

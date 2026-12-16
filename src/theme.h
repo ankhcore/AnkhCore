@@ -4,6 +4,8 @@
 // theme registry so future themes can be added without rewriting UI code.
 #pragma once
 #include <windows.h>
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace ak {
@@ -65,6 +67,18 @@ struct ThemeSpec {
     bool isUltraGlass = false;
     ThemeLayout layout = ThemeLayout::StandardRail;
 };
+
+inline double ThemeRelativeLuminance(COLORREF color) {
+    const auto linear = [](BYTE channel) {
+        const double value = static_cast<double>(channel) / 255.0;
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(GetRValue(color)) + 0.7152 * linear(GetGValue(color)) + 0.0722 * linear(GetBValue(color));
+}
+inline double ThemeContrastRatio(COLORREF foreground, COLORREF background) {
+    const double a = ThemeRelativeLuminance(foreground), b = ThemeRelativeLuminance(background);
+    return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
 
 constexpr ThemeSpec NeutralGlassTheme() {
     return {
@@ -179,7 +193,7 @@ constexpr ThemeSpec AnubisHudTheme() {
         RGB(14, 116, 184),   // accentDim: Mid Telemetry Cyan
         RGB(7, 36, 68),      // accentDeep: Selected HUD Fill
         RGB(238, 248, 255),  // text: Ice White
-        RGB(130, 168, 204),  // sub: Steel Telemetry Blue
+        RGB(150, 186, 219),  // sub: lift contrast on bright acrylic
         RGB(74, 106, 140),   // faint: Muted Telemetry Slate
         RGB(0, 230, 160),    // ok: Neon Emerald (#00E6A0)
         RGB(255, 188, 42),   // warn: HUD Amber
@@ -327,6 +341,36 @@ constexpr ThemeSpec FuturisticSciFiTheme() {
     };
 }
 
+// ROUND4 B4: "Obsidian 2075" - the V4 design tokens (v4_ui_architecture.h V4DesignTokens) as a real theme. Deep obsidian canvas, turquoise as the one
+// interactive colour, violet only as the selected-state wash, gold only on the highest edge (borderHi). Text/background pairs are >= 4.5:1.
+// Same StandardRail layout as Neutral Glass so every page, Classic and the other themes keep working; this adds a look, it removes none.
+constexpr ThemeSpec ObsidianTheme() {
+    return {
+        L"obsidian-2075",
+        L"Obsidian 2075",
+        false,
+        RGB(10, 13, 20),     // bg: deep obsidian void
+        RGB(12, 16, 25),     // side
+        RGB(19, 25, 38),     // panel: glass surface
+        RGB(26, 34, 51),     // panel2: elevated glass
+        RGB(44, 54, 78),     // border: cool slate hairline
+        RGB(212, 175, 55),   // borderHi: pharaonic gold rim
+        RGB(46, 230, 214),   // accent: turquoise
+        RGB(28, 138, 129),   // accentDim
+        RGB(30, 27, 64),     // accentDeep: violet-tinted selected wash
+        RGB(243, 246, 252),  // text
+        RGB(176, 187, 208),  // sub
+        RGB(125, 138, 163),  // faint
+        RGB(34, 197, 94),    // ok
+        RGB(245, 158, 11),   // warn
+        RGB(239, 68, 68),    // err
+        RGB(28, 36, 54),     // track
+        RGB(19, 25, 40),     // overlay: toasts, dialogs, drawers
+        28,                  // cardRadius
+        18,                  // controlRadius
+    };
+}
+
 inline ThemeSpec& MutableActiveTheme() {
     static ThemeSpec t = WindowsGlassTheme();
     return t;
@@ -344,7 +388,14 @@ inline ThemeSpec ThemeById(const std::wstring& id) {
     if (id == L"futuristic-scifi") return FuturisticSciFiTheme();
     if (id == L"classic")          return ClassicAnkhTheme();
     if (id == L"neutral-glass")    return NeutralGlassTheme();
+    if (id == L"obsidian-2075")    return ObsidianTheme();
     return WindowsGlassTheme();    // "windows-glass" kept in ThemeById for legacy test_base compatibility
+}
+
+// Unified 3-surface theme inheritance: empty or "inherit" follows ActiveTheme(); any theme id overrides just that surface.
+inline ThemeSpec SurfaceTheme(const std::wstring& overrideId) {
+    if (overrideId.empty() || overrideId == L"inherit") return ActiveTheme();
+    return ThemeById(overrideId);
 }
 
 // 2.9.5 (Task 2): the glass is 20 % more transparent than 2.8 (every layer keeps 80 % of its old opacity). Pop-up overlays only give up 6 %, so menus stay readable.

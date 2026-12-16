@@ -70,6 +70,23 @@ def check_sources():
                 findings.append("%s: kWlanOpcodeRssi is no longer wlan_intf_opcode_rssi (0x10000102)" % rel)
     return findings, files
 
+def check_defaults():
+    """Data collection stays off until the person turns it on."""
+    findings = []
+    for name in sorted(os.listdir(os.path.join(ROOT, "src"))):
+        if not name.endswith((".h", ".cpp")):
+            continue
+        with open(os.path.join(ROOT, "src", name), "r", encoding="utf-8", errors="replace") as f:
+            code = strip_comments(f.read())
+        for i, line in enumerate(code.split("\n"), 1):
+            if re.search(r'Bool\(L"clipboard\.enabled",\s*true\)', line):
+                findings.append("src/%s:%d: clipboard history defaults to on" % (name, i))
+            if re.search(r'Int\(L"anubis\.online",(?!\s*-1\b)', line) and "SetInt" not in line:
+                findings.append("src/%s:%d: online answers do not default to 'not asked'" % (name, i))
+            if name == "appearance_profile.h" and re.search(r'L"(clipboard\.enabled|anubis\.online|anubis\.consent)', line):
+                findings.append("src/%s:%d: a new installation turns data collection on" % (name, i))
+    return findings
+
 def check_binary(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -83,6 +100,7 @@ def main():
     findings, files = check_sources()
     if files == 0:
         print("check_privacy: no source files found under", ROOT); return 2
+    findings += check_defaults()
     binaries = sys.argv[1:] or [os.path.join(ROOT, b) for b in DEFAULT_BINARIES if os.path.isfile(os.path.join(ROOT, b))]
     for b in binaries:
         if not os.path.isfile(b):

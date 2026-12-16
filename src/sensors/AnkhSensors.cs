@@ -907,6 +907,111 @@ namespace AnkhSensors
         public void VisitParameter(IParameter p) { }
     }
 
+    // 4.0.2.8: CPU heat guard. Keeps the processor under a temperature limit by moving a maximum-frequency cap (Windows "Maximum processor frequency")
+    // down while it is too hot and back up, slowly, while it is cool. Pure decision logic here; Program applies the result (CpuCapApply) and restores the
+    // user's own values when the guard is switched off or the helper exits. Works on any CPU the power plan can cap; below the base clock it never goes
+    // (at the floor it turns turbo off, which is always a valid way to cool).
+    public class CpuHeatGuard
+    {
+        public const int MinLimit = 70, MaxLimit = 90, DownStep = 200, UpStep = 100, CoolSecondsToRaise = 6;
+        public int Limit = 85, BaseMhz = 2000, TopMhz = 5000;
+        int cap = 0, coolSecs = 0, sinceDown = 99, observedMax = 0;
+        bool boostOff = false;
+        public int Cap { get { return cap; } }            // 0 = no cap
+        public bool BoostOff { get { return boostOff; } }
+        public void Reset() { cap = 0; boostOff = false; coolSecs = 0; sinceDown = 99; }
+        static int Down100(double v) { return (int)(Math.Floor(v / 100.0) * 100.0); }
+        // One call per second. Returns true when the cap or the turbo switch changed (the caller then applies it).
+        public bool Tick(double temp, double clockMhz)
+        {
+            Limit = Math.Max(MinLimit, Math.Min(MaxLimit, Limit));
+            if (cap == 0 && !boostOff && clockMhz > observedMax && clockMhz < 8000) observedMax = (int)clockMhz;
+            int top = observedMax > BaseMhz + 600 ? Down100(observedMax) : TopMhz;
+            ++sinceDown;
+            if (!(temp > 0 && temp < 150)) return false;      // no reading: leave things as they are
+            int oldCap = cap; bool oldBoost = boostOff;
+            if (temp >= Limit)
+            {
+                coolSecs = 0;
+                if (sinceDown >= 2 || temp >= Limit + 4)
+                {
+                    int step = temp >= Limit + 5 ? 2 * DownStep : DownStep;
+                    int from = cap > 0 ? cap : (clockMhz > BaseMhz ? Down100(clockMhz) : top);
+                    int next = Math.Max(BaseMhz, from - step);
+                    if (next == cap && cap <= BaseMhz && temp >= Limit + 2) boostOff = true;   // already at the floor and still hot: no turbo at all
+                    cap = next; sinceDown = 0;
+                }
+            }
+            else if (temp <= Limit - 8)
+            {
+                if (++coolSecs >= CoolSecondsToRaise)
+                {
+                    coolSecs = 0;
+                    if (boostOff) boostOff = false;
+                    else if (cap > 0) { cap += UpStep; if (cap >= top) cap = 0; }
+                }
+            }
+            else coolSecs = 0;
+            return cap != oldCap || boostOff != oldBoost;
+        }
+    }
+
+    // Applies the guard's result to the active power plan (AC and battery) through powrprof; remembers the user's own values for Restore().
+    public static class CpuCapApply
+    {
+        static Guid Sub = new Guid("54533251-82be-4824-96c1-47b60b740d00");
+        static Guid FreqMax = new Guid("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
+        static Guid Boost = new Guid("be337238-0d82-4146-a960-4f3749d470c7");
+        [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+        [DllImport("powrprof.dll")] static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
+        [DllImport("powrprof.dll")] static extern uint PowerReadACValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, out uint v);
+        [DllImport("powrprof.dll")] static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, out uint v);
+        [DllImport("powrprof.dll")] static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, uint v);
+        [DllImport("powrprof.dll")] static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, uint v);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+        static bool saved = false; static Guid savedScheme; static uint acF, dcF, acB, dcB;
+        static bool Scheme(out Guid g)
+        {
+            g = Guid.Empty; IntPtr p;
+            if (PowerGetActiveScheme(IntPtr.Zero, out p) != 0 || p == IntPtr.Zero) return false;
+            try { g = (Guid)Marshal.PtrToStructure(p, typeof(Guid)); } finally { LocalFree(p); }
+            return true;
+        }
+        public static bool Active { get { return saved; } }
+        public static bool Apply(int capMhz, bool boostOff)
+        {
+            Guid g; if (!Scheme(out g)) return false;
+            if (!saved || g != savedScheme)
+            {
+                if (saved) RestoreTo(savedScheme);   // the plan changed under us: give the old one its values back first
+                savedScheme = g;
+                if (PowerReadACValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, out acF) != 0) return false;
+                if (PowerReadDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, out dcF) != 0) dcF = acF;
+                if (PowerReadACValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, out acB) != 0) acB = 1;
+                if (PowerReadDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, out dcB) != 0) dcB = acB;
+                saved = true;
+            }
+            bool ok = PowerWriteACValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, (uint)capMhz) == 0;
+            PowerWriteDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, (uint)capMhz);
+            if (boostOff) { PowerWriteACValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, 0); PowerWriteDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, 0); }
+            else { PowerWriteACValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, acB); PowerWriteDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, dcB); }
+            PowerSetActiveScheme(IntPtr.Zero, ref g);
+            return ok;
+        }
+        static void RestoreTo(Guid g)
+        {
+            PowerWriteACValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, acF); PowerWriteDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref FreqMax, dcF);
+            PowerWriteACValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, acB); PowerWriteDCValueIndex(IntPtr.Zero, ref g, ref Sub, ref Boost, dcB);
+        }
+        public static void Restore()
+        {
+            if (!saved) return;
+            RestoreTo(savedScheme);
+            Guid a = savedScheme; PowerSetActiveScheme(IntPtr.Zero, ref a);
+            saved = false;
+        }
+    }
+
     class Program
     {
         static readonly string Dir = Path.Combine(
@@ -914,6 +1019,12 @@ namespace AnkhSensors
         static string ReadingsFile { get { return Path.Combine(Dir, "readings.txt"); } }
         static string CommandFile { get { return Path.Combine(Dir, "command.txt"); } }
         static string ConfigDir;
+        static string GuardFile { get { return Path.Combine(Dir, "cpuguard.txt"); } }
+        static readonly CpuHeatGuard heatGuard = new CpuHeatGuard();
+        static bool guardOn = false; static string guardNote = "off";
+        // 4.0.3.5: the last cap/turbo change, for Anubis's own report ("I lowered the CPU cap to 3.4 GHz because it reached 86 C").
+        // guardEventSeq increments only on a real change, so the app side can tell a new event from the same one re-read.
+        static int guardEventSeq = 0; static string guardEventReason = ""; static int guardEventTemp = 0;
 
         static Computer computer;
         static readonly List<IFanActuator> controls = new List<IFanActuator>();
@@ -977,6 +1088,7 @@ namespace AnkhSensors
                     Update();
                     EcFanBank.Refresh(Dir, ConfigDir, controls, LhmHasFans(), LhmHasControls());
                     quit = HandleFans();
+                    HandleHeatGuard();
                     foreach (IFanActuator a in controls) { try { a.Tick(); } catch (Exception e) { controlError = e.Message; } }
                     WriteReadings();
                 }
@@ -984,6 +1096,7 @@ namespace AnkhSensors
                 if (!quit) Thread.Sleep(1000);
             }
             RestoreAuto("exit");
+            try { CpuCapApply.Restore(); } catch { }
             NbfcHandBack();
             try { EcFanBank.Release(controls); } catch { }
             try { computer.Close(); } catch { }
@@ -1070,6 +1183,65 @@ namespace AnkhSensors
             }
             return max;
         }
+        static float CpuTemp()
+        {
+            float max = -1;
+            foreach (IHardware h in computer.Hardware)
+            {
+                if (h.HardwareType != HardwareType.Cpu) continue;
+                foreach (ISensor s in h.Sensors)
+                    if (s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value.Value > max && s.Value.Value < 150) max = s.Value.Value;
+            }
+            return max;
+        }
+        static float CpuClock()
+        {
+            float max = -1;
+            foreach (IHardware h in computer.Hardware)
+            {
+                if (h.HardwareType != HardwareType.Cpu) continue;
+                foreach (ISensor s in h.Sensors)
+                    if (s.SensorType == SensorType.Clock && s.Value.HasValue && s.Value.Value > max && s.Value.Value < 8000 && s.Name.IndexOf("Core", StringComparison.OrdinalIgnoreCase) >= 0) max = s.Value.Value;
+            }
+            return max;
+        }
+        static int baseMhz = 0;
+        // "limit 85" in cpuguard.txt, renewed every 3 s by AnkhCore (a lease like the fan command): older than 10 s, missing or "off" = the guard is off and the user's own values come back.
+        static void HandleHeatGuard()
+        {
+            string cmd = null;
+            try { if (File.Exists(GuardFile) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(GuardFile)).TotalSeconds < 10) cmd = File.ReadAllText(GuardFile).Trim(); } catch { }
+            int limit = 0;
+            if (cmd != null && cmd.StartsWith("limit ", StringComparison.Ordinal)) int.TryParse(cmd.Substring(6), NumberStyles.None, CultureInfo.InvariantCulture, out limit);
+            if (limit <= 0)
+            {
+                if (guardOn) { try { CpuCapApply.Restore(); } catch { } heatGuard.Reset(); guardOn = false; guardEventReason = "restored"; guardEventTemp = 0; ++guardEventSeq; WriteLog("cpu guard: off, your power plan values restored"); }
+                guardNote = "off"; return;
+            }
+            if (baseMhz == 0)
+            {
+                baseMhz = 2000;
+                try { using (System.Management.ManagementObjectSearcher q = new System.Management.ManagementObjectSearcher("select MaxClockSpeed from Win32_Processor")) foreach (System.Management.ManagementBaseObject o in q.Get()) { int v = Convert.ToInt32(o["MaxClockSpeed"]); if (v >= 800) baseMhz = v; break; } } catch { }
+            }
+            heatGuard.BaseMhz = baseMhz; heatGuard.Limit = limit;
+            if (!guardOn) { guardOn = true; WriteLog("cpu guard: on, limit " + heatGuard.Limit + " C, base " + baseMhz + " MHz"); }
+            float t = CpuTemp();
+            int oldCap = heatGuard.Cap; bool oldBoost = heatGuard.BoostOff;
+            bool changed = heatGuard.Tick(t, CpuClock());
+            if (changed || !CpuCapApply.Active)
+            {
+                bool ok = false; try { ok = CpuCapApply.Apply(heatGuard.Cap, heatGuard.BoostOff); } catch { }
+                if (changed)
+                {
+                    bool gotHotter = heatGuard.Cap < oldCap || (heatGuard.Cap == oldCap && heatGuard.BoostOff && !oldBoost);
+                    guardEventReason = !gotHotter ? "cooled" : (heatGuard.BoostOff && heatGuard.Cap <= baseMhz ? "floor_turbo_off" : "hot");
+                    guardEventTemp = (int)Math.Round(t); ++guardEventSeq;
+                    WriteLog("cpu guard: " + t.ToString("0", CultureInfo.InvariantCulture) + " C -> cap " + (heatGuard.Cap == 0 ? "none" : heatGuard.Cap + " MHz") + (heatGuard.BoostOff ? ", turbo off" : "") + (ok ? "" : " (not accepted)"));
+                }
+                guardNote = ok ? "on" : "unsupported";
+            }
+            else if (guardNote == "off") guardNote = "on";
+        }
         static bool HandleFans()
         {
             string cmd = null; DateTime stamp = DateTime.MinValue;
@@ -1140,6 +1312,9 @@ namespace AnkhSensors
             primaryGpu = ChoosePrimaryGpu(); primaryDisk = null;
             StringBuilder sb = new StringBuilder();
             sb.Append("TIME=").Append(DateTime.Now.ToString("HH:mm:ss")).Append("\n");
+            sb.Append("CPUGUARD=").Append(guardNote).Append("\n").Append("CPUGUARD.CAP=").Append(guardOn ? heatGuard.Cap : 0).Append("\n");
+            sb.Append("CPUGUARD.SEQ=").Append(guardEventSeq).Append("\n");
+            if (guardEventReason.Length > 0) sb.Append("CPUGUARD.REASON=").Append(guardEventReason).Append("\n").Append("CPUGUARD.EVENTTEMP=").Append(guardEventTemp).Append("\n");
             int fanIndex = 0;
             foreach (IHardware h in computer.Hardware)
             {
