@@ -50,15 +50,15 @@ constexpr wchar_t kSensorsProduct[] = L"AnkhCore Sensors";   // shown to people;
 constexpr wchar_t kAnubisProduct[] = L"AnkhCore Anubis";     // shown to people; the Windhawk mod id stays anubis-windows-animations
 // The main window title. It MUST start with the brand: the setup finds and closes a running copy by that prefix (setup.cpp, wcsncmp(title, L"AnkhCore", 8)).
 inline std::wstring MainWindowTitle(bool testBuild) { return testBuild ? std::wstring(kProductFull) + L" (test build)" : std::wstring(kProductFull); }
-constexpr wchar_t kVersion[] = L"4.6.7.5";              // numeric: what the setup compares (the fourth part is the build)
+constexpr wchar_t kVersion[] = L"4.6.7.11";              // numeric: what the setup compares (the fourth part is the build)
 #ifdef ANKH_BETA_BUILD
 constexpr bool kIsBetaBuild = true;
 constexpr int kBetaTrialDays = 0;   // 3.0.4: still a Beta, but with NO trial period (0 = no expiry; the code below keeps the old 30-day logic for tests)
-constexpr wchar_t kVersionLabel[] = L"4.6.7.5 Beta";
+constexpr wchar_t kVersionLabel[] = L"4.6.7.11 Beta";
 #else
 constexpr bool kIsBetaBuild = false;
 constexpr int kBetaTrialDays = 0;
-constexpr wchar_t kVersionLabel[] = L"4.6.7.5";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
+constexpr wchar_t kVersionLabel[] = L"4.6.7.11";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
 #endif
 // Fan control stays off until the exit handover (P11) and the thermal-override thresholds (P12) are decided
 // and tested on hardware with the owner's approval (D30). Off = monitoring only: no page offers a control and the
@@ -77,6 +77,8 @@ constexpr LinkDef kLinks[4] = {{L"Facebook Page", L"https://www.facebook.com/Ank
                                // 4.1.0.7 (owner): public YouTube playlist of AnkhCore tutorials on the owner's channel
                                {L"YouTube Tutorials", L"https://www.youtube.com/playlist?list=PLfkyrthbTdjI"}};
 constexpr LinkDef kGitHubLink = {L"GitHub", L"https://github.com/ankhcore/AnkhCore"};
+constexpr LinkDef kGroupLink = {L"Facebook group", L"https://www.facebook.com/groups/ankhcore"};
+constexpr LinkDef kWebsiteLink = {L"Official website", L"https://ankhcore.app"};
 // 2.12 (owner): donation and support links, shown on the About page only
 constexpr LinkDef kSupportLinks[2] = {{L"Support on Patreon", L"https://www.patreon.com/As3aDelbahary"},
                                       {L"Donate with PayPal", L"https://www.paypal.com/paypalme/as3adelbahary"}};

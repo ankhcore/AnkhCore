@@ -5,6 +5,7 @@
 // Activity, About. Every change goes through one operation at a time
 // (Safety engine), is logged (Activity) and recorded for undo (Recovery).
 #include "base.h"
+#include "mini_snow.h"
 #include "anubis_answers.h"
 #include "anubis_refs.h"
 #include "eng_folder_inspect.h"
@@ -131,6 +132,10 @@
 #include "anubis_chat_notifications_2075.h"
 #include "cmd_palette.h"
 #include "window_place.h"
+namespace {   // the same unnamed namespace account.h is included in; engine_process.h below is outside it
+bool AccountPaid();   // account.h: a paid plan or the trial, signed by the server
+void AccountTick();
+}
 #include "engine_process.h"
 #include "material.h"
 #include "appearance_profile.h"
@@ -3187,6 +3192,15 @@ static void FanBackToBios(bool useNbfc) {
         g_engine.Fan(-1);
     }
 }
+// (owner 2026-12-16) paid features: on the free plan a card takes their place. true: locked.
+bool PaidLocked(Ctx& c, const wchar_t* title) {
+    if (AccountPaid()) return false;
+    RowSpec r; r.icon = L"\xE72E"; r.title = title; r.desc = L"This is part of the paid plans. After subscribing, link this PC with \"Log in\" at the top.";
+    r.chips.push_back({L"Paid", col::warn});
+    r.buttons = {{L"See the plans", Btn::Primary, true, [] { if (!TestGuard(L"Open the plans page")) ShellExecuteW(nullptr, L"open", L"https://ankhcore.app/#pricing", nullptr, nullptr, SW_SHOWNORMAL); }}};
+    Row(c, r);
+    return true;
+}
 void PageFan(Ctx& c, const Cache&) {
     const Readings& r = g_read;
     const bool on = Hub().HelperInstalled() && r.present;
@@ -3382,6 +3396,7 @@ void PageFan(Ctx& c, const Cache&) {
     }
     if (topic == FanTopic::HeatGuard) {   // CPU heat guard: keeps the processor under a limit by lowering and raising its maximum frequency (the helper does it, elevated)
         Section(c, L"CPU heat guard", L"Turbo stays on; the maximum CPU speed is lowered step by step when the CPU gets too hot and raised again, slowly, when it cools. Your own power plan values come back when you turn it off.");
+        if (PaidLocked(c, L"CPU heat guard")) return;
         const bool gOn = Cfg().Bool(L"cpuguard.on", true);
         const int gLim = Cfg().Int(L"cpuguard.limit", 85, 70, 90);
         RowSpec row; row.icon = L"\xE9CA"; row.title = L"Keep the CPU under " + std::to_wstring(gLim) + L" \x00B0" L"C";
@@ -5237,7 +5252,8 @@ bool WxBool(const wchar_t* k, bool def) { return Cfg().Bool(std::wstring(L"webex
 std::wstring WxStr(const wchar_t* k, const wchar_t* def) { return Cfg().Str(std::wstring(L"webext.") + k, def); }
 bool WebExtSettingsWrite() {
     CreateDirectoryW(WebExtDir().c_str(), nullptr);
-    auto b = [](const wchar_t* k, bool def) { return std::string(WxBool(k, def) ? "true" : "false"); };
+    const bool paid = AccountPaid();   // free plan: the extension stays for linking Anubis, its page features are off
+    auto b = [paid](const wchar_t* k, bool def) { return std::string(paid && WxBool(k, def) ? "true" : "false"); };
     auto s = [](const wchar_t* k, const wchar_t* def) { return "\"" + WToUtf8(WxStr(k, def)) + "\""; };
     const long long stamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     std::string j = "{\n  \"stamp\": " + std::to_string(stamp) + ",\n  \"wa\": {";
@@ -5253,7 +5269,7 @@ bool WebExtSettingsWrite() {
     }
     j += "},";
     const std::wstring width = WxStr(L"edgeWidth", L"2");   // 4.2.1.8 (owner): the edge-light lines, twice as wide by default
-    j += "\n  \"darkMode\": " + s(L"darkMode", L"all") + ",\n  \"edgeGlow\": " + b(L"edgeGlow", true) +
+    j += "\n  \"darkMode\": " + (paid ? s(L"darkMode", L"all") : std::string("\"off\"")) + ",\n  \"edgeGlow\": " + b(L"edgeGlow", true) +
          ",\n  \"edgeWidth\": " + std::string(width == L"1" ? "1" : width == L"3.5" ? "3.5" : width == L"5" ? "5" : "2") + "\n}\n";
     return WriteAtomic(WebExtDir() + L"\\ankhcore-settings.json", reinterpret_cast<const uint8_t*>(j.data()), j.size());
 }
@@ -5340,6 +5356,7 @@ void BrowserAiSection(Ctx& c) {
 void BrowserSettingsSection(Ctx& c) {
     BrowserAiSection(c);
     Section(c, L"Browser settings", L"What Thoth does in your browser. A change reaches the browser within half a minute.");
+    if (PaidLocked(c, L"WhatsApp privacy, Facebook theme and hiding, dark websites")) return;
     Buttons(c, {{L"WhatsApp", g_wxTab == 0 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 0; InvalidateRect(g_wnd, nullptr, FALSE); }},
                 {L"Facebook", g_wxTab == 1 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 1; InvalidateRect(g_wnd, nullptr, FALSE); }},
                 {L"All websites", g_wxTab == 2 ? Btn::Primary : Btn::Secondary, true, [] { g_wxTab = 2; InvalidateRect(g_wnd, nullptr, FALSE); }}});
@@ -5401,10 +5418,24 @@ void BrowserSettingsSection(Ctx& c) {
         }
     }
 }
+bool WebExtInstalledIn(const WebBrowser& b);
+// (owner 2026-12-16) not linked: the folder is copied, the steps are written in the person's language (the interface or
+// Windows is Arabic), and after "Done" AnkhCore looks again and says whether the browser is linked.
 void WebExtGuide(const WebBrowser& b) {
     CopyTextToClipboard(WebExtDir());
-    Confirm(std::wstring(L"On the extensions page of ") + b.name + L":\n\n1. Turn on \"Developer mode\".\n2. Press \"Load unpacked\".\n3. In the window that opens, press Ctrl+V in the address line and then Select Folder.\n\n"
-            L"If the page did not open, type " + b.page + L" in the address bar.\nFolder: " + WebExtDir(), L"Done");
+    const bool ar = arabicUi || (GetUserDefaultUILanguage() & 0x3ff) == LANG_ARABIC;
+    const std::wstring name = b.name, page = b.page;
+    Confirm(ar ? L"الربط بـ " + name + L" لسه ما تمش. اعمل الخطوات دي بنفسك (أنا نسخت مسار الفولدر):\n\n"
+                 L"1. في صفحة الإضافات شغّل \"وضع المطور\" (Developer mode).\n"
+                 L"2. دوس \"تحميل الإضافة غير المضغوطة\" (Load unpacked).\n"
+                 L"3. في الشباك اللي هيفتح: دوس على شريط العنوان، اعمل Ctrl+V ثم Enter، وبعدين \"تحديد مجلد\" (Select Folder).\n\n"
+                 L"لو صفحة الإضافات ما فتحتش، اكتب " + page + L" في شريط العنوان.\nالفولدر: " + WebExtDir()
+               : name + L" is not linked yet. Do these steps yourself (the folder path is already copied):\n\n"
+                 L"1. On the extensions page turn on \"Developer mode\".\n2. Press \"Load unpacked\".\n"
+                 L"3. In the window that opens, click the address line, press Ctrl+V and Enter, then \"Select Folder\".\n\n"
+                 L"If the page did not open, type " + page + L" in the address bar.\nFolder: " + WebExtDir(), ar ? L"تم" : L"Done");
+    if (WebExtInstalledIn(b)) LogOk(ar ? name + L": تم الربط." : name + L" is linked.");
+    else AddToast(ar ? name + L": لسه الإضافة مش متضافة. جرّب الخطوات تاني من زرار Install." : name + L": the extension is not added yet. Press Install to see the steps again.", col::warn, 0);
 }
 // (owner 2026-12-10): AnkhCore does the Load unpacked steps itself and checks each one; the written guide is only the fallback.
 // 4.1.0.7 (owner): Manual = the usual way: AnkhCore writes the toolkit, opens the extensions page and copies the folder,
@@ -5576,6 +5607,7 @@ void WebExtInstall(const WebBrowser& b, const std::wstring& path) {
         const std::wstring failed = WebExtAutoLoad(bp->exe, bp->page, WebExtDir(), kBrowserAiExtId, prefs, [path, args] { WebBrowserStart(path, args); });
         if (failed.empty()) { LogOk(std::wstring(L"Browser toolkit installed in ") + bp->name + L"."); return true; }
         LogW(std::wstring(L"Browser toolkit: ") + failed + L". Finish it by hand.");
+        Cfg().SetStr(L"webext.installMode", L"manual"); Cfg().Save();   // (owner 2026-12-16) the page now shows Manual
         WebExtGuide(*bp);
         return false; });
 }
@@ -8764,7 +8796,7 @@ void DrawSoftBackupBar(Dc dc, const RECT& bar) {
     };
     const bool idle = !g_busy;
     const bool onRestore = g_page == PSoftRestore;
-    if (!onRestore) btn(L"Back up " + std::to_wstring(n) + L" selected", Btn::Primary, n > 0 && idle, [] { SwStartBackup(); });
+    if (!onRestore) btn(L"Back up " + std::to_wstring(n) + L" selected", Btn::Primary, n > 0 && idle && AccountPaid(), [] { SwStartBackup(); });
     else btn(L"Restore " + std::to_wstring(rn) + L" selected", Btn::Primary, restoreOpen && idle, [] { SwStartRestore(); });
     if (g_busy) btn(L"Cancel", Btn::Danger, true, [] { s_cancel = true; });
     std::wstring st;
@@ -8842,6 +8874,7 @@ void PageSoftBackup(Ctx& c, const Cache&) {
     if (s_dirty || GetTickCount64() - s_setsTick > 8000) { s_sets = SwpListSets(swRoot); s_setsTick = GetTickCount64(); s_dirty = false; }
     const bool regRef = Cfg().Int(L"swpack.regref", 0, 0, 1) == 1;
     Section(c, L"Software backup", L"Pick the programs you want. For each one AnkhCore copies its program folder (Program Files), then its settings from ProgramData and AppData, then its registry keys, compresses every part and writes it with a SHA-256 into the folder you choose. Restore puts each part back in the same place the same way. Caches, logs, passwords, sign-ins and keys are never copied. The Back up button stays at the bottom of the window.");
+    if (PaidLocked(c, L"App backup")) { Buttons(c, {{L"Restore an existing backup\x2026", Btn::Secondary, true, [] { NavGo(PSoftRestore); }}}); return; }
     {
         RowSpec r; r.icon = L"\xE8B7"; r.title = L"Backup folder"; r.desc = swRoot;
         r.buttons = {{L"Choose folder", Btn::Secondary, true, [] { if (g_selftest) return; std::wstring p = PickFolderDialog(L"Folder for the software backup"); if (!p.empty()) { Cfg().SetStr(L"swpack.dest", p); Cfg().Save(); s_dirty = true; InvalidateRect(g_wnd, nullptr, FALSE); } }},
@@ -8991,8 +9024,9 @@ void PageBackup(Ctx& c, const Cache&) {
         for (const ProgListInfo& pl : s_lists) {
             RowSpec r; r.icon = L"\xE71D"; r.title = pl.name; r.desc = std::to_wstring(pl.count) + L" program(s)  \x00B7  " + FormatBytes(pl.bytes);
             const std::wstring path = pl.path; const int cnt = pl.count;
-            r.buttons = {{L"Reinstall these programs", Btn::Secondary, true, [path, cnt] {
+            r.buttons = {{AccountPaid() ? L"Reinstall these programs" : L"Reinstall (paid plans)", Btn::Secondary, true, [path, cnt] {
                               if (TestGuard(L"Reinstall the programs")) return;
+                              if (!AccountPaid()) { ShellExecuteW(nullptr, L"open", L"https://ankhcore.app/#pricing", nullptr, nullptr, SW_SHOWNORMAL); return; }
                               if (!Confirm(L"Install the programs of this list that are missing (" + std::to_wstring(cnt) + L" in the list)?\n\nwinget installs each one silently; programs that are already installed are skipped and programs winget cannot find are ignored. Their own settings and data are not restored. This can take a long time.", L"Reinstall programs", false)) return;
                               RunOp(L"Reinstall programs from the list", [path] { const DWORD rc = Run(L"winget.exe", ProgImportArgs(path), true, 60u * 60u * 1000u); if (rc != 0) LogW(L"winget import ended with exit code " + std::to_wstring(rc) + L" (some programs may not have been installed)."); return rc == 0; }); }}};
             Row(c, r);
@@ -10849,6 +10883,7 @@ void PaintAll(HWND h) {
 #include "care_pages.h"
 #include "profiles_live.h"
 #include "promo_link.h"
+#include "account.h"
 // 4.1.0.7 (owner): Anubis's profile: who he is, who made him, how he is connected now, which model answers, and his own
 // contact buttons (promo.json entries with "place": "anubis", so a page or group can be added from GitHub later).
 void AnubisProfile(Ctx& c) {
@@ -11703,11 +11738,11 @@ void PaintScene(const PaintTarget& p) {
         const Px& face = AnubisAvatarFrame(faceSize, false, 0);
         static int headerAvatarKey;
         if (!face.p.empty() && dc.d2d())
-            DrawPixels(dc, &headerAvatarKey, nullptr, face.p.data(), face.w, face.h, anubisPortrait.left, anubisPortrait.top, false);
+            DrawPixels(dc, &headerAvatarKey, nullptr, face.p.data(), face.w, face.h, anubisPortrait.left, anubisPortrait.top, true);
         else Text(dc, glyph::AnubisAssistant, anubisPortrait, g_ui.f.icon, lampTone, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     const int statusX = ab.right - g_ui.S(53);
-    Text(dc, L"Anubis", RECT{anubisPortrait.right + g_ui.S(4), ab.top, statusX, ab.bottom},
+    Text(dc, AnubisShownName(), RECT{anubisPortrait.right + g_ui.S(4), ab.top, statusX, ab.bottom},
          g_ui.f.small, col::text, DT_VCENTER | DT_SINGLELINE);
     const RECT api{statusX, ab.top + g_ui.S(3), statusX + g_ui.S(15), ab.bottom - g_ui.S(3)};
     const RECT cat{api.right + g_ui.S(2), api.top, api.right + g_ui.S(17), api.bottom};
@@ -11767,13 +11802,11 @@ void PaintScene(const PaintTarget& p) {
     }
     if (g_page == PDashboard && g_sectionScreen < 0) {
         const std::wstring stamp = g_read.everSeen ? L"Last update " + StampText(g_read.stamp) + (g_read.present ? L"  \x00B7  Live" : L"  \x00B7  stale") : L"No sensor data";
-        const int w = TextWidth(dc, stamp, g_ui.f.tiny) + g_ui.S(14);
-        const RECT probe{searchRight - w, g_ui.S(18)};
-        RECT cr3{probe.left, g_ui.S(18), probe.left + w, g_ui.S(36)};
+        const int w = TextWidth(dc, stamp, g_ui.f.tiny) + g_ui.S(14);   // the bottom-left corner of the window, so the account pill has the room here
+        const RECT cr3{g_ui.S(32), ClientH() - g_ui.S(30), g_ui.S(32) + w, ClientH() - g_ui.S(12)};
         const COLORREF cc = g_read.present ? col::ok : col::faint;
         Round(dc, cr3, g_ui.S(18), Mix(col::panel, cc, .16), Mix(col::panel, cc, .6));
         Text(dc, stamp, cr3, g_ui.f.tiny, cc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        searchRight = cr3.left - g_ui.S(12);
     }
     if (PrivacyOn()) {
         const std::wstring pLbl = arabicUi ? L"\xE72E  وضع الخصوصية" : L"\xE72E  Privacy Mode";
@@ -11785,10 +11818,11 @@ void PaintScene(const PaintTarget& p) {
         searchRight = pr.left - g_ui.S(10);
     }
     searchRight = PromoDraw(dc, searchRight, g_ui.S(14), g_ui.S(42), SideW() + g_ui.S(310));
+    searchRight = AccountPill(dc, searchRight, g_ui.S(14), g_ui.S(42), SideW() + g_ui.S(310));
     if (!headTip.empty() && g_page != PDashboard) { g_promoTip = headTip; g_promoTipAt = ab; }   // PromoDraw clears the tip first
     {   // 2027 Top-Bar Command Palette Search Trigger Pill (Ctrl+K)
-        const int sw = g_ui.S(228);
         const int minLeft = SideW() + g_ui.S(310);
+        const int sw = std::clamp(searchRight - minLeft, g_ui.S(130), g_ui.S(228));
         if (searchRight - sw >= minLeft) {
             RECT sp{searchRight - sw, g_ui.S(14), searchRight, g_ui.S(42)};
             const bool hovSp = g_ui.Over(sp);
@@ -11809,7 +11843,9 @@ void PaintScene(const PaintTarget& p) {
     RECT cr = ContentRect();
     const float pageMs = g_anim.To(kPageFadeId, 1.f, 240) * 560.f;
     const bool reveal = dc.d2d() && pageMs < 556.f && g_gov.GlassEffectsOn() && g_anim.level == MotionFull && !g_probeBlank && !dialogBlur && g_surf.BeginLayer();
-    if (reveal) { g_surf.cardLog.clear(); g_surf.logCards = true; }
+    // the page's cards are noted while it is painted, for the page reveal and for the winter frost
+    const bool frostPage = dc.d2d() && !g_selftest && (g_page != PDashboard || g_sectionScreen >= 0);
+    if (reveal || frostPage) { g_surf.cardLog.clear(); g_surf.logCards = true; }
     RECT pageClip = cr;
     if (TopNavH() + PinnedBarH() == 0 && g_scroll[ScrollSlot()] > 0) pageClip.top = 0;   // 4.1.0.7: under the header
     const int save = PushClip(dc, pageClip);
@@ -11908,7 +11944,18 @@ void PaintScene(const PaintTarget& p) {
     g_contentH[ScrollSlot()] = c.y - y0 + stickyPad + (HubVisible() && HubPosition() == HubPos::Free ? HubReserve() : 0);
     if (pageLayer) { dc.d->dc->SetTransform(D2D1::Matrix3x2F::Identity()); dc.d->dc->PopLayer(); }
     PopClip(dc, save);
-    if (reveal) { g_surf.logCards = false; g_surf.EndLayer(); g_surf.ComposeReveal(pageMs, static_cast<float>(g_ui.S(8))); }
+    g_pageFrostRects.clear();
+    if (frostPage) {   // big cards only, the outer one when a card holds tiles, cut to what is on screen
+        for (const D2D1_RECT_F& q : g_surf.cardLog) {
+            RECT r{static_cast<int>(q.left), static_cast<int>(q.top), static_cast<int>(q.right), static_cast<int>(q.bottom)}, seen{}, both{};
+            if (!IntersectRect(&seen, &r, &pageClip) || seen.right - seen.left < g_ui.S(180) || seen.bottom - seen.top < g_ui.S(44)) continue;
+            bool inside = false;
+            for (const auto& o : g_pageFrostRects) if (IntersectRect(&both, &o.second, &seen) && EqualRect(&both, &seen)) { inside = true; break; }
+            if (!inside && g_pageFrostRects.size() < 48) g_pageFrostRects.push_back({1000 + static_cast<int>(g_pageFrostRects.size()), seen});
+        }
+    }
+    g_surf.logCards = false;
+    if (reveal) { g_surf.EndLayer(); g_surf.ComposeReveal(pageMs, static_cast<float>(g_ui.S(8))); }
     g_ui.keyDy = 0; g_glowKeyDy = 0;
     drawChrome();
     PromoDrawLate(dc);   // 4.1.0.5: the other sponsors and the Support menu drop down over the page (4.1.0.8: and over the header strip)
@@ -12718,15 +12765,58 @@ SbLook SbLookOf(const SidebarCfg& c) {
     return l;
 }
 COLORREF SbRgb(int v, COLORREF def) { return v < 0 ? def : RGB((v >> 16) & 255, (v >> 8) & 255, v & 255); }
+bool SbSnowStepAndDraw(Dc dc, int x, int rw, int top, int H, const Ui& u, bool snowActive, int snowFlakes, int snowFrostPct) {
+    if (!snowActive || (snowFlakes <= 0 && snowFrostPct <= 0) || g_anim.level == MotionOff || !dc.d || !dc.d->dc) return false;
+    static ::ankh_snow::MiniSnowSim s_sbSnow;
+    static ULONGLONG s_sbSnowLastMs = 0;
+    const ULONGLONG now = GetTickCount64();
+    const float dt = (s_sbSnowLastMs == 0 || now - s_sbSnowLastMs > 500) ? 0.03f : static_cast<float>(now - s_sbSnowLastMs) / 1000.f;
+    s_sbSnowLastMs = now;
+    POINT cur{};
+    if (g_sbPtrTest) cur = g_sbPtr;
+    else { PerMonitorDpiScope pm; GetCursorPos(&cur); ScreenToClient(g_sidebar, &cur); }
+
+    std::vector<::ankh_snow::MiniSnowObstacle> obs;
+    obs.reserve(g_sbLayout.boxes.size());
+    for (const SbBox& box : g_sbLayout.boxes) {
+        const int by = top + u.S(box.top);
+        obs.push_back(::ankh_snow::MiniSnowObstacle{
+            static_cast<float>(x - u.S(6)), static_cast<float>(by),
+            static_cast<float>(x + rw + u.S(6)), static_cast<float>(by + u.S(box.h))
+        });
+    }
+    const D2D1_SIZE_F sz = dc.d->dc->GetSize();
+    const float roofL = static_cast<float>(x), roofR = static_cast<float>(x + rw);
+    s_sbSnow.KnockAt(static_cast<float>(cur.x), static_cast<float>(cur.y), roofL, 4.f, roofR, obs.data(), obs.size());
+    s_sbSnow.Step(dt, 0.f, 0.f, sz.width, sz.height, obs.data(), obs.size(), true);
+
+    const int roofDots = static_cast<int>(s_sbSnow.roofFill * 24.f);
+    for (int i = 0; i < roofDots; ++i) {
+        const float uPos = static_cast<float>((i * 41 + 7) % 89) / 89.f;
+        const float rx = roofL + 4.f + uPos * std::max(8.f, roofR - roofL - 8.f);
+        const float rr = u.S(2) + static_cast<float>(i % 3);
+        dc.d->dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rx, 2.5f + static_cast<float>(i % 2)), rr * 1.4f, rr * 0.65f),
+                              dc.d->Brush(RGB(246, 251, 255), 0.78f));
+    }
+    for (int i = 0; i < ::ankh_snow::MiniSnowSim::kMaxParticles; ++i) {
+        const auto& p = s_sbSnow.pool[i];
+        if (!p.active) continue;
+        const float pr = std::max(1.2f, p.r * static_cast<float>(u.dpi) / 96.f);
+        dc.d->dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(p.x, p.y), pr, p.isChunk ? pr * 0.85f : pr),
+                              dc.d->Brush(p.isChunk ? RGB(246, 251, 255) : RGB(210, 236, 252), p.alpha));
+    }
+    return s_sbSnow.HasActiveParticles();
+}
 void SbRender() {
     if (!g_sidebar) return;
     g_sbSeq = g_snapSeq;
     if (!g_sbAnimTick) g_sbAnimFrames = 0;   // a data frame (or a setting) starts a new, short run of in-between frames
     g_sbAnimTick = false; g_sbAnimBusy = false;
+    bool sbSnowMoving = false;
     const ThemeSpec sbT = ak::SurfaceTheme(Cfg().Str(L"sidebar.theme", L""));
     const bool animate = g_sb.animate && Cfg().Int(L"appearance.motion", MotionFull, MotionFull, MotionOff) == MotionFull && !ReducedMotion();
     LayerLook look; look.kind = g_sb.background; look.tint = SbRgb(g_sb.tintColor, Mix(sbT.bg, sbT.side, .55)); look.tintPct = g_sb.tint;
-    PushLayered(g_sidebar, kSbBg, g_sb.opacity, g_sb.heightPct < 100 ? g_sbUi.S(12) : 0, [animate, sbT](Dc dc, int W, int H) {
+    PushLayered(g_sidebar, kSbBg, g_sb.opacity, g_sb.heightPct < 100 ? g_sbUi.S(12) : 0, [animate, sbT, &sbSnowMoving](Dc dc, int W, int H) {
     Ui& u = g_sbUi;
     const Readings& r = g_read;
     const COLORREF acc = SbRgb(g_sb.accent, sbT.accent), hot = SbRgb(g_sb.accent2, sbT.warn), txt = SbRgb(g_sb.textColor, sbT.text);
@@ -12849,6 +12939,11 @@ void SbRender() {
     const int snowFlakes = Cfg().Int(L"sidebar.snow.flakes", 0, 0, 3);
     const int snowRim = Cfg().Int(L"sidebar.snow.rim", 1, 0, 2);
     const bool snowActive = (snowMode == 1) || (snowMode == 0 && SnowSeason() && Cfg().Bool(L"dashboard.snow", true) && (SnowWhere() & 8));
+    // owner 2026-12-16: it comes on the Sidebar bit by bit: the ice creeps in over a minute, the flakes over seven.
+    static ULONGLONG s_sbColdAt = 0;
+    if (!snowActive) s_sbColdAt = 0; else if (!s_sbColdAt) s_sbColdAt = GetTickCount64();
+    const float sbCold = s_sbColdAt ? static_cast<float>(GetTickCount64() - s_sbColdAt) / 1000.f : 0.f;
+    const float sbIce = std::clamp((sbCold - 5.f) / 55.f, 0.f, 1.f), sbSnow = std::clamp(sbCold / 420.f, 0.f, 1.f);
 
     for (const SbBox& box : g_sbLayout.boxes) {
         const int by = top + u.S(box.top);
@@ -12867,9 +12962,15 @@ void SbRender() {
                 dc.d->dc->PushLayer(D2D1::LayerParameters(q, g.Get()), l.Get());
                 const float bw = q.right - q.left, bh = q.bottom - q.top;
                 const bool eTop = (snowEdges != 3), eBot = (snowEdges == 0 || snowEdges == 1), eSide = (snowEdges == 0);
-                const float fScale = (snowEdges == 3 ? 0.55f : 1.0f) * (snowFrostPct / 100.f);
+                const float fScale = (snowEdges == 3 ? 0.55f : 1.0f) * (snowFrostPct / 100.f) * sbIce;
                 DrawFrostFrame(dc, q, std::min(std::min(bw, bh) * 0.45f, static_cast<float>(u.S(110))), fScale, eTop, eBot, eSide, eSide, 0x5B1D0u + static_cast<uint32_t>(box.sec) * 7919u);
-                if (snowRim > 0) dc.d->dc->DrawGeometry(g.Get(), dc.d->Brush(RGB(246, 252, 255), snowRim == 2 ? 0.45f : 0.22f), 1.1f);
+                if (snowRim > 0) dc.d->dc->DrawGeometry(g.Get(), dc.d->Brush(RGB(246, 252, 255), (snowRim == 2 ? 0.45f : 0.22f) * sbIce), 1.1f);
+                uint32_t sd = 0x9E3779B9u ^ (static_cast<uint32_t>(box.sec) * 2654435761u);
+                auto rnd = [&sd]() -> float { sd ^= sd << 13; sd ^= sd >> 17; sd ^= sd << 5; return static_cast<float>(sd & 0xFFFFu) / 65535.f; };
+                for (int i = 0; i < static_cast<int>(sbSnow * 22.f); ++i) {
+                    const float fx = q.left + 6.f + rnd() * std::max(8.f, bw - 12.f), fy = q.top + 1.5f + rnd() * rnd() * u.S(7), r0 = 1.f + rnd() * 1.8f;
+                    dc.d->dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fx, fy), r0 * 1.3f, r0 * .75f), dc.d->Brush(RGB(246, 251, 255), .75f));
+                }
                 dc.d->dc->PopLayer();
             }
         }
@@ -12995,8 +13096,10 @@ void SbRender() {
         g_sbOpenBtn = RECT{};
         Text(dc, L"Click-through  \x00B7  Ctrl+Alt+Shift+S", RECT{x, H - u.S(30), x + rw, H - u.S(12)}, u.f.tiny, sbT.faint, DT_SINGLELINE);
     }
+    sbSnowMoving = SbSnowStepAndDraw(dc, x, rw, top, H, u, snowActive, snowFlakes, snowFrostPct);
+    if (sbSnowMoving) g_sbAnimBusy = true;
     }, &look);
-    if (animate && g_sbAnimBusy && g_sbAnimFrames < 3) { ++g_sbAnimFrames; SetTimer(g_sidebar, 7, 60, nullptr); }   // at most three in-between frames per data frame
+    if (animate && g_sbAnimBusy && g_sbAnimFrames < (sbSnowMoving ? 24 : 3)) { ++g_sbAnimFrames; SetTimer(g_sidebar, 7, 60, nullptr); }   // at most three in-between frames per data frame (more while snow falls)
 }
 void SbApplyAll() {
     if (!g_sidebar || g_sbClosing) return;
@@ -15622,7 +15725,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             HKL keys[16]{}; const int n = GetKeyboardLayoutList(16, keys);
             for (int i = 0; i < n; ++i) if ((LOWORD(reinterpret_cast<UINT_PTR>(keys[i])) & 0x3ff) == LANG_ARABIC) WindowsAiBridge::s_typedArabic = 1;
         }
-        Hub().SetHeatGuard(Cfg().Bool(L"cpuguard.on", true), Cfg().Int(L"cpuguard.limit", 85, 70, 90));
+        Hub().SetHeatGuard(AccountPaid() && Cfg().Bool(L"cpuguard.on", true), Cfg().Int(L"cpuguard.limit", 85, 70, 90));
         if (Cfg().Bool(L"sidebar.enabled", false)) ToggleSidebar(true);
         if (Cfg().Bool(L"mini.enabled", false)) ToggleMini(true);
         UpdateTick(h);    // the animation clock runs only while something moves

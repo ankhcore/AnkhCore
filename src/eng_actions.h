@@ -98,8 +98,95 @@ inline const std::vector<ActionDef>& ActionRegistry() {
          {{L"text", ActParamType::Text, false, 0, 300}}, ActPerm::Free, ActRisk::Low, ActUndo::Manual, L"AnubisMemoryHandle (MemForget)", L"The number of notes removed.", L"A deleted note is gone; the person can tell Anubis again.", true, true},
         {L"profile_apply", L"Apply a work profile", L"تطبيق Profile شغل", L"Sets the Dashboard cards and Anubis / Watch switches of the chosen profile. Shows the exact list and asks first.",
          {{L"profile", ActParamType::Text, true, 1, 32}}, ActPerm::Confirm, ActRisk::Low, ActUndo::Reversible, L"ProfileApply", L"The profile is marked active.", L"\"Undo the last profile\" puts every value back.", true, true},
+        // ---- PC Operating Agent verbs (Round 6)
+        {L"pc_folder_info", L"Measure folder", L"تحليل فولدر", L"Calculates total size, file count, and subfolder count of a folder (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(folder_info)", L"Verified size, file count, and folder count.", L"", false, true},
+        {L"pc_find_file", L"Find files on disk", L"البحث عن ملفات", L"Searches local drives or a folder in the background for matching files (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(find_file)", L"List of matching file paths.", L"", false, true},
+        {L"pc_weather", L"Check weather", L"حالة الطقس", L"Queries current weather for a city (sends city name only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(weather)", L"Temperature, humidity, and wind speed.", L"", false, false},
+        {L"pc_updates", L"Check app updates", L"فحص تحديثات البرامج", L"Lists installed programs with newer versions via winget (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(updates)", L"List of upgradable programs.", L"", false, false},
+        {L"pc_open_site", L"Open website or browser profile", L"فتح موقع أو بروفايل متصفح", L"Launches a URL or specific Chromium/Firefox/Opera profile.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::NotNeeded, L"AnubisPcRun(open_site)", L"Browser process launched.", L"", false, true},
+        {L"pc_open_media", L"Open folder or media file", L"فتح فولدر أو تشغيل ملف", L"Resolves a folder or media file by name and opens it in its default app.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::NotNeeded, L"AnubisPcRun(open_media)", L"Target folder or file opened.", L"", false, true},
+        {L"pc_zip", L"Compress files to ZIP", L"ضغط ملفات في ZIP", L"Compresses matching files into a new ZIP archive without touching originals. Asks first.",
+         {}, ActPerm::Confirm, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(zip)", L"ZIP archive exists and entry count is verified.", L"Delete the created ZIP file; originals were never modified.", true, true},
+        {L"pc_usb_copy", L"Copy folder to USB drive", L"نسخ فولدر للفلاشة", L"Copies a folder tree to a chosen removable drive without overwriting existing files. Asks first.",
+         {}, ActPerm::Confirm, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(usb_copy)", L"Copied files verified on destination USB drive.", L"Remove the newly copied folder from the USB drive.", true, true},
+        {L"pc_power", L"Schedule shutdown or restart", L"جدولة إيقاف أو إعادة تشغيل", L"Schedules or cancels a Windows shutdown/restart timer. Asks first and provides a Cancel button.",
+         {}, ActPerm::Confirm, ActRisk::High, ActUndo::Reversible, L"AnubisPcRun(power)", L"shutdown.exe accepted schedule and Cancel button is shown.", L"Run shutdown /a or click Cancel.", true, true},
+        {L"pc_kill_app", L"Close running program", L"إغلاق برنامج شغال", L"Requests polite WM_CLOSE first; forces termination only after a second explicit Yes.",
+         {}, ActPerm::Confirm, ActRisk::Medium, ActUndo::Manual, L"AnubisPcRun(kill_app)", L"Target process is no longer running.", L"Relaunch the application manually.", true, true},
+        {L"pc_shell", L"Run CMD or PowerShell command", L"تنفيذ أمر CMD أو PowerShell", L"Shows the exact command text (max 1200 chars) and asks for explicit confirmation before running.",
+         {}, ActPerm::Confirm, ActRisk::High, ActUndo::Manual, L"AnubisPcRun(shell)", L"Captured output and exit code verified.", L"Manual rollback depending on the command.", true, true},
+        {L"pc_tasks", L"Show background tasks", L"عرض المهام الجارية", L"Lists running and recent Anubis PC tasks with progress.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(tasks)", L"Task list summary.", L"", false, true},
+        {L"pc_cancel_task", L"Cancel running task", L"إلغاء مهمة جارية", L"Cancels the latest running background task.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::NotNeeded, L"AnubisPcRun(cancel_task)", L"Task marked cancelled.", L"", false, true},
+        {L"pc_capabilities", L"Discover PC capabilities", L"اكتشاف قدرات الجهاز", L"Reports which local tools (winget, USB, browsers) are available now.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(capabilities)", L"Capability availability list.", L"", false, true},
+        {L"pc_whats_changed", L"Check hardware changes", L"معرفة التغييرات", L"Compares current drives and process count against the previous Eyes snapshot.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(whats_changed)", L"Diff summary.", L"", false, true},
+        {L"pc_proc_top", L"Top CPU/RAM processes", L"أكتر برامج مستهلكة للمعالج", L"Lists top running processes by CPU time or RAM (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(proc_top)", L"Top processes table.", L"", false, true},
+        {L"pc_proc_hung", L"Find not-responding apps", L"فحص البرامج المعلقة", L"Checks visible windows for hung/not-responding apps (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(proc_hung)", L"Hung windows list.", L"", false, true},
+        {L"pc_restart_explorer", L"Restart Windows Explorer", L"إعادة تشغيل Explorer", L"Restarts explorer.exe and verifies its new PID. Asks first.",
+         {}, ActPerm::Confirm, ActRisk::Medium, ActUndo::Manual, L"AnubisPcRun(restart_explorer)", L"New explorer.exe PID verified.", L"", true, true},
+        {L"pc_startup_list", L"List startup programs", L"برامج بدء التشغيل", L"Reads Run registry startup entries (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(startup_list)", L"Startup entries list.", L"", false, true},
+        {L"pc_tile_windows", L"Tile two windows side-by-side", L"تقسيم نافذتين على الشاشة", L"Places two app windows side-by-side on the primary work area.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(tile_windows)", L"Both windows tiled.", L"", true, true},
+        {L"pc_move_monitor", L"Move window to second monitor", L"نقل نافذة للشاشة التانية", L"Moves an app window to another connected monitor.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(move_monitor)", L"Window moved.", L"", true, true},
+        {L"pc_screenshot", L"Capture desktop screenshot", L"تصوير الشاشة", L"Captures the desktop screen to a BMP file in Pictures or Desktop.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(screenshot)", L"Screenshot file verified on disk.", L"Delete the screenshot file.", true, true},
+        {L"pc_disk_health", L"Check disk bus & space", L"فحص حالة الأقراص", L"Reports drive bus types (NVMe/SATA/USB) and free space (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(disk_health)", L"Drive report.", L"", false, true},
+        {L"pc_net_diag", L"Network diagnostics", L"فحص الإنترنت والشبكة", L"Reads IPv4, Gateway, and DNS config (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(net_diag)", L"Network report.", L"", false, true},
+        {L"pc_sec_audit", L"Security audit", L"مراجعة أمان الجهاز", L"Checks Defender and Firewall status (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(sec_audit)", L"Security status.", L"", false, true},
+        {L"pc_drivers_check", L"Check problem drivers", L"فحص مشاكل التعريفات", L"Lists Device Manager problem devices (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(drivers_check)", L"Driver status.", L"", false, true},
+        {L"pc_open_context", L"Open last mentioned item", L"فتح آخر عنصر", L"Opens the last folder or file remembered in Eyes session context.",
+         {}, ActPerm::Free, ActRisk::Low, ActUndo::NotNeeded, L"AnubisPcRun(open_context)", L"Item opened.", L"", false, true},
+        {L"pc_browser_read", L"Read active browser page", L"قراءة صفحة المتصفح", L"Reads active browser title, URL, and visible text (skips passwords).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(browser_read)", L"Page summary shown.", L"", false, true},
+        {L"pc_fan_status", L"Read fan speeds", L"قراءة سرعة المراوح", L"Reads current fan RPM and cooling mode (read-only).",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(fan_status)", L"Fan RPM and mode.", L"", false, true},
+        {L"pc_fan_set", L"Adjust fan speed", L"ضبط سرعة المراوح", L"Sets manual fan speed % or returns to Auto after confirmation.",
+         {}, ActPerm::Confirm, ActRisk::Medium, ActUndo::Reversible, L"AnubisPcRun(fan_set)", L"Fan mode/speed updated.", L"Set back to Auto.", true, true},
+        {L"pc_disk_scan_full", L"Full disk scan (cancellable)", L"فحص كامل للهارديسك", L"Scans fixed drives in background with live status, Stop button, and stop log.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(disk_scan_full)", L"Total files, folders, and size.", L"", false, true},
+        {L"pc_disk_repair", L"Safe partition repair", L"إصلاح خطأ بارتشن بأمان", L"Diagnoses with chkdsk/diskpart and repairs safely without ever formatting or deleting.",
+         {}, ActPerm::Confirm, ActRisk::High, ActUndo::Manual, L"AnubisPcRun(disk_repair)", L"Safe repair verified.", L"", true, true},
+        {L"pc_file_recover", L"Search deleted/backup files", L"استعادة ملفات محذوفة", L"Searches Recycle Bin, Shadow Copies, Windows.old, and Temp.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(file_recover)", L"Recoverable matches listed.", L"", false, true},
+        {L"pc_unzip", L"Extract archive (with password recovery)", L"فك ضغط ملف", L"Extracts archive and guesses password hints in background if locked.",
+         {}, ActPerm::Confirm, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(unzip)", L"Archive extracted.", L"Delete extracted folder.", true, true},
+        {L"pc_file_watch", L"Watch file or program drops", L"مراقبة ملف أو برنامج", L"Snapshots temp/appdata/desktop before launch so drops can be audited or cleaned.",
+         {}, ActPerm::Confirm, ActRisk::Low, ActUndo::Reversible, L"AnubisPcRun(file_watch)", L"Watcher active.", L"", true, true},
+        {L"pc_file_watch_report", L"Check what watched app left", L"تقرير مراقبة الملف", L"Lists newly created files/folders since watcher started.",
+         {}, ActPerm::Free, ActRisk::None, ActUndo::NotNeeded, L"AnubisPcRun(file_watch_report)", L"New files diff shown.", L"", false, true},
     };
     return v;
+}
+enum class GuardLvl { L0 = 0, L1, L2, L3 };   // L0: read, L1: reversible, L2: close/settings, L3: destructive/admin
+inline GuardLvl GuardLevelForPcVerb(const std::wstring& verb, bool destructive = false, bool elevated = false) {
+    if (verb == L"folder_info" || verb == L"find_file" || verb == L"weather" || verb == L"updates"
+        || verb == L"tasks" || verb == L"capabilities" || verb == L"whats_changed" || verb == L"proc_top"
+        || verb == L"proc_hung" || verb == L"startup_list" || verb == L"disk_health" || verb == L"net_diag"
+        || verb == L"sec_audit" || verb == L"drivers_check" || verb == L"browser_read" || verb == L"fan_status"
+        || verb == L"disk_scan_full" || verb == L"file_recover" || verb == L"file_watch_report") return GuardLvl::L0;
+    if (verb == L"open_site" || verb == L"open_media" || verb == L"zip" || verb == L"usb_copy"
+        || verb == L"cancel_task" || verb == L"tile_windows" || verb == L"move_monitor" || verb == L"screenshot"
+        || verb == L"open_context" || verb == L"unzip" || verb == L"file_watch") return GuardLvl::L1;
+    if (verb == L"kill_app" || verb == L"restart_explorer" || verb == L"fan_set") return GuardLvl::L2;
+    if (verb == L"power" || verb == L"shell" || verb == L"disk_repair") return (destructive || elevated || verb == L"power" || verb == L"disk_repair") ? GuardLvl::L3 : GuardLvl::L2;
+    return GuardLvl::L2;
 }
 inline const ActionDef* ActionFind(const std::wstring& id) { for (const auto& a : ActionRegistry()) if (a.id == id) return &a; return nullptr; }
 
