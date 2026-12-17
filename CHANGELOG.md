@@ -2,6 +2,16 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.7.11 Beta
+
+### New
+- Anubis, the assistant: a large internal rework of how it understands and replies.
+- Sidebar: a small snow/frost effect builds up on the sidebar roof over time and melts, and reacts to the mouse.
+- Anubis windows: glass panels, popup and window polish.
+- A few new actions under the hood for Anubis to use.
+
+*Built and sandbox-tested (isolated test build and test installer) before release.*
+
 ## AnkhCore 4.6.7.7
 
 This is the first full release (not a Beta). If you want to try changes early, you can turn on Beta updates in Settings, Updates.
