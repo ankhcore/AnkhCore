@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.1.5 Beta**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.7.7**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -14,9 +14,9 @@ Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.1.5 Beta
 > **AnkhCore is feature-complete.** Everything described on this page is built, wired into the interface and
 > shipped in the installer.
 >
-> It still carries the **Beta** label on purpose. We are waiting for reports from real users on real PCs
-> before calling a release **Stable**, because AnkhCore touches Windows itself (themes, icons, mods, fans)
-> and every PC is different.
+> 4.6.7.7 is the **first full release** (no longer Beta), with an optional free account at
+> [ankhcore.app](https://ankhcore.app) for linking PCs and paid plans; everything else on this page works
+> with no account at all. Turn on Beta updates in Settings, Updates, to try changes early.
 >
 > The **Anubis-ai assistant is still under development.** It works, it is useful today, and it is safe
 > (see below), but its understanding, its voice and its microphone input are the part we are still growing.
@@ -477,6 +477,18 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What is new in 4.6.7.7
+
+### New
+- Accounts: sign in at [ankhcore.app](https://ankhcore.app), press "Generate Link Code", and paste the code in the "Log in" button at the top of AnkhCore. The button then shows your name and plan.
+- Every new PC gets all the paid features free for 30 days (Anubis Cloud is not part of the trial). It counts once per PC, not per Windows install or per account.
+- Paid features: App backup, Auto Installer, CPU heat guard, the browser extension features (Facebook theme, hiding, WhatsApp privacy; linking Anubis stays free), and your own name and picture for Anubis.
+- Winter frost now sits on the cards of every page, not only the Dashboard.
+- The browser extension guide shows the steps in Arabic or English and checks that the link worked.
+- The "Last update / Live" sensor mark moved to the bottom-left of the Dashboard, which leaves room for the account button.
+
+*Built and checked by code and on pictures of the test build. The 30-day trial and the plan button were not yet seen on a PC that installed this version.*
 
 ## What is new in 4.6.1.5
 
