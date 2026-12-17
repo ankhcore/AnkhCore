@@ -2,6 +2,20 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.6.7.7
+
+This is the first full release (not a Beta). If you want to try changes early, you can turn on Beta updates in Settings, Updates.
+
+### New
+- Accounts: sign in at ankhcore.app, press "Generate Link Code", and paste the code in the "Log in" button at the top of AnkhCore. The button then shows your name and plan.
+- Every new PC gets all the paid features free for 30 days (Anubis Cloud is not part of the trial). It counts once per PC, not per Windows install or per account.
+- Paid features: App backup, Auto Installer, CPU heat guard, the browser extension features (Facebook theme, hiding, WhatsApp privacy; linking Anubis stays free), and your own name and picture for Anubis.
+- Winter frost now sits on the cards of every page, not only the Dashboard.
+- The browser extension guide shows the steps in Arabic or English and checks that the link worked.
+- The "Last update / Live" sensor mark moved to the bottom-left of the Dashboard, which leaves room for the account button.
+
+*Built and checked by code and on pictures of the test build. The 30-day trial and the plan button were not yet seen on a PC that installed this version.*
+
 ## AnkhCore 4.6.1.5 Beta
 
 Changes since 4.6.1.3. Built and tested by code, and the slider and the button were checked on pictures of the test build. The new version of the glow mod has not yet been tried on a running system.
