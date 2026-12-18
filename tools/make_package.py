@@ -3,6 +3,7 @@
 #   python tools/make_package.py <old release> <setup exe> <ptah app folder> <machine mods .reg> <resources> <out>
 import argparse, hashlib, os, re, shutil
 from pathlib import Path
+from ptah_runtime import runtime_manifest
 from check_icon_package import check_icons
 
 parser = argparse.ArgumentParser(description='Build from a Windhawk snapshot or the existing local development inputs.')
@@ -34,6 +35,7 @@ def fingerprints():
     return '\n'.join(sorted(lines, key=lambda line: line[66:])) + '\n'
 
 
+runtime_manifest(ptah)  # refuse an incomplete runtime before creating the output
 check_icons(Path(res, 'IconPreviews'))
 assert not os.path.exists(out), out
 inputs = fingerprints()
@@ -51,6 +53,7 @@ for d in ('Mods', 'Tools', 'WindowsAssets'):
     shutil.copytree(os.path.join(old, d), os.path.join(out, d))
 shutil.copytree(os.path.join(res, 'IconPreviews'), os.path.join(out, 'IconThemes'))
 shutil.copytree(ptah, os.path.join(wh, 'app'))
+Path(wh, 'Runtime.sha256').write_bytes(runtime_manifest(ptah).encode('ascii'))
 Path(wh, 'app', 'NOTICE.txt').write_text(
     'AnkhCore Ptah is the mod engine of Windhawk by Ramen Software (m417z), without its window and compiler.\n'
     'Licence: GNU GPL v3. Source: https://github.com/ramensoftware/windhawk\n')

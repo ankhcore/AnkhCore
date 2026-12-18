@@ -9809,6 +9809,7 @@ void PageMonPrefs(Ctx& c, const Cache&) {
         NetSetMode(NetAuto, L"");
         ApplyMonitorConfig();
         LoadFanPolicyCfg();
+        WindowsAiBridge::SetUserGender(Cfg().Str(L"anubis.gender", L"male") == L"female" ? AnubisUserGender::Female : AnubisUserGender::Male);
         InvalidateRect(g_wnd, nullptr, FALSE);
     }}});
 }
@@ -15720,6 +15721,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SbMigrateDesktopMode();
         ApplyMonitorConfig();
         LoadFanPolicyCfg();
+        WindowsAiBridge::SetUserGender(Cfg().Str(L"anubis.gender", L"male") == L"female" ? AnubisUserGender::Female : AnubisUserGender::Male);
         WindowsAiBridge::s_typedArabic = Cfg().Int(L"anubis.arabic", -1, -1, 1);
         if (!kTestBuild && WindowsAiBridge::s_typedArabic < 0) {   // never typed yet: an Arabic keyboard is a fair sign
             HKL keys[16]{}; const int n = GetKeyboardLayoutList(16, keys);

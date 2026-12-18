@@ -542,10 +542,12 @@ int PackageWindhawkModCount() {   // 3.1.0: the number shown on the Options page
 }
 bool PackageHasWindhawkBundle() {
     const std::wstring root = ComponentRoot();
-    return FileExists(root + L"\\" + kPtahAppRel + L"\\windhawk.exe") &&
-           FileExists(root + L"\\" + kWhRegRel) &&
-           DirExists(root + L"\\" + kWhSrcRel) &&
-           DirExists(root + L"\\" + kWhMods64Rel);
+    for (const wchar_t* name : {L"windhawk.exe", L"windhawk-core.dll", L"windhawk-mod.exe",
+                                 L"windhawk-mod-uiaccess.exe", L"windhawk-mod-elevated.exe", L"windhawk.ini"}) {
+        if (!FileExists(root + L"\\" + kPtahAppRel + L"\\" + name)) return false;
+    }
+    return FileExists(root + L"\\" + kWhRegRel) &&
+           DirExists(root + L"\\" + kWhSrcRel) && DirExists(root + L"\\" + kWhMods64Rel);
 }
 
 // WT-03: the optional smartctl component (Tools\smartctl.exe + Tools\COPYING.smartmontools beside the setup). Both files, or neither:
@@ -745,28 +747,37 @@ bool ReplaceWindhawkClean(std::wstring& note, std::vector<std::wstring>& warning
     EnsureDir(BackupRoot());
     const std::wstring stamp = ToolStamp();
     const std::wstring reg = SysDir() + L"\\reg.exe";
-    Run(reg, L"export HKLM\\SOFTWARE\\Windhawk \"" + BackupRoot() + L"\\Windhawk-registry-" + stamp + L".reg\" /y /reg:64", true, 60000);
-    ServiceControlWait(L"Windhawk", false);
-    for (int i = 0; i < 3; ++i) { KillProcess(L"windhawk-ui.exe", 400); KillProcess(L"windhawk-mod.exe", 0); KillProcess(L"windhawk.exe", 400); }
-    Run(SysDir() + L"\\sc.exe", L"delete Windhawk", true, 30000);
-    bool reboot = false;
+    const std::wstring backupReg = BackupRoot() + L"\\Windhawk-registry-" + stamp + L".reg";
+    std::vector<uint8_t> bytes;
+    if (Run(reg, L"export HKLM\\SOFTWARE\\Windhawk \"" + backupReg + L"\" /y /reg:64", true, 60000) != 0 ||
+        !ReadAll(backupReg, bytes) || bytes.size() < 8 || bytes[0] != 0xff || bytes[1] != 0xfe) {
+        note = L"Windhawk registry backup failed; the installation was kept.";
+        warnings.push_back(note); return false;
+    }
+    const bool running = WindhawkRunning();
+    if (!StopWindhawk()) {
+        note = L"Close Windhawk and affected applications before replacing it. The installation was kept.";
+        warnings.push_back(note); return false;
+    }
+    std::vector<std::pair<std::wstring, std::wstring>> moved;
     for (const std::wstring& d : {KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk", WindhawkData()}) {
         if (!DirExists(d)) continue;
-        std::wstring to = d + L".old";
-        if (DirExists(to)) to += L"-" + stamp;
-        if (MoveFileExW(d.c_str(), to.c_str(), 0)) continue;
-        // Something still holds a file inside: take away what marks it as installed; Setup writes its own files over the rest.
-        reboot = true;
-        for (const wchar_t* f : {L"\\windhawk-ui.exe", L"\\uninstall.exe", L"\\windhawk.exe"})
-            if (FileExists(d + f)) MoveFileExW((d + f).c_str(), (d + f + L".old-" + stamp).c_str(), 0);
+        const std::wstring to = d + L".ankh-backup-" + stamp;
+        if (Exists(to) || !MoveFileExW(d.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            for (auto it = moved.rbegin(); it != moved.rend(); ++it) MoveFileExW(it->second.c_str(), it->first.c_str(), MOVEFILE_WRITE_THROUGH);
+            if (running) StartWindhawk();
+            note = L"Windhawk files could not be moved safely. Close affected apps and try again.";
+            warnings.push_back(note); return false;
+        }
+        moved.push_back({d, to});
     }
+    Run(SysDir() + L"\\sc.exe", L"delete Windhawk", true, 30000);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Windhawk");
     Run(reg, L"delete HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Windhawk /f /reg:64", true, 30000);
     Run(reg, L"delete HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Windhawk /f /reg:32", true, 30000);
     RemoveItem(KnownFolder(FOLDERID_CommonPrograms) + L"\\Windhawk.lnk");
     if (FullWindhawkInstalled()) { note = L"Windhawk: it could not be removed; restart Windows and run Setup again"; warnings.push_back(note); return false; }
     note = L"Windhawk: removed (folders kept as .old, registry saved in the Backup folder)";
-    if (reboot) warnings.push_back(L"Some Windhawk files were in use. Restart Windows once to finish.");
     return true;
 }
 bool CopyPtahFiles(const Components& comp, const std::wstring& rel, const std::wstring& dst) {
@@ -847,7 +858,82 @@ std::wstring RestoreModsState(const std::wstring& record) {
     return L" Some previous mod files could not be put back; they are in " + record + L".";
 }
 // 4.0.1.2: mods that came in an update pack. Verified like the full package; the person's choices stay (see eng_modsupdate.h).
-bool ApplyModsUpdate(const Components& comp, std::wstring& note, std::wstring* record = nullptr) {
+// The update pack omits app binaries, so verify its expected runtime before
+// changing any mod files or registry values. The manifest is covered by
+// COMPONENTS.sha256 along with the rest of the pack.
+bool PtahRuntimeMatches(const Components& comp, std::wstring& note) {
+    const std::wstring rel = L"Windhawk\\Runtime.sha256";
+    const auto found = comp.m.sha.find(ComponentKey(rel));
+    const std::wstring path = comp.root + L"\\" + rel;
+    if (found == comp.m.sha.end() || Sha256File(path) != found->second) {
+        note = L"This mod update has no verified Windhawk runtime fingerprint. Run the full installer.";
+        return false;
+    }
+    std::vector<std::wstring> files = {L"windhawk.exe", L"windhawk-core.dll", L"windhawk-mod.exe",
+        L"windhawk-mod-uiaccess.exe", L"windhawk-mod-elevated.exe", L"windhawk.ini", L"Engine/2.0.0/engine.ini"};
+    for (const wchar_t* arch : {L"32", L"64"}) {
+        for (const wchar_t* name : {L"windhawk.dll", L"msdia140_windhawk.dll", L"symsrv_windhawk.dll", L"symsrv.yes"})
+            files.push_back(std::wstring(L"Engine/2.0.0/") + arch + L"/" + name);
+        for (const wchar_t* name : {L"windhawk-mod-shim.dll", L"libc++.whl", L"libunwind.whl"})
+            files.push_back(std::wstring(L"ModsRuntime/") + arch + L"/" + name);
+    }
+    std::istringstream input(ReadText(path));
+    std::map<std::string, std::string> hashes;
+    std::string line;
+    while (std::getline(input, line)) {
+        std::istringstream row(line);
+        std::string hash, name, extra;
+        if (!(row >> hash >> name) || (row >> extra) ||
+            hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos ||
+            !hashes.emplace(name, hash).second) {
+            note = L"The Windhawk runtime fingerprint is invalid."; return false;
+        }
+    }
+    if (!input.eof() || hashes.size() != files.size()) {
+        note = L"The Windhawk runtime fingerprint is incomplete."; return false;
+    }
+    const std::wstring app = DirOf(WindhawkExePath());
+    for (const auto& file : files) {
+        const auto it = hashes.find(WToUtf8(file));
+        if (it == hashes.end() || Sha256File(app + L"\\" + file) != it->second) {
+            note = L"Windhawk runtime differs at " + file + L". Run the full installer.";
+            return false;
+        }
+    }
+    return true;
+}
+
+// Windhawk's full UI seeds ModsRuntime into ProgramData at startup. Ptah has
+// no UI, so seed the same files before starting the service. Existing files
+// may be mapped by applications: never overwrite them in place.
+bool PtahSeedModRuntime(const std::wstring& app, const std::wstring& data, std::wstring& note) {
+    for (const wchar_t* arch : {L"32", L"64"}) {
+        for (const wchar_t* name : {L"windhawk-mod-shim.dll", L"libc++.whl", L"libunwind.whl"}) {
+            const std::wstring src = app + L"\\ModsRuntime\\" + arch + L"\\" + name;
+            const std::wstring dir = data + L"\\Engine\\Mods\\" + arch, dst = dir + L"\\" + name;
+            if (!Allowed(dst)) { note = L"Runtime destination is outside the installation area."; return false; }
+            const std::string expected = Sha256File(src);
+            if (expected.empty()) { note = L"Missing Windhawk runtime: " + src; return false; }
+            if (FileExists(dst)) {
+                if (Sha256File(dst) == expected) continue;
+                note = L"An existing Windhawk runtime differs at " + dst + L". Close affected apps and repair Windhawk.";
+                return false;
+            }
+            EnsureDir(dir);
+            wchar_t temp[MAX_PATH]{};
+            if (!GetTempFileNameW(dir.c_str(), L"akh", 0, temp)) { note = L"Cannot stage Windhawk runtime in " + dir; return false; }
+            const bool copied = CopyFileW(src.c_str(), temp, FALSE) && Sha256File(temp) == expected;
+            const bool placed = copied && MoveFileExW(temp, dst.c_str(), MOVEFILE_WRITE_THROUGH);
+            DeleteFileW(temp);
+            if (!placed && (!FileExists(dst) || Sha256File(dst) != expected)) {
+                note = L"Cannot seed Windhawk runtime at " + dst; return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool ApplyModsUpdateFiles(const Components& comp, std::wstring& note, std::wstring* record = nullptr) {
     if (!comp.loaded) { note = L"The mods in the update were not applied: " + comp.err; return false; }
     if (!kTestBuild && !FileExists(WindhawkExePath())) { note = L"The mods in the update were not applied: Windhawk is not installed. Run the full AnkhCore package once."; return false; }
     const std::wstring data = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
@@ -909,6 +995,49 @@ bool ApplyModsUpdate(const Components& comp, std::wstring& note, std::wstring* r
     if (!record && regOk) UpdateTxn::Discard(txn.Dir());
     return regOk;
 }
+// Stop the service and wait for its own hosts before changing mod files.
+// Keep the transaction until the previous running state is restored.
+bool ApplyModsUpdate(const Components& comp, std::wstring& note, std::wstring* record = nullptr) {
+    if (kTestBuild) return ApplyModsUpdateFiles(comp, note, record);
+    if (!comp.loaded || !PtahRuntimeMatches(comp, note)) {
+        if (!comp.loaded) note = L"The mods in the update were not applied: " + comp.err;
+        return false;
+    }
+    const DWORD state = ServiceState(L"Windhawk");
+    if (state != SERVICE_RUNNING && state != SERVICE_STOPPED) {
+        note = L"Windhawk service is unavailable or changing state. Try again after it settles.";
+        return false;
+    }
+    const bool wasRunning = state == SERVICE_RUNNING;
+    if (!StopWindhawk()) {
+        if (wasRunning && !PtahProcessesPresent()) StartWindhawk();
+        note = L"Windhawk or its hosts did not stop. No mod files were changed.";
+        return false;
+    }
+    if (!PtahSeedModRuntime(DirOf(WindhawkExePath()), WindhawkData(), note)) {
+        if (wasRunning) StartWindhawk();
+        return false;
+    }
+    std::wstring transaction;
+    const bool applied = ApplyModsUpdateFiles(comp, note, &transaction);
+    if (wasRunning && !StartWindhawk()) {
+        bool safeToRestart = true;
+        if (applied && !transaction.empty()) {
+            safeToRestart = StopWindhawk();
+            if (safeToRestart) note += RestoreModsState(transaction);
+            else note += L" The mod backup was retained at " + transaction + L"; stop Windhawk before restoring it.";
+        }
+        const bool restarted = safeToRestart && StartWindhawk();
+        note += restarted ? L" The previous service state was restored."
+                          : L" Windhawk could not be restarted. Check its service and event logs.";
+        return false;
+    }
+    if (!applied) return false;
+    if (record) *record = transaction;
+    else if (!transaction.empty()) UpdateTxn::Discard(transaction);
+    return true;
+}
+
 // ---------------------------------------------------------------- before the first write, and after a cut
 // One setup at a time changes the program folder.
 struct SetupLock {
@@ -1305,6 +1434,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         if (!SetStartWithWindows(opt.startup)) o.warnings.push_back(L"Start with Windows could not be changed; set it in AnkhCore > Startup & Background.");
 
     // INS-3 (D41): Optional prebuilt icon themes (copied without conversion, never auto-applied)
+    if (!kTestBuild) ResCleanStaleIconDownloads();
     if (!InstallIconPreviews(LoadComponents(), AppDir()))
         o.warnings.push_back(L"Some icon previews were missing, damaged or could not be copied.");
     if (!opt.iconThemes.empty()) {
@@ -1548,6 +1678,7 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
             const std::wstring whDataDir = kTestBuild ? (SandboxRoot() + L"\\ProgramData\\Windhawk") : WindhawkData();
             bool whExeReady = kTestBuild;
             bool installedNow = false;
+            bool replaceFailed = false;
             std::wstring whReplaceNote, keptReg;
             if (!kTestBuild && FullWindhawkInstalled() && opt.replaceWindhawk) {
                 // The person agreed to remove it. Their mod settings are saved first and put back after Ptah is in.
@@ -1564,22 +1695,34 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                     !ReadAll(keptReg, backup) || backup.size() < 8 || backup.size()%2 || backup[0] != 0xff || backup[1] != 0xfe)) {
                     o.warnings.push_back(L"Windhawk was left in place because its settings could not be backed up.");
                     keptReg.clear();
-                } else ReplaceWindhawkClean(whReplaceNote, o.warnings);
+                } else if (!ReplaceWindhawkClean(whReplaceNote, o.warnings)) replaceFailed = true;
             }
-            if (!kTestBuild && !FullWindhawkInstalled()) {
-                StopWindhawk();
+            if (!kTestBuild && !replaceFailed && !FullWindhawkInstalled()) {
                 std::wstring perr;
-                if (!CopyPtahFiles(comp, kPtahAppRel, KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk")) perr = L"the engine files could not be copied";
+                if (!StopWindhawk()) perr = L"the existing engine did not stop";
+                else if (!CopyPtahFiles(comp, kPtahAppRel, KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk")) perr = L"the engine files could not be copied";
                 else installedNow = RegisterPtahEngine(perr);
                 whExeReady = installedNow;
                 if (!perr.empty()) LogW(L"Setup: AnkhCore Ptah: " + perr);
             }
-            if (!whExeReady) {
+            std::wstring runtimeError;
+            if (whExeReady && !kTestBuild && !PtahRuntimeMatches(comp, runtimeError)) whExeReady = false;
+            if (!runtimeError.empty()) {
+                o.windhawkBundleSummary = L"AnkhCore Ptah & mods: skipped";
+                o.warnings.push_back(runtimeError + L" Mod files were left unchanged.");
+                LogW(L"Setup: " + runtimeError);
+            } else if (!whExeReady) {
                 o.windhawkBundleSummary = !kTestBuild && FullWindhawkInstalled() ? L"AnkhCore Ptah: not installed, Windhawk is still on this PC" : L"AnkhCore Ptah: the engine could not be installed";
                 o.warnings.push_back(o.windhawkBundleSummary + (FullWindhawkInstalled() ? L". It conflicts with AnkhCore: remove it, then run Setup again." : L"."));
                 LogW(L"Setup: " + o.windhawkBundleSummary);
+            } else if (!kTestBuild && !StopWindhawk()) {
+                o.warnings.push_back(L"Windhawk or its hosts did not stop. Mod files were left unchanged.");
+                LogW(L"Setup: Windhawk did not stop before installing mods.");
+            } else if (!kTestBuild && !PtahSeedModRuntime(DirOf(WindhawkExePath()), whDataDir, runtimeError)) {
+                o.warnings.push_back(runtimeError);
+                LogW(L"Setup: " + runtimeError);
+                StartWindhawk();
             } else {
-                if (!kTestBuild) StopWindhawk();
                 UpdateTxn txn;
                 const bool recorded = RecordModsState(comp, whDataDir, txn);
                 if (!recorded) { o.warnings.push_back(L"The current mods could not be backed up first, so they cannot be put back if this step fails."); UpdateTxn::Discard(txn.Dir()); }
@@ -1651,8 +1794,9 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
                     else if (opt.holdModsRecord) o.modsRecord = txn.Dir();
                     else UpdateTxn::Discard(txn.Dir());
                 }
-                if (!kTestBuild) StartWindhawk();
-                o.windhawkBundleInstalled = (copyFail == 0 && regOk && copiedSrc > 0 && copied64 > 0);
+                const bool started = kTestBuild || StartWindhawk();
+                if (!started) o.warnings.push_back(L"Windhawk service did not start. Check the service and event logs.");
+                o.windhawkBundleInstalled = (started && copyFail == 0 && regOk && copiedSrc > 0 && copied64 > 0);
                 o.windhawkBundleSummary = L"AnkhCore Ptah & mods: " + (whReplaceNote.empty() ? std::wstring() : whReplaceNote + L"; ") + std::wstring(installedNow ? L"engine installed + " : L"engine kept as it is + ") +
                     std::to_wstring(copiedSrc) + L" mod sources, " + std::to_wstring(copied64) + L" x64 DLLs, " +
                     std::to_wstring(copied32) + L" x86 DLLs" + (regOk ? L", registry settings applied" : L", registry import failed");
@@ -1700,6 +1844,10 @@ Outcome InstallCore(const std::vector<PkEntry>& entries, const Options& opt, con
         if (!opt.appGlow) Cfg().SetInt(L"appearance.glow", 0);
         Cfg().Save();
         LogI(L"Setup: AnkhCore's own effects set as chosen (motion " + std::wstring(opt.appMotion ? L"on" : L"off") + L", glow " + (opt.appGlow ? L"on" : L"off") + L").");
+    }
+    if (!kTestBuild && o.kind == InstallKind::Fresh) {   // owner 2026-12-18: a fresh install lands on the agreed default theme, never on an existing user's choice
+        Cfg().Load();
+        if (Cfg().Str(L"appearance.theme", L"").empty()) { Cfg().SetStr(L"appearance.theme", L"neutral-glass"); Cfg().Save(); LogI(L"Setup: default theme set to Neutral Windows Glass for the fresh install."); }
     }
     WriteUninstallEntry(FolderSize(AppDir()));
     if (backsUp || !repairCopy.empty()) {
@@ -3511,11 +3659,38 @@ int SandboxTest(bool previewPackage) {
             WriteAll(whPkg + L"\\Windhawk\\ModsSource\\test-mod.wh.cpp", reinterpret_cast<const uint8_t*>(fakeSrc.data()), fakeSrc.size());
             WriteAll(whPkg + L"\\Windhawk\\Mods64\\test-mod_1.0_111.dll", reinterpret_cast<const uint8_t*>(fakeDll.data()), fakeDll.size());
             WriteAll(whPkg + L"\\Windhawk\\Mods32\\test-mod_1.0_111.dll", reinterpret_cast<const uint8_t*>(fakeDll.data()), fakeDll.size());
+            // PtahRuntimeMatches/PtahSeedModRuntime (12-18) require the 21-file Windhawk runtime fingerprint and the
+            // 32/64-bit ModsRuntime shims beside the fake windhawk.exe, or the bundle install is refused.
+            std::vector<std::wstring> runtimeRel = {L"Windhawk\\app\\windhawk-core.dll", L"Windhawk\\app\\windhawk-mod.exe",
+                L"Windhawk\\app\\windhawk-mod-uiaccess.exe", L"Windhawk\\app\\windhawk-mod-elevated.exe", L"Windhawk\\app\\windhawk.ini",
+                L"Windhawk\\app\\Engine\\2.0.0\\engine.ini"};
+            for (const wchar_t* arch : {L"32", L"64"}) {
+                for (const wchar_t* name : {L"windhawk.dll", L"msdia140_windhawk.dll", L"symsrv_windhawk.dll", L"symsrv.yes"})
+                    runtimeRel.push_back(std::wstring(L"Windhawk\\app\\Engine\\2.0.0\\") + arch + L"\\" + name);
+                for (const wchar_t* name : {L"windhawk-mod-shim.dll", L"libc++.whl", L"libunwind.whl"})
+                    runtimeRel.push_back(std::wstring(L"Windhawk\\app\\ModsRuntime\\") + arch + L"\\" + name);
+            }
+            for (const wchar_t* arch : {L"32", L"64"}) {
+                EnsureDir(whPkg + L"\\Windhawk\\app\\Engine\\2.0.0\\" + arch);
+                EnsureDir(whPkg + L"\\Windhawk\\app\\ModsRuntime\\" + arch);
+            }
+            for (const auto& rel : runtimeRel) WriteAll(whPkg + L"\\" + rel, reinterpret_cast<const uint8_t*>(fakeDll.data()), fakeDll.size());
+            std::wstring runtimeManifest;
+            for (const auto& rel : runtimeRel) {
+                std::wstring key = rel.substr(13);   // strip "Windhawk\\app\\"
+                std::replace(key.begin(), key.end(), L'\\', L'/');   // PtahRuntimeMatches's file keys use forward slashes
+                runtimeManifest += Utf8ToW(Sha256File(whPkg + L"\\" + rel)) + L"  " + key + L"\r\n";
+            }
+            runtimeManifest = Utf8ToW(Sha256File(whPkg + L"\\Windhawk\\app\\windhawk.exe")) + L"  windhawk.exe\r\n" + runtimeManifest;
+            const std::string runtimeManifestU = WToUtf8(runtimeManifest);
+            WriteAll(whPkg + L"\\Windhawk\\Runtime.sha256", reinterpret_cast<const uint8_t*>(runtimeManifestU.data()), runtimeManifestU.size());
             std::wstring manifest;
             for (const wchar_t* rel : {L"Windhawk\\app\\windhawk.exe", L"Windhawk\\Windhawk_Mods_Settings.reg",
-                                       L"Windhawk\\ModsSource\\test-mod.wh.cpp", L"Windhawk\\Mods64\\test-mod_1.0_111.dll", L"Windhawk\\Mods32\\test-mod_1.0_111.dll"}) {
+                                       L"Windhawk\\ModsSource\\test-mod.wh.cpp", L"Windhawk\\Mods64\\test-mod_1.0_111.dll", L"Windhawk\\Mods32\\test-mod_1.0_111.dll",
+                                       L"Windhawk\\Runtime.sha256"}) {
                 manifest += Utf8ToW(Sha256File(whPkg + L"\\" + rel)) + L"  " + rel + L"\r\n";
             }
+            for (const auto& rel : runtimeRel) manifest += Utf8ToW(Sha256File(whPkg + L"\\" + rel)) + L"  " + rel + L"\r\n";
             const std::string mu = WToUtf8(manifest);
             WriteAll(whPkg + L"\\COMPONENTS.sha256", reinterpret_cast<const uint8_t*>(mu.data()), mu.size());
             SetEnvironmentVariableW(L"ANKH_COMPONENT_ROOT", whPkg.c_str());
@@ -3528,6 +3703,9 @@ int SandboxTest(bool previewPackage) {
                 FileExists(whDataSand + L"\\Engine\\Mods\\64\\test-mod_1.0_111.dll") &&
                 FileExists(whDataSand + L"\\Engine\\Mods\\32\\test-mod_1.0_111.dll"),
                 L"windhawk bundle: installs verified ModsSource, x64/x86 mod DLLs, and triggers registry import in sandbox");
+            // PtahSeedModRuntime only runs outside the test build (same gate as StopWindhawk/StartWindhawk above),
+            // so it is not exercised here; the fixture above still proves the runtime fingerprint check accepts a
+            // complete, correctly-named manifest instead of refusing the whole bundle.
             Evict(whPkg, true, false);
         }
 

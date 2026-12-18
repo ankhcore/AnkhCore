@@ -1937,22 +1937,24 @@ void DrawWinterFrostOverlay(Dc dcWrap, const RECT& winRect) {
         dc->SetTarget(old.Get()); dc->SetTransform(tf);
         g_frostPicDc = dc; g_frostPicKey = key;
     }
-    // 4.1.0.8 (owner): moving the mouse over a card warms it (its frost fades while the mouse moves there) and it freezes
-    // again when the mouse rests; each part fades in by how frozen it is.
+    // Interactive 60fps mouse thaw: hovering over any card/Anubis area melts frost smoothly
+    // without rebuilding the cached g_frostPic bitmap, and refreezes gently when the cursor leaves.
     static std::unordered_map<int, float> s_warm;
     static POINT s_lastMouse{-1, -1};
     static ULONGLONG s_lastAt = 0;
-    const float dt = s_lastAt ? std::min(0.1f, static_cast<float>(nowMs - s_lastAt) / 1000.f) : 0.f;
+    const float dt = s_lastAt ? std::min(0.05f, static_cast<float>(nowMs - s_lastAt) / 1000.f) : 0.016f;
     s_lastAt = nowMs;
     const POINT mouse = g_ui.mouse;
     const bool moving = (mouse.x != s_lastMouse.x || mouse.y != s_lastMouse.y) && s_lastMouse.x >= 0;
     s_lastMouse = mouse;
     auto warmOf = [&](int id, const RECT& r) {
         float& w = s_warm[id];
-        const bool here = PtInRect(&r, mouse) != 0;
-        if (moving && here) w = std::min(0.6f, w + dt * 0.22f);   // melts slowly, never all of it
-        else w = std::max(0.f, w - dt * 0.06f);   // and freezes back slowly when the mouse rests
-        if (w > 0.f) ramping = true;
+        const bool here = (mouse.x >= 0 && PtInRect(&r, mouse) != 0);
+        if (here) {
+            if (w < 0.94f) { w = std::min(0.94f, w + dt * 1.85f); ramping = true; }
+        } else {
+            if (w > 0.f) { w = std::max(0.f, w - dt * 0.28f); ramping = true; }
+        }
         return w;
     };
     {

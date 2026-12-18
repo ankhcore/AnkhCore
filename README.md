@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.6.7.7**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.7.0.0**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -477,6 +477,21 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What is new in 4.7.0.0
+
+### New
+- 100 new engines added under the hood: visuals and quality-of-life, Anubis power tools (including an Archive Password Recovery page), security and system-repair tools, and hardware tuning. Full list in [CHANGELOG.md](CHANGELOG.md).
+- Anubis: 25 further engines for multi-step commands, follow-up suggestion chips, an Undo for its last action, and finding a spoken folder chain by name even when it does not match exactly.
+- Anubis: a User Gender setting, and a continuous hands-free mic.
+- A fresh install now applies the agreed default theme (Neutral Windows Glass).
+- A compatibility guard keeps the Start Menu styler mod off on Windows 11 23H2/24H2 and on Windows 10 (it only works on 25H2/26H2), and keeps Windows-11-only mods off on Windows 10.
+
+### Fixed
+- Ptah mods could fail to inject ("windhawk-mod.exe is not excluded") on a PC that never ran the real Windhawk before; AnkhCore now seeds the missing mod-runtime files itself.
+- The website's Quick Install "Copy" button now works.
+
+*Built and sandbox-tested (isolated test build and test installer, 122+ checks) before release.*
 
 ## What is new in 4.6.7.7
 

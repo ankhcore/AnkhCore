@@ -68,41 +68,92 @@ inline DWORD ServiceState(const wchar_t* name) {
     return st;
 }
 inline bool ServiceControlWait(const wchar_t* name, bool start) {
-    bool ok = false;
-    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
-        if (SC_HANDLE s = OpenServiceW(scm, name, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)) {
-            SERVICE_STATUS ss{};
-            if (start) ok = StartServiceW(s, 0, nullptr) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
-            else ok = ControlService(s, SERVICE_CONTROL_STOP, &ss) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE;
-            const DWORD want = start ? SERVICE_RUNNING : SERVICE_STOPPED;
-            for (int i = 0; i < 80 && QueryServiceStatus(s, &ss) && ss.dwCurrentState != want; ++i) Sleep(125);
-            CloseServiceHandle(s);
-        }
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return false;
+    SC_HANDLE service = OpenServiceW(scm, name, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (!service) {
+        const DWORD error = GetLastError();
         CloseServiceHandle(scm);
+        return !start && error == ERROR_SERVICE_DOES_NOT_EXIST;
     }
+    const DWORD want = start ? SERVICE_RUNNING : SERVICE_STOPPED;
+    const ULONGLONG deadline = GetTickCount64() + 30000;
+    bool requested = false, ok = false;
+    while (GetTickCount64() < deadline) {
+        SERVICE_STATUS status{};
+        if (!QueryServiceStatus(service, &status)) break;
+        if (status.dwCurrentState == want) { ok = true; break; }
+        if (status.dwCurrentState == SERVICE_START_PENDING ||
+            status.dwCurrentState == SERVICE_STOP_PENDING ||
+            status.dwCurrentState == SERVICE_CONTINUE_PENDING ||
+            status.dwCurrentState == SERVICE_PAUSE_PENDING) {
+            Sleep(125);
+            continue;
+        }
+        if (requested) break;
+        SERVICE_STATUS ignored{};
+        const BOOL sent = start ? StartServiceW(service, 0, nullptr)
+                                : ControlService(service, SERVICE_CONTROL_STOP, &ignored);
+        if (!sent) {
+            const DWORD error = GetLastError();
+            if (error != ERROR_SERVICE_ALREADY_RUNNING && error != ERROR_SERVICE_NOT_ACTIVE) break;
+        }
+        requested = true;
+        Sleep(125);
+    }
+    CloseServiceHandle(service);
+    CloseServiceHandle(scm);
     return ok;
 }
 inline bool WindhawkInstalled() { return FileExists(WindhawkExePath()); }
 inline bool WindhawkRunning() { return ServiceState(L"Windhawk") == SERVICE_RUNNING; }
-// 4.1.5.5 (owner, "Running the wintips-osd mod failed"): the service reports STOPPED in under a second while its tool-mod hosts
-// (windhawk-mod.exe: wintips-osd, mouse-trail, Dynamic Island, Alt-Tab) and its tray helper keep running for a few more seconds.
-// Starting Ptah again in that gap launches a second wintips-osd, which refuses to run next to the old one and shows that error;
-// Setup copying mod DLLs in that gap can also hit files that are still in use. So "stopped" now means every Ptah process is gone:
-// give them up to 5 s to close on their own, then end what is left.
-inline void WaitPtahProcessesGone() {
-    if (kTestBuild) return;
-    for (int i = 0; i < 40 && (ProcessRunning(L"windhawk-mod.exe") || ProcessRunning(L"windhawk.exe")); ++i) Sleep(125);
-    for (int i = 0; i < 3 && (ProcessRunning(L"windhawk-mod.exe") || ProcessRunning(L"windhawk.exe")); ++i) {
-        KillProcess(L"windhawk-mod.exe", 0);
-        KillProcess(L"windhawk.exe", 400);
-    }
+// Wait for this installation's hosts to exit before replacing its files.
+// Unknown process paths are treated as busy. Never terminate unrelated processes.
+inline bool PtahProcessesPresent() {
+    const std::wstring root = KnownFolder(FOLDERID_ProgramFiles) + L"\\Windhawk\\";
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return true;
+    PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
+    bool busy = false;
+    if (!Process32FirstW(snapshot, &entry)) busy = true;
+    else do {
+        const wchar_t* name = entry.szExeFile;
+        if (_wcsicmp(name, L"windhawk.exe") && _wcsicmp(name, L"windhawk-mod.exe") &&
+            _wcsicmp(name, L"windhawk-mod-uiaccess.exe") &&
+            _wcsicmp(name, L"windhawk-mod-elevated.exe") &&
+            _wcsicmp(name, L"windhawk-ui.exe")) continue;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (!process) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER) continue;
+            busy = true; break;
+        }
+        wchar_t path[32768]; DWORD length = ARRAYSIZE(path);
+        const BOOL queried = QueryFullProcessImageNameW(process, 0, path, &length);
+        CloseHandle(process);
+        if (!queried || (length >= root.size() && !_wcsnicmp(path, root.c_str(), root.size()))) {
+            busy = true; break;
+        }
+    } while (Process32NextW(snapshot, &entry));
+    CloseHandle(snapshot);
+    return busy;
 }
-inline void StopWindhawk() { ServiceControlWait(L"Windhawk", false); WaitPtahProcessesGone(); }
-inline void StartWindhawk() { ServiceControlWait(L"Windhawk", true); }
+inline bool WaitPtahProcessesGone() {
+    if (kTestBuild) return true;
+    const ULONGLONG deadline = GetTickCount64() + 15000;
+    do {
+        if (!PtahProcessesPresent()) return true;
+        Sleep(125);
+    } while (GetTickCount64() < deadline);
+    return false;
+}
+inline bool StopWindhawk() {
+    if (kTestBuild) return true;
+    return ServiceControlWait(L"Windhawk", false) && WaitPtahProcessesGone();
+}
+inline bool StartWindhawk() { return ServiceControlWait(L"Windhawk", true); }
 inline bool RestartWindhawk() {
     LogI(L"Restarting Windhawk...");
-    StopWindhawk();
-    const bool ok = ServiceControlWait(L"Windhawk", true);
+    const bool ok = StopWindhawk() && StartWindhawk();
     if (ok) LogOk(L"Ptah restarted."); else LogE(L"Ptah could not be restarted.");
     return ok;
 }
@@ -1066,12 +1117,13 @@ inline bool CreateRestorePoint(const std::wstring& description, std::wstring& er
 
 // ---------------------------------------------------------------- health checks
 // 2.9.8: what a health finding offers the person: a direct fix, or the page where it is solved. The scan itself changes nothing.
-enum class FindingAct { None, CreateRestorePoint, StartWindhawk, OpenSystemCare, OpenSecurity, OpenUac, OpenStorage, OpenProcesses };
-inline bool FindingActIsFix(FindingAct a) { return a == FindingAct::CreateRestorePoint || a == FindingAct::StartWindhawk; }
+enum class FindingAct { None, CreateRestorePoint, StartWindhawk, FixPtahExclusions, OpenSystemCare, OpenSecurity, OpenUac, OpenStorage, OpenProcesses };
+inline bool FindingActIsFix(FindingAct a) { return a == FindingAct::CreateRestorePoint || a == FindingAct::StartWindhawk || a == FindingAct::FixPtahExclusions; }
 inline const wchar_t* FindingActLabel(FindingAct a) {
     switch (a) {
     case FindingAct::CreateRestorePoint: return L"Create restore point";
     case FindingAct::StartWindhawk: return L"Start Ptah";
+    case FindingAct::FixPtahExclusions: return L"Fix Ptah & Exclusions";
     case FindingAct::OpenSystemCare: return L"Open System Care";
     case FindingAct::OpenSecurity: return L"Open Windows Security";
     case FindingAct::OpenUac: return L"Open UAC settings";
@@ -1106,6 +1158,23 @@ inline ScanButtonState ScanStateOf(bool scanning, bool done, int score) {
 }
 
 struct Health { int score = 0; std::wstring label; std::vector<Finding> findings; };
+inline bool PtahModNeedsHostProcess(const std::string& modSrc) {
+    if (modSrc.empty()) return false;
+    return modSrc.find("@include") != std::string::npos && modSrc.find("windhawk.exe") != std::string::npos;
+}
+inline bool PtahModHostIssue(std::wstring& outDetail) {
+    outDetail.clear();
+    if (kTestBuild || !WindhawkInstalled() || !WindhawkRunning()) return false;
+    bool needsHost = false;
+    for (const auto& m : WindhawkMods()) {
+        if (!m.enabled) continue;
+        const std::string src = ReadText(WindhawkData() + L"\\ModsSource\\" + m.id + L".wh.cpp").substr(0, 4096);
+        if (PtahModNeedsHostProcess(src)) { needsHost = true; break; }
+    }
+    if (!needsHost || ProcessRunning(L"windhawk-mod.exe")) return false;
+    outDetail = L"Ptah is running, but windhawk-mod.exe is not active for enabled mods (often blocked by Windows Defender or antivirus). Click Fix Ptah & Exclusions to add exclusions and restart Ptah.";
+    return true;
+}
 inline Health RunHealthScan(const Usage& u, const SecurityInfo& sec, const DiskInfo& disk, const std::vector<RestorePoint>& rps) {
     Health h;
     auto add = [&](int s, const std::wstring& t, FindingAct a = FindingAct::None) { h.findings.push_back({s, t, a}); };
@@ -1120,7 +1189,9 @@ inline Health RunHealthScan(const Usage& u, const SecurityInfo& sec, const DiskI
     if (PendingReboot()) add(1, L"Windows is waiting for a restart.");
     if (u.ram > 90) add(1, L"Memory is almost full right now.", FindingAct::OpenProcesses);
     if (u.uptimeMs > kUptimeWarnMs) add(1, L"Not restarted for " + UptimeText(u.uptimeMs) + L".");
+    std::wstring modIssue;
     if (WindhawkInstalled() && !WindhawkRunning()) add(1, L"Ptah is not running; mods are off.", FindingAct::StartWindhawk);
+    else if (PtahModHostIssue(modIssue)) add(2, modIssue, FindingAct::FixPtahExclusions);
     int worst = 0, sum = 0; for (const auto& f : h.findings) { worst = std::max(worst, f.severity); sum += f.severity; }
     h.score = worst >= 3 ? 3 : (worst == 2 || sum >= 3) ? 2 : sum ? 1 : 0;
     static const wchar_t* labels[] = {L"Excellent", L"Good", L"Needs attention", L"Critical"};

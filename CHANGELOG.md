@@ -2,6 +2,22 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.7.0.0 Beta
+
+### New
+- 100 new engines added under the hood: visuals and quality-of-life (circadian tint, ambient glow, click ripple, scroll physics, and more), Anubis power tools (ETA watcher, OCR screenshot index, media converter, smart file diff, voice macros, an Archive Password Recovery page, and more), security and system-repair tools (DLL injection radar, firewall blocker, AES-256 vault, DISM/SFC runner, Winsock/DNS reset, boot profiler, and more), and hardware tuning (per-app power plans, fan curve, battery health, NIC settings, and more).
+- Anubis: 25 further engines for natural multi-step commands, follow-up suggestion chips, an Undo for its last action, file search by name, and finding a spoken folder chain (e.g. a drive letter, then a folder name said in Arabic) even when the names do not match exactly.
+- Anubis: a User Gender setting (Settings, Anubis AI) so replies use the right Arabic grammar.
+- Anubis: a continuous hands-free mic that listens, sends after a second of silence, and restarts by itself; a button to copy the browser extension's path and reopen chrome://extensions.
+- A fresh install now applies the agreed default theme (Neutral Windows Glass) instead of leaving it to chance; an existing installation's theme choice is never touched.
+- A compatibility guard: the Start Menu styler mod only turns on for Windows 11 25H2/26H2 (it fails to open on 23H2/24H2); on Windows 10, neither it nor the notification-centre styler, nor any mod that only works through Windows-11-specific options, can be turned on.
+
+### Fixed
+- Ptah mods could fail to inject with "windhawk-mod.exe is not excluded" on a PC that never ran the real Windhawk before. AnkhCore now seeds the missing mod-runtime shim files itself before installing mods.
+- The website's Quick Install "Copy" button did nothing: a leftover script was waiting for a collapsible box that no longer exists on the page, so the click handler never attached.
+
+*Built and sandbox-tested (isolated test build and test installer, 122+ checks) before release.*
+
 ## AnkhCore 4.6.7.11 Beta
 
 ### New

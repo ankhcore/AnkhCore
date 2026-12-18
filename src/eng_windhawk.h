@@ -11,6 +11,30 @@ namespace ak {
 
 struct WhModInfo { std::string id; std::wstring name, version, author; bool enabled = false; };
 
+// Owner 2026-12-18: some mods misbehave on Windows versions they were never built for.
+// Refuses to enable a mod the running Windows version cannot run, with a reason to show the person.
+inline bool WhModWindowsCompatible(const std::wstring& id, std::wstring& why) {
+    const WinVer v = GetWinVer();
+    if (id == L"windows-11-start-menu-styler") {
+        if (!v.win11() || !(v.display == L"25H2" || v.display == L"26H2")) {
+            why = L"هذا المود يكسر قائمة ابدأ (لا تفتح) على Windows 11 23H2/24H2 وعلى Windows 10، ويعمل فقط على 25H2/26H2.";
+            return false;
+        }
+        return true;
+    }
+    if (!v.win11()) {
+        if (id == L"windows-11-notification-center-styler") {
+            why = L"هذا المود خاص بمركز الإشعارات في Windows 11 ولا يعمل على Windows 10.";
+            return false;
+        }
+        if (id.rfind(L"windows-11-", 0) == 0) {
+            why = L"هذا المود يطبق عبر إعدادات خاصة بـ Windows 11 فقط، ولا يعمل على Windows 10.";
+            return false;
+        }
+    }
+    return true;
+}
+
 inline bool WhCliList(std::vector<WhModInfo>& out, std::wstring& err, const std::wstring& root = L"") {
     out.clear();
     JVal doc; if (!RunWindhawkCliJson(L"mod list", doc, err, root)) return false;
@@ -66,6 +90,7 @@ inline std::wstring WhTempJson(const std::string& id) {
 inline WhExec WhCliExec(const std::wstring& root = L"") {
     WhExec ex;
     ex.setEnabled = [root](const std::string& id, bool enable, std::wstring& err) {
+        if (enable && !WhModWindowsCompatible(Utf8ToW(id), err)) return false;
         JVal doc;
         if (!RunWindhawkCliJson(std::wstring(enable ? L"mod enable " : L"mod disable ") + QuoteCliArg(Utf8ToW(id)), doc, err, root, 120000)) return false;
         bool now = false; std::wstring e2;

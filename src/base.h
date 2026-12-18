@@ -50,15 +50,15 @@ constexpr wchar_t kSensorsProduct[] = L"AnkhCore Sensors";   // shown to people;
 constexpr wchar_t kAnubisProduct[] = L"AnkhCore Anubis";     // shown to people; the Windhawk mod id stays anubis-windows-animations
 // The main window title. It MUST start with the brand: the setup finds and closes a running copy by that prefix (setup.cpp, wcsncmp(title, L"AnkhCore", 8)).
 inline std::wstring MainWindowTitle(bool testBuild) { return testBuild ? std::wstring(kProductFull) + L" (test build)" : std::wstring(kProductFull); }
-constexpr wchar_t kVersion[] = L"4.6.7.11";              // numeric: what the setup compares (the fourth part is the build)
+constexpr wchar_t kVersion[] = L"4.7.0.0";              // numeric: what the setup compares (the fourth part is the build)
 #ifdef ANKH_BETA_BUILD
 constexpr bool kIsBetaBuild = true;
 constexpr int kBetaTrialDays = 0;   // 3.0.4: still a Beta, but with NO trial period (0 = no expiry; the code below keeps the old 30-day logic for tests)
-constexpr wchar_t kVersionLabel[] = L"4.6.7.11 Beta";
+constexpr wchar_t kVersionLabel[] = L"4.7.0.0 Beta";
 #else
 constexpr bool kIsBetaBuild = false;
 constexpr int kBetaTrialDays = 0;
-constexpr wchar_t kVersionLabel[] = L"4.6.7.11";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
+constexpr wchar_t kVersionLabel[] = L"4.7.0.0";   // what people see (2.13: the 3.0 numbering; the Stable release itself is NOT declared by this label, see ANKHCORE_3.0_SPEC_ASSESSMENT.md)
 #endif
 // Fan control stays off until the exit handover (P11) and the thermal-override thresholds (P12) are decided
 // and tested on hardware with the owner's approval (D30). Off = monitoring only: no page offers a control and the

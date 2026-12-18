@@ -1,6 +1,7 @@
 """Exercise package staging using synthetic inputs, without the release packer or system mods."""
 from pathlib import Path
 from check_icon_package import check_icons
+from ptah_runtime import RUNTIME_FILES
 import runpy
 import sys
 import tempfile
@@ -27,6 +28,9 @@ class SnapshotPackage(unittest.TestCase):
             for sub in ['old/Mods', 'old/Tools', 'old/WindowsAssets', 'res/IconPreviews/example',
                         'ptah', 'snap/ModsSource', 'snap/Engine/Mods/64']:
                 (d / sub).mkdir(parents=True)
+            for name in RUNTIME_FILES:
+                (d / "ptah" / name).parent.mkdir(parents=True, exist_ok=True)
+                (d / "ptah" / name).write_bytes(name.encode("ascii"))
             (d / "res/IconPreviews/example/theme.json").write_text("{}")
             for name in ['setup', 'old/AnkhCore_Taskbar_Profile.reg', 'snap/Engine/Mods/64/test.dll',
                          'snap/ModsSource/local@demo.wh.cpp']:
