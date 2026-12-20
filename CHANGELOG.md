@@ -2,6 +2,21 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.7.2.4 Beta
+
+### New
+- Anubis: remote replies and a remote screenshot action, understanding of spoken folder/place names and file paths, a rewritten chat text box with a real caret, text selection, mouse drag-select and keyboard shortcuts.
+- Anubis: a pooled free-provider cloud router (daily quota, no key needed) alongside your own API keys, a learning library that improved replies get added to and that is now read back into live chat for style, better-formatted replies, a non-repeating identity/personality engine, and smoother voice pacing.
+- A first-run Setup Wizard with a pre-recorded Egyptian-Arabic Anubis narration, walking through the app and the Thoth browser extension.
+- Process Manager, Recovery History and Software Restore redesigned as full-width cards with glass popups.
+- The remaining Utilities pages are now fully in Arabic or English, matching the rest of the app.
+
+### Fixed
+- Anubis could fail to find a folder by its Arabic name when it sounded like, but did not share letters with, the real (often Latin) folder name - for example "جيمي" for "Gemini".
+- Saying "نسخة احتياطية" (backup) was sometimes understood as a plain file copy, because it shares a root letter sequence with "نسخ" (copy); backup requests now always reach the real backup action.
+
+*Built and sandbox-tested (isolated test build and test installer) before release.*
+
 ## AnkhCore 4.7.0.7 Beta
 
 ### New

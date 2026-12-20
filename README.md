@@ -4,7 +4,7 @@
 
 **One Windows app for monitoring, maintenance, customization, application management and recovery.**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.7.0.0**
+Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.7.2.4**
 
 ![AnkhCore Dashboard](docs/images/dashboard.jpg)
 
@@ -48,7 +48,7 @@ Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.7.0.0**
 4. [Installer and updates](#installer-and-updates)
 5. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
 6. [Requirements](#requirements)
-7. [What is new in 4.5.0.8](#what-is-new-in-4508)
+7. [What is new in 4.7.2.4](#what-is-new-in-4724)
 8. [About this repository](#about-this-repository) · [Support](#support-the-project) · [Special thanks](#special-thanks)
 
 ## What AnkhCore is
@@ -477,6 +477,17 @@ Supports fresh install, update, repair, clean install and rollback (`--rollback`
 - Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
 
 The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What is new in 4.7.2.4
+
+### New
+- Anubis: remote replies and a remote screenshot action, understanding of spoken folder/place names and file paths, and a rewritten chat text box with a real caret, text selection, mouse drag-select and keyboard shortcuts.
+- Anubis: a pooled free-provider cloud router (no key needed, daily quota), a learning library that is now read back into live chat for style, better-formatted replies, a non-repeating identity engine, and smoother voice pacing.
+- A first-run Setup Wizard with a pre-recorded Egyptian-Arabic Anubis narration.
+- Process Manager, Recovery History and Software Restore redesigned as full-width cards with glass popups.
+- The remaining Utilities pages are now fully in Arabic or English. Full list in [CHANGELOG.md](CHANGELOG.md).
+
+*Built and sandbox-tested (isolated test build and test installer) before release.*
 
 ## What is new in 4.7.0.0
 
