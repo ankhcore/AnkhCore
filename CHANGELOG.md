@@ -2,6 +2,18 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.7.0.7 Beta
+
+### New
+- 13 more of the 100 new engines wired into real buttons: 11 into Optimize & Repair's Tools and Repair rows, 2 placed in their own correct pages instead of a generic list.
+- Utilities: two new pages, Folder Icon Badge and Per-App High DPI.
+- Anubis: 3 more chat verbs — classify what is on the clipboard, snap a window to a screen half/corner, and tune a Windhawk mod's setting by saying it.
+- Optional UI click and toast sounds (Settings, Essentials; off by default).
+- Sidebar: it can now slide away by itself while a game or app is fullscreen, on top of the existing pointer-based auto-hide (Sidebar: Behavior, Advanced).
+- Sidebar: Temperature can follow the clock (warm in the evening/night, neutral in the day) and Accent can follow the screen's own average colour, as alternatives to a fixed colour (Sidebar: Appearance, Colours).
+
+*Built and sandbox-tested (isolated test build and test installer) before release.*
+
 ## AnkhCore 4.7.0.0 Beta
 
 ### New
