@@ -2,6 +2,42 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 4.8.0.0 Beta
+
+### New
+- Mobile Tools: a new section for phones on your own PC. It reads firmware files (Samsung, PAC, KDZ, MTK, payload and GPT) and shows what is inside, backs up and restores media and apps with SHA-256 checks, copies WhatsApp folders, exports contacts, and works with Android phones over USB (USB debugging is needed, and what works depends on the phone). The original firmware file is never changed.
+- A map of the whole program: open it from the Tree button in the header and jump to any page from one picture.
+- Connect Anubis: a short guided ring, spoken and written in Egyptian Arabic or English, that helps you choose how Anubis thinks: on your PC, with your own free Gemini key, or with a second key as a backup. Every step can be skipped.
+- Anubis: seven Egyptian dictionaries, live readings for more ways of asking about heat and processor load, and one new attempt when an online answer repeats an earlier one.
+- Anubis: a button beside Settings turns his spoken replies on or off, and the choice is kept after a restart.
+- Winter on the Dashboard: snow and frost on the cards in December, January and February. Press the centre circle and its light blows the snow away. It can be turned off.
+- Activity has a Platform page: restore history and AnkhCore's current rights, read live. Sections with nothing to show say so instead of inventing a number.
+- The setup tour has new Egyptian-Arabic voice takes.
+- 40 Anubis wallpapers for Windows, and new backgrounds inside the Thoth browser extension.
+
+### Improved
+- The Dashboard is smoother while snow is moving: each redraw during the circle's light takes about 5-6 ms of processor time instead of 18-28 ms, measured on the developer's PC.
+- Thoth 0.9.1: the glow stays under WhatsApp's panels and dialogs and hides while a picture is open, and the WhatsApp theme does less work in the background.
+- Apps Manager, Optimize & Repair and Ptah Mods use one style of cards, lit by your theme under the mouse.
+
+### Changed
+- Without the internet, a paid plan now works for up to 7 days and the free trial for 24 hours; connecting once renews it.
+
+### Fixed
+- A long spoken reply was cut into pieces at full stops, and the voice could change in the middle. It is now read in one go.
+- The memory figure after a cleanup is now the real difference between before and after.
+- "CPU usage" sometimes answered 0%.
+- Icons on the program map moved away from the mouse or flickered in two places.
+- The program's animation dropped to about 10 frames a second when its window lost focus.
+- A description bubble covered the card beside it in Mobile Tools and other card pages.
+- Frost was drawn as square corners on Anubis's chat bubbles.
+- Setup starts the mod engine again when it could not be replaced.
+
+### Coming in AnkhCore 5.0.0.0
+- The AnkhCore mobile app, AnkhCore Guardian and ANUBIS Omega. قريباً في AnkhCore 5.0.0.0 — الموبايل وAnkhCore Guardian وANUBIS Ω.
+
+*Built and sandbox-tested (isolated test build and test installer) before release.*
+
 ## AnkhCore 4.7.2.4 Beta
 
 ### New
