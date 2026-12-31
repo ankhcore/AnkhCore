@@ -1,171 +1,122 @@
-<div align="center">
-
 # AnkhCore Control Center
 
-**One Windows app for monitoring, maintenance, customization, application management and recovery.**
+**Windows 10 & 11 x64 · 5.0.9.0 Beta · AnkhCore Remote for Android 0.5.5 (trial)**
 
-Native C++ (Win32) · 64-bit Windows 10 and Windows 11 · version **4.8.0.0**
+When a window freezes, press **Ctrl+Alt+X** and point at it. Hunter identifies the process. Ask Anubis what the error means, open the same process in AnkhTask, and compare its activity with the rest of the PC. If the window contains a support QR code, you can send the decoded text straight to your phone.
 
-![AnkhCore Dashboard](docs/images/dashboard.jpg)
+AnkhCore brings hardware monitoring, Windows repair, desktop customization, app management, recovery and phone tools into one native C++20 application. The desktop interface uses Win32 and Direct2D and supports English and Arabic.
 
-</div>
+[Download for Windows](https://github.com/ankhcore/AnkhCore/releases) · [Install](#install) · [Anubis](#anubis) · [Phone pairing](#ankhcore-remote) · [Scan a code](#hunter-and-ankh-lens) · [Privacy](#privacy-and-permissions)
 
-> ### Project status
-> **AnkhCore is feature-complete.** Everything described on this page is built, wired into the interface and
-> shipped in the installer.
->
-> 4.6.7.7 is the **first full release** (no longer Beta), with an optional free account at
-> [ankhcore.app](https://ankhcore.app) for linking PCs and paid plans; everything else on this page works
-> with no account at all. Turn on Beta updates in Settings, Updates, to try changes early.
->
-> The **Anubis-ai assistant is still under development.** It works, it is useful today, and it is safe
-> (see below), but its understanding, its voice and its microphone input are the part we are still growing.
-> Treat it as a preview of where the program is going.
->
-> Some features also depend on your Windows version, hardware and third-party components; those
-> dependencies are stated next to each feature.
+![AnkhCore dashboard](docs/images/dashboard.jpg)
 
-## Contents
+## What is new in 5.0
 
-1. [What AnkhCore is](#what-ankhcore-is)
-2. [Install](#install)
-3. [Tour of the application](#tour-of-the-application)
-   - [Navigation and Dashboard](#navigation-and-dashboard)
-   - [Anubis-ai, the built-in assistant](#anubis-ai---the-built-in-assistant)
-   - [Monitor](#monitor)
-   - [Sidebar and Mini-Monitor](#sidebar-and-mini-monitor)
-   - [Windows Studio](#windows-studio): [Appearance and themes](#appearance--themes) ·
-     [Instant icon themes](#change-your-whole-icon-set-in-seconds---no-restart-no-system-files-touched) ·
-     [Windhawk and Magic Mods](#windhawk-and-magic-mods) ·
-     [Anubis window animations](#anubis---the-window-animation-engine) ·
-     [Quick Orbit](#quick-orbit) · [Context Profiles](#context-profiles)
-   - [Tweaks](#tweaks)
-   - [Optimize & Repair](#optimize--repair)
-   - [Mobile Tools](#mobile-tools)
-   - [Apps Manager](#apps-manager)
-   - [Recovery](#recovery)
-   - [Activity](#activity)
-   - [Settings and About](#settings)
-4. [Installer and updates](#installer-and-updates)
-5. [Safety, privacy and reversibility](#safety-privacy-and-reversibility)
-6. [Requirements](#requirements)
-7. [What is new in 4.8.0.0](#what-is-new-in-4800)
-8. [About this repository](#about-this-repository) · [Support](#support-the-project) · [Special thanks](#special-thanks)
+- **Hunter and Ankh Lens** read codes on either device and exchange results over a paired local connection. You choose which result to send and when to open a link.
+- **AnkhCore Remote** brings PC readings, Anubis questions and permitted controls to Android. Optional account monitoring shows a recent snapshot away from home.
+- **Sidebar 2.1** groups readings and shortcuts into six configurable cards. The main window groups navigation into seven sections with fewer nested tabs.
+- **Light & Motion** combines six circuit effects with weather. When drawing falls behind, the effects can use fewer particles and slower pulses while keeping your selection.
+- **Hunter follow-ups** keep the selected target and recognized error codes available for the next question.
 
-## What AnkhCore is
+### New in 5.0.9.0
 
-AnkhCore replaces a pile of separate tools with one application that looks after the whole PC:
+- **A calmer look.** One card leads, the others keep a quiet edge, and the background drawing dims behind text.
+- **A faster Dashboard.** With snow it is drawn in about 7-10 ms instead of 26-29 ms on the developer's PC.
+- **Dialogs open from the place you clicked**, and circles no longer over-bounce.
+- **Anubis's first sentence** is no longer skipped when Windows is slow to start the sound.
+- **PowerToys 0.103** as the optional component.
 
-| You want to... | AnkhCore gives you |
+The complete list is in the [changelog](CHANGELOG.md).
+
+### Also in 5.0
+
+- **Light & Motion** has six more looks (aurora, plasma, solar corona, vortex, digital rain, water light) and Random, with sliders for speed (25-200 %) and strength (50-150 %).
+- **Snow** has two styles: frost on the cards alone, or continuous falling snow. It keeps falling when a page draws slowly.
+- **The Sidebar stays live** after AnkhCore's window is closed: the reading engine goes on for it.
+- **Remote mouse** reaches ordinary windows through a helper without administrator rights. Windows protects its lock screen, and AnkhCore says so.
+- **View Only from the phone** can be allowed on the PC. It is off by default and needs the command PIN each time; the notice on the PC's screen stays.
+- **New installations** start with a complete look of their own. Existing settings are kept.
+
+## Find a tool
+
+| I want to… | Start here |
 |---|---|
-| **See** what the PC is doing | Live dashboard, system / hardware / network monitors, a desktop Sidebar and a floating Mini-Monitor |
-| **Keep it cool and quiet** | Its own notebook fan-control engine with 243 built-in configurations and automatic hand-back to the BIOS |
-| **Make it yours** | Themes, wallpapers, cursors, an 18-theme icon manager that switches without a restart, 30+ Windhawk mods |
-| **Animate Windows** | *Anubis*: 20 effects, 56 Reality Effects and a signature library for open, close, minimize and restore |
-| **Clean and repair it** | Read-only smart scan, Windows Update detection, process manager, SFC / DISM, SMART disk health |
-| **Manage programs** | Batch uninstall with leftover cleanup, application updates with a recovery point first |
-| **Undo anything** | Recovery points, a journal of every change, portable `.acbackup` archives |
-| **Just ask** | Anubis-ai, a chat and voice assistant in Egyptian Arabic, Arabic and English |
-
-Everything follows one rule: **read first, change only after you choose, and keep a way back.**
+| Identify a window or explain a Windows error | [Hunter and Anubis](#anubis) |
+| See what happened before a slowdown or find a locked file | [AnkhTask](#ankhtask-and-flight-recorder) |
+| Track heat, fans, battery or network use | [Monitor](#monitor) · [Sidebar](#sidebar-and-mini-monitor) |
+| Change lighting, icons, animations or Windows behavior | [Light & Motion](#light-and-motion) · [Windows Studio](#windows-studio) · [Tweaks](#tweaks) |
+| Review cleanup candidates, drivers or Windows updates | [Optimize & Repair](#optimize--repair) |
+| Manage software or reverse a change | [Apps Manager](#apps-manager) · [Recovery](#recovery) · [Activity](#activity) |
+| Back up Android files or mirror the phone on Windows | [Mobile Tools](#mobile-tools) |
+| See PC readings on Android or send a barcode | [Remote](#ankhcore-remote) · [Lens](#hunter-and-ankh-lens) |
+| Check compatibility or update an installation | [Requirements](#requirements) · [Installer and updates](#installer-and-updates) |
 
 ## Install
 
-1. Download `AnkhCore_Installer.zip` from the
-   [Releases page](https://github.com/ankhcore/AnkhCore/releases) and extract it.
-2. Run `AnkhCore_Installer.exe` (administrator rights are requested).
-3. Pick the options you want and press Install. Windows is never restarted automatically.
+1. Download the Windows installer from [Releases](https://github.com/ankhcore/AnkhCore/releases). Extract the archive first if you downloaded a ZIP.
+2. Run `AnkhCore_Installer.exe`, approve the Windows administrator prompt and choose the components you need.
+3. Open the Dashboard to check which sensors Windows exposes. Run System Care to review recommendations before choosing changes. You can start here without pairing a phone or adding an AI key.
 
-Later versions are installed from inside AnkhCore in one press (see [Installer and updates](#installer-and-updates)).
+## Keyboard shortcuts
 
-## Tour of the application
+These are the default bindings. Check Hotkeys if a saved customization or another application uses the same combination.
 
-### Navigation and Dashboard
+| Keys | Action | Keys | Action |
+|---|---|---|---|
+| Ctrl+Alt+A | Ask Anubis | Ctrl+Alt+Z | Command Center |
+| Ctrl+Alt+S | AnkhTask | Ctrl+Alt+X | Process Hunter |
+| Ctrl+Alt+C | Screen capture | Ctrl+Alt+G | What is this? |
+| Ctrl+Alt+Shift+S | Desktop Sidebar | Ctrl+Alt+Shift+M | Mini Monitor |
 
-Dashboard · Monitor · Sidebar · Windows Studio · Tweaks · Optimize & Repair · Apps Manager ·
-Mobile Tools · Recovery · Activity · About. The Settings button opens the configuration categories.
+## Anubis
 
-Every page carries its own radial shortcut wheel around the live CPU/GPU dial. Hover it to jump straight to
-another page (it can be moved, resized and configured; the Classic theme keeps a left menu instead):
+Anubis combines local Windows tools with optional language models. The local tools supply measurements and run supported actions. A model can explain the evidence in conversation. You can use the dashboard, the Anubis page or the floating assistant.
 
-![The in-app radial navigation wheel](docs/images/quick-orbit-nav.jpg)
+### Try it on a real problem
 
-The **Dashboard** is a free widget board: drag, resize, add and remove cards.
+| Ask | What Anubis can use | What to check next |
+|---|---|---|
+| “What is slowing this PC down?” | System Snapshot, process activity, memory pressure, startup entries and available thermal readings | Compare the busiest process with the graphs in AnkhTask. |
+| “What does 0x80070005 mean?” | Error Atlas recognizes the access-denied code. Hunter can add the window title and readable dialog text. | Check which operation and path failed before changing permissions. |
+| “Why did that happen?” or “إيه سبب المشكلة؟” | A recent Hunter target stays available for matching follow-ups for up to ten minutes. Naming another target changes the context. | Pick the window again if it restarted or the context expired. |
+| “Is the CPU throttling?” | Osiris compares available sensor readings and thermal limits for the detected hardware. | A missing temperature is unknown. A high temperature alone does not prove throttling. |
+| “What changed last?” | Recent Action Context and local action records | Inspect Activity and available undo options. |
 
-- **Anubis System Health** gauge: reflects the last scan result, a cleanup preview and the first problem found.
-- Live tiles for CPU, graphics, memory, storage, network and fans, with a 60-second system pulse graph.
-- Security and disk summary (antivirus, firewall, UAC, Secure Boot, system disk, disk health / restore points).
-- System summary (Windows version, uptime, theme, theme patch, Windhawk state, icons / cursors).
-- Quick actions: Scan & clean, Repair, Apply theme, Open Windhawk. Scan actions route to System Care.
-- Anubis-ai chat, Anubis watch status, live telemetry, work profiles and the system scan gauge on one page.
-- Full page search in Arabic and English from `Ctrl+K`.
-- A map of the whole program from the **Tree** button in the header: every page in one picture, one press away.
-- Snow and frost on the cards in winter; press the centre circle and its light blows the snow away.
+### Which engine does what?
 
-### Anubis-ai - the built-in assistant
-
-**Anubis 2 is a team, not a single assistant.** You talk to Anubis; he hands the job to the colleague who owns it
-and tells you the name.
-
-| Colleague | What they do |
+| Engine or integration | Role |
 |---|---|
-| **Amon** (آمون) | Checks and diagnosis of the PC |
-| **Ptah** (بتاح) | Mods and looks |
-| **Thoth** (تحوت) | The browser extension |
-| **Bastet** (باستت) | The AI built into **Chrome** |
-| **Seshat** (سشات) | The AI built into **Edge** |
-| **Osiris** (أوزوريس) | Temperatures |
-| **Hapi** (حابي) | Fans |
+| **Intent Router, Egyptian Language Pack and Skills** | Interpret the request, recognize common Egyptian Arabic phrasing and match supported actions or follow-up questions. |
+| **Hunter, System Snapshot and Amon** | Connect a selected window to its process and gather diagnostic context such as startup load, storage and running applications. |
+| **Error Atlas and Evidence Guard** | Decode recognized codes, assess available evidence before a model reply and distinguish missing readings from measured zeroes. |
+| **Osiris and Hapi** | Interpret heat and cooling information. Hardware control requires a supported device and its own settings. |
+| **Ptah** | Handles appearance and mod requests. The Windows animation effect also named Anubis is a separate component. |
+| **Thoth, Bastet and Seshat** | Thoth connects the browser extension. Bastet and Seshat use eligible Chrome and Edge browser models respectively. |
+| **Response Memory and Response Validator** | Detect repeated answers and check claims such as the current temperature against available readings. These checks cannot guarantee every answer. |
+| **Knowledge Bridge, Recent Action Context and Experience Ledger** | Use curated answers, recent actions and recorded before-and-after evidence when available. |
+| **Provider Gateway and Action Pipeline** | Route language requests to configured providers. Supported PC actions go through permission, target and confirmation checks. |
 
-**See how he is connected.** The Anubis button at the top carries three small marks: the screen (your API key and
-the online roads), the cat (**Bastet**, lit when Chrome is connected) and the scroll (**Seshat**, lit when Edge is
-connected). The **Connections** button draws the whole picture: Anubis in the middle, **Chrome → Bastet** and
-**Edge → Seshat** on one side, your keys and the AnkhCore proxy on the other. A lit line works now; a dashed one
-does not.
+### Choose how Anubis answers
 
-**To connect them**, open AnkhCore's Browsers page. For Bastet, install AnkhCore Thoth in Chrome. For Seshat,
-press **Set up AI in Edge**: it asks first, closes Edge, switches the feature on (with administrator permission only
-if this PC blocks it) and Edge downloads its model, a few gigabytes, once. What a browser's model can do depends on
-the browser and your hardware, and its Arabic is much weaker than an online key.
+| Route | Setup and capabilities |
+|---|---|
+| **Local diagnostics** | Built-in checks, known error descriptions and supported commands work without downloading a language model. |
+| **Ollama** | Run Ollama locally and enter the tag of an installed model. Model size, speed and language quality depend on your PC and model. |
+| **Chrome or Edge** | Open Browsers and configure the relevant integration. Browser support, model availability and a first-time download may be required. |
+| **Google Gemini** | Add a personal API key for chat and supported microphone and Egyptian Arabic voice features. Optional live Google search can provide source links. |
+| **Groq** | Use a personal key for chat or select Saudi Arabic voice after accepting the voice terms. |
+| **OpenRouter** | Enter a key and a `provider/model` identifier to choose a hosted model. |
+| **AnkhCore Cloud** | Availability depends on account, service configuration and plan. Check Connections for the routes available on this PC. |
 
-**Anubis-ai** is a chat and voice assistant built into the Dashboard, its own Anubis page and a small card you
-can summon from anywhere. It is a separate system from the Anubis window-animation mod further down; they
-share a name and a mascot, not code. *(Still under development.)*
+Use **Connections** to check which providers are ready. A provider name describes a connection option. Hosted models may have usage limits or charges. Check the selected provider before sharing private error text. Voice input, spoken replies and text chat have separate requirements.
 
-- **Talk or type**, in natural Egyptian Arabic, Arabic or English. Typos and slang are understood. You do
-  not need to know a feature's technical name ("the thing that follows the mouse" finds the mouse-trail mod
-  on its own). He knows every AnkhCore page and every bundled mod.
-- **Summon him from anywhere with `Ctrl+Alt+A`.** A small card opens without opening AnkhCore: a reply box,
-  command history, mute, copy and "open in AnkhCore".
-- **Speak to him.** Hold `Ctrl+Alt+A` (or press the microphone button), speak, and let go. AnkhCore records the
-  microphone itself, keeps the recording in memory only, sends it once to be turned into text, and never saves it.
-  A command that would change something is placed in the reply box so you read it first.
-- **Hear him.** With your own Gemini key, replies are spoken in an Egyptian Arabic voice, in three modes: Off,
-  Quick-Summon only, or Always. In Always mode he also speaks up for things worth telling you (a finished
-  scan, a temperature back to normal, a cleanup done). Lists, paths and links are shown, not read aloud;
-  `Esc` or mute stops the voice at once.
-- **All roads at once, first answer wins:** your own free keys (Google Gemini at `aistudio.google.com/apikey`,
-  Groq, OpenRouter), the AnkhCore proxy and the browser's own model are asked together; a free keyless service is
-  the last resort, and with no internet at all a local parser still understands many direct commands.
-- **Things you can say:** close / minimize / maximize / restore a window or a named program (closing is asked
-  first and only *asks* the window to close; nothing is force-terminated), "why is the PC slow?", "what is
-  eating the RAM?", "undo that", "again", clean the RAM, run a scan, open a page, turn a mod on or off or change
-  its settings, change app settings (24-hour clock, quiet hours, tone, theme).
-- **He watches, you decide.** Memory, system drive, CPU temperature, hung programs and critical services are
-  watched; Process Hunter and System Detective explain what is wrong; Screen Intelligence uses UI Automation
-  only (no screenshots, field text never read); one notification queue with priorities and quiet hours.
-- **A rotating Egyptian voice, not a recording.** Terms of address (يا ريس / كبير / أسطى / باشا / برنس /
-  هندسة...) come and go naturally, never repeat from one reply to the next, and never appear during a real
-  error or a distressed moment. No jokes on serious subjects.
-- **Acts only through the application.** Every action Anubis performs is the same action a click in the UI
-  would trigger; he never claims something happened unless the application itself reports it, and he never
-  asks for a password, a token or a recovery code. Settings changes are read back and rolled back on failure,
-  and "undo" is always available.
-- **Nothing is sent anywhere until you say yes.** Online use is an explicit opt-in; your own key is stored
-  encrypted for your Windows account. Without opt-in, Anubis only understands the offline command set on
-  this PC.
-- **Shared keys is the one exception, and only if you switch it on:** your Gemini key is then kept encrypted on the
-  Anubis server and used for other members' spoken replies; nobody is shown it. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.
+## Desktop guide
+
+### Dashboard
+
+Use the System Health dial to review the last scan. Compare live CPU, graphics, memory, storage, network and fan tiles with the recent activity graph. The security summary covers antivirus, firewall, UAC and Secure Boot where available. Customize the navigation wheel with the readings and shortcuts you use most.
+
+![Navigation wheel](docs/images/quick-orbit-nav.jpg)
 
 ### Monitor
 
@@ -189,12 +140,11 @@ boot, lifetime), Wi-Fi signal information, and automatic / all / manual adapter 
 AnkhCore includes its own fan-control engine.
 
 - Shows which fans are present and distinguishes values that can be **read** from fans that can be **controlled** on the current PC.
-- **243 built-in notebook configurations**; the best match is suggested and you confirm the configuration for your computer model. Nothing is applied until you press Apply.
+- Built-in notebook profiles are available. The best match is suggested and you confirm the configuration for your computer model. Nothing is applied until you press Apply.
 - **Minimum fan-speed control** that increases with temperature, with smooth changes.
 - Optional read-only **HWiNFO** source and a "Watch only" mode.
-- **Thermal override** at 92 °C for 8 seconds; a maximum you set is lifted only after 97 °C or more held for 20 seconds.
+- **Thermal override** can lift a configured fan limit when the system gets too hot.
 - **Return to automatic** hands control back to the BIOS, also at critical heat or with no reading.
-- Never lowers fans below the hardware's own behavior.
 - Limits: actual fan writes depend on the notebook's embedded controller. Some Lenovo Legion, ASUS, MSI and Acer models may not expose a supported driverless reader; unsupported hardware is reported as "not exposed" with the reason.
 
 ![Fan Control](docs/images/fan-control.jpg)
@@ -205,21 +155,47 @@ background monitoring engine that keeps the Sidebar and Mini-Monitor running whi
 
 #### Monitoring Preferences
 Sampling frequency, history length, alerts and thresholds, toast and tray notifications, network adapter selection.
-
 ### Sidebar and Mini-Monitor
 
-The Sidebar is a desktop widget docked to a screen edge, with a Start-menu-style glass look. It stays part of
-the desktop without reserving screen space or taking mouse input. It is visible on the right of every
-desktop screenshot on this page.
+Choose **Sidebar 2.1** for six cards with 25 styles. Show, hide or reorder **Thermal Core**, **Eye of Horus**, **Memory**, **Storage**, **Network & system** and **Anubis & Links**. Use the last card to ask Anubis directly.
 
-- **Sections:** CPU, Graphics, Memory, Storage, Network, Fans.
-- **Detail levels:** Minimal, Standard, Detailed.
-- **Visual styles:** Indicators, Gauges, Numeric values, Graphs. The Network section presents download and upload separately.
-- **Layout:** choose visible sections, change their order, width, height, screen edge and target display.
-- **Appearance:** opacity, material (Solid, Frosted, Acrylic), tint, accent colors, text size, spacing, glow that follows the mouse, animation; each card has its own opacity, tint and colour.
-- **Display layer:** Desktop (default), Below windows, Normal, Always on top.
-- **Saved appearance profiles**, including the presets "Glass sidebar" and "Solid cards".
-- **Mini-Monitor:** a small floating system readout with its own appearance configuration.
+Choose the display, edge, width, opacity and layer. Enable auto-hide to reclaim space or click-through to work with windows underneath. Switch click-through off to interact with cards. Manage layout, appearance, cards, interaction, profiles and Mini Monitor from the Sidebar settings. Mini Monitor is a separate floating readout.
+
+### Light and Motion
+
+Open **Personalization → Light & Motion**. Choose a dark base tint and opacity, then select a circuit pattern. The active theme supplies the colors. Weather has its own control, so turning weather off leaves the light settings available.
+
+| Pattern | Appearance |
+|---|---|
+| Radial Out | Light travels from the center toward the edges. |
+| Inward Charge | Pulses collect around the central dial. |
+| Orbit Sweep | A rotating highlight moves across the traces. |
+| Breathing | The traces brighten and fade together. |
+| Data Streams | Separate points move along different paths. |
+| Reactive Health | The effect responds to scanning and thermal state. |
+
+Try snow, rain, sand or Summer Heat. Brush snow off a card or shake the window to scatter it. Reduced motion and window visibility affect animation. The clock targets 30 FPS where conditions allow. Actual frame rate varies with load.
+
+### HeatGuard and cooling
+
+Choose a CPU temperature target on supported hardware. HeatGuard adjusts the frequency cap as the processor warms up and relaxes it when conditions improve. The helper uses a renewable lease so a lost connection can release the cap. A target is a control setting, not a guaranteed temperature. Check sustained load and fan behavior in Monitor.
+
+### AnkhTask and Flight Recorder
+
+Open **Ctrl+Alt+S** to compare processes by CPU, memory, disk, GPU and available network activity. Check parent PID and start time when two processes share a name.
+
+- **Flight Recorder** shows the local history collected before you opened the graphs. It can only show periods that were recorded.
+- **Locked Files** identifies applications holding a file or folder. Try closing the application normally before ending a process.
+- **Network & Ports** lists TCP and UDP endpoints, listeners and connections, with search and CSV export. Per-app metering may require elevation.
+- Optional **Ctrl+Shift+Esc** integration lets you choose AnkhTask as your task manager.
+
+### Everyday tools
+
+- **Screen OCR** uses Windows recognition to extract text from an image. **Clipboard history** helps find earlier copied items.
+- **Workspace snapshots** save window positions and monitor assignments for later use.
+- **SMART diagnostics** read drive-health information where the drive and helper expose it. **RAM trim** reports the measured change after Windows trims working sets.
+- **Time Machine** shows recorded recovery points on the Platform timeline. **Software backup** can include selected application settings.
+- **Ptah Studio** previews appearance changes, applies a selection and saves looks as `.ankhpack` files. Game, Work, Quiet and Balanced profiles adjust AnkhCore effects and sampling.
 
 ### Windows Studio
 
@@ -413,16 +389,72 @@ pictures, file details and archives.
 
 ![Utilities](docs/images/utilities.jpg)
 
-### Mobile Tools
+### More tools to look for
 
-Tools for phones, working on your own PC.
+| Task | Where to look |
+|---|---|
+| Review background tasks and reasons for administrator access | AnkhCore Platform → Trust & Privacy Panel |
+| Find what keeps launching at sign-in | Startup & Background and Startup Watchdog |
+| Investigate a disk filling up | Storage Radar, Space Analyzer, Duplicate Finder and Folder Compare |
+| Prepare a system check | Smart Cleaner, AutoCare, DeepScan, Self Repair and Health Report |
+| Fix a blurry application or mark a folder | Per-App High DPI and Folder Icon Badge |
+| Move software settings to another installation | Software Backup and Restore Software |
+| Manage Android applications or language settings | Apps & APK, Phone Manager, ADB Tools and Arabic & Locale |
 
-- **Firmware reader:** opens Samsung, PAC, KDZ, MTK, payload and GPT files and shows what is inside; the original file is never changed.
-- **Backup and restore:** media and apps with SHA-256 checks; nothing is erased from the phone.
-- **WhatsApp folders and contacts:** copy the folders, export contacts to the PC.
-- **Android over USB:** device information, file transfer, language tools and restart options. It needs USB debugging, and what works depends on the phone and its Android version.
+## AnkhCore Remote
 
-### Apps Manager
+**Android 8.0 or later · 0.5.5-trial**. Use Remote when you want the phone to show PC information. Use [Mobile Tools](#mobile-tools) for the opposite direction, such as viewing Android on the PC or copying phone files.
+
+### Pair the phone
+
+1. Open the phone remote page in AnkhCore on Windows and enable the local connection. Put both devices on the same trusted network.
+2. Install the companion APK supplied by that PC. In Remote, choose pairing and scan the **pairing QR** with the camera, or use the manual pairing field. The general Lens scanner is for reading content.
+3. Check the PC and phone identities before approving the pairing. Keep Android screen security enabled for protected actions.
+4. Check that the live dashboard updates. If pairing fails, check local network isolation, camera permission, system clocks and whether the pairing invitation is still valid.
+
+### What works where
+
+| Connection | What you can do | Limits |
+|---|---|---|
+| Paired local network | View PC telemetry, ask Anubis about performance or an error, exchange scans and use permitted controls. | The PC must be reachable with Remote enabled. Hardware readings depend on available sensors. |
+| Local screen session | Review screen snapshots and use pointer controls for an approved foreground window. | Session and target checks apply. A phone unlock does not grant control over every window. |
+| Account monitoring away from home | Read the latest CPU, GPU and memory snapshot when cloud monitoring is enabled. | Updates are periodic. Check the timestamp. Old readings do not describe the current load. This channel carries no desktop input or screen stream. |
+
+Basic controls include quick scan and PC lock. Advanced actions can include freeing memory, changing a power plan, sleep, shutdown, ending a process, disabling a startup entry or toggling a mod. Availability depends on plan, PC permissions and the current target. Confirmations may still appear on the PC. If the target changed, refresh it before retrying.
+
+## Hunter and Ankh Lens
+
+**From a Windows screen to Android**
+
+1. In Hunter, choose **Read a QR or barcode on the screen** and draw a rectangle around the code. Windows decodes the selected area locally.
+2. Inspect the format, value and full domain where applicable. Copy the result, save a text file, ask Anubis about it or select a paired phone.
+3. Bring Remote to the foreground within **two minutes**. A delivered result has reached the temporary inbox. It does not mean the recipient opened it. If the request expires, send it again.
+
+**From Android to Windows**
+
+Open **Ankh Lens**, point the camera at the code or import a picture from the gallery, clipboard or Android share menu. Choose the result you want if the image contains several codes. Review it and send it to the paired PC. The PC receives the decoded result without requiring you to paste the text.
+
+| Content | What you can do |
+|---|---|
+| QR, EAN-13, EAN-8, UPC-A, Code 128 and Code 39 | Inspect the detected format and value. A product number alone does not identify its owner or prove authenticity. |
+| HTTP or HTTPS link | Inspect the full host before choosing Open. A familiar word in the address does not establish trust. |
+| Blocked scheme such as javascript, file or data | Copy only. There is no Open action. |
+| Wi-Fi details, phone number or contact | Review the data before copying or sharing it. Scanning never joins a network or places a call. |
+
+Lens also generates QR codes from text including Arabic, reads **Latin-script** text from images offline, and can export a session report as PDF. Arabic QR content and recognition of printed Arabic are separate capabilities. Optional local history uses Android Keystore protection. Treat copied values and exported reports as sensitive, especially when a code includes credentials.
+
+## Mobile Tools
+
+Use the Windows connection hub to select a source and target, switch devices and check what each connected phone allows. Approve Android debugging only on a trusted PC.
+
+- **Backup and migration** copy accessible media, APKs, split APKs and shared files. Timestamp preservation and SHA-256 checks help verify copied data. Android app-private data may be inaccessible.
+- **WhatsApp and WhatsApp Business** archive accessible Android folders and check local copies. An archive alone cannot guarantee chat restoration, account activation or iPhone-to-Android conversion.
+- **Contacts, files and device information** depend on Android permissions, vendor restrictions and the selected helper. The USB migration helper has a different purpose from Remote.
+- **Wireless debugging** pairs Android 11+ over the LAN. **Screen Mirror** uses scrcpy for phone display, screenshots and supported audio forwarding.
+- **Phone Drivers** identifies phone-related drivers, supports backup and restore, local INF import and selective cleanup.
+- **Offline ROM tools** inspect or extract supported Android sparse and Super images, OTA payloads, Samsung TAR.MD5 and LZ4, GPT and Scatter layouts, PAC, KDZ and Huawei UPDATE.APP files.
+
+## Apps Manager
 
 ![Apps Manager](docs/images/apps-manager.jpg)
 
@@ -432,20 +464,19 @@ Tools for phones, working on your own PC.
 - **Uninstall Manager:** select several programs and run each program's own uninstaller one after another, clean supported leftovers, use a recovery folder, and Undo recoverable cleanup.
 - **App Updates** (a private UniGetUI session, separate from Windows Update): Update All or one by one, create a recovery point first, verify afterwards, cancel between programs, Skip this version, Always skip, Restore skip settings.
 
-### Recovery
+## Recovery
 
 - **Backup & Migration:** portable `.acbackup` archives with selective restore, settings merge, and automatic pre-change backups.
 - **Recovery Points:** create and manage restore points for supported reversible changes.
 - **Recovery History:** a journal of every change AnkhCore made, with Undo for supported operations (individually or all).
 
-### Activity
+## Activity
 
 Operation history and error log, with Export log, Export support bundle (.zip) and Open log folder.
 
-### Settings
+## Settings
 
-Seven categories: **General · Appearance · Performance · Notifications · Updates · Privacy · Advanced**, plus
-the Anubis AI settings (voice mode, key, shortcut).
+Manage startup, notifications, updates, privacy, shortcuts and performance in Settings. Use Personalization for the application's own appearance and Windows Studio for changes to the desktop.
 
 Appearance controls: window material (**Acrylic, Frosted, Wallpaper Glass, Solid, Clear Glass**), tint, blur,
 glow, motion, card tint and colour, 12/24-hour clock, and battery behavior.
@@ -453,299 +484,38 @@ glow, motion, card tint and colour, 12/24-hour clock, and battery behavior.
 - Solid is used when transparency is disabled, high contrast is on, or Battery Saver requires it.
 - Clear Glass makes the window itself see-through and applies a light wallpaper blur inside cards.
 
-#### About
+### About
 Version, update check, and links to the developer, support and GitHub - reachable from Quick Orbit too:
 
 ![About page](docs/images/about.jpg)
 
 ## Installer and updates
 
-Supports fresh install, update, repair, clean install and rollback (`--rollback`).
+Setup offers installation, update, repair and rollback options. A normal update preserves your preferences. Back up important data before a clean installation. In-app updates check the download against its signature and expected hash. Choose the Beta channel to receive preview releases.
 
-- Pages: Welcome → Options → Install → Completion (Restart Later is the default, Restart Now, Finish). The installer never restarts Windows automatically.
-- Package components (Windhawk, IconThemes, Mods, WindowsAssets, AfterDark, PowerToys, Tools) are verified against a `COMPONENTS.sha256` manifest before installation.
-- New installs use the developer-selected default appearance profile; updates keep your own settings.
-- Backups and personal files are not deleted by any setup mode.
-- **One-press updates from inside AnkhCore:** the update downloads (with size, speed and resume), installs, closes
-  AnkhCore and opens it again. Every update must be signed with the developer's key and match GitHub's SHA-256;
-  an unsigned or altered release is ignored. If the new version crashes while starting, the previous one is put
-  back. Installing waits while a full-screen game or presentation is in front.
+## Privacy and permissions
 
-## Safety, privacy and reversibility
-
-- Read first; change only after you choose. Reversible changes have an undo path or a recovery point.
-- No registry cleaning. Documents, Downloads, photos, passwords and browser sessions are never touched.
-- No automatic Windows Update installation or restart, and no change to Windows Update policies.
-- **No telemetry and no location access.** Logs and support bundles stay on your PC (they may contain folder paths).
-- The sensor helper reads hardware information; fan writes happen only after you confirm a configuration.
-- The assistant sends nothing online until you opt in, and acts only through the same actions the interface offers.
-- Your API keys stay on your PC, unless you switch **Shared keys** on (see above).
+| Feature | What to consider |
+|---|---|
+| Local diagnostics and support | Reports can contain process names, paths and hardware details. Review exports before sharing. |
+| Online chat, search and voice | The selected service processes relevant requests. Voice input needs microphone access. Shared Gemini voice allowance is optional and can consume your provider quota. |
+| Camera and Lens | Camera access is used for live scanning. Import an image instead if you prefer. Opening a link, sending a result and exporting a report are separate choices. |
+| Phone Remote | Local pairing uses signed requests and a pinned TLS connection. Review paired devices and remove access for a lost phone. Cloud monitoring separately sends selected readings to the account service when enabled. |
+| Windows changes | Review the target and requested administrator rights. Check Recovery for supported undo operations. Uninstalling software and deleting files can have permanent effects. |
 
 ## Requirements
 
-- 64-bit Windows 10 (1607 or later) or Windows 11. Theme application is Windows 11 only.
-- Administrator rights for Setup; about 1.1 GB of disk space for the full package.
-- Internet access for application updates, Windows Update detection and downloads, the optional Windhawk compiler, and the optional online assistant.
-- Fan control, After Dark, acrylic materials and some Windhawk operations depend on hardware, Windows version or components.
+- Windows 10 x64 (1607 or later) or Windows 11 x64. Windows theme application requires Windows 11. Materials, sensor visibility, fan writes and mods depend on hardware and OS support.
+- Administrator rights for setup and certain system tools. Optional components, browser models and backups need additional disk space.
+- Internet access for downloads, online providers, updates and cloud monitoring. Android 8+ for Remote and Android 11+ for the wireless debugging workflow.
 
-The full reference is in [docs/FEATURES.md](docs/FEATURES.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
+## Release history
 
-## What is new in 4.8.0.0
-
-### New
-- Mobile Tools: a new section for phones on your own PC. It reads firmware files (Samsung, PAC, KDZ, MTK, payload and GPT) and shows what is inside, backs up and restores media and apps with SHA-256 checks, copies WhatsApp folders, exports contacts, and works with Android phones over USB (USB debugging is needed, and what works depends on the phone). The original firmware file is never changed.
-- A map of the whole program: open it from the Tree button in the header and jump to any page from one picture.
-- Connect Anubis: a short guided ring, spoken and written in Egyptian Arabic or English, that helps you choose how Anubis thinks: on your PC, with your own free Gemini key, or with a second key as a backup. Every step can be skipped.
-- Anubis: seven Egyptian dictionaries, live readings for more ways of asking about heat and processor load, and one new attempt when an online answer repeats an earlier one.
-- Anubis: a button beside Settings turns his spoken replies on or off, and the choice is kept after a restart.
-- Winter on the Dashboard: snow and frost on the cards in December, January and February. Press the centre circle and its light blows the snow away. It can be turned off.
-- Activity has a Platform page: restore history and AnkhCore's current rights, read live. Sections with nothing to show say so instead of inventing a number.
-- The setup tour has new Egyptian-Arabic voice takes.
-- 40 Anubis wallpapers for Windows, and new backgrounds inside the Thoth browser extension.
-
-### Improved
-- The Dashboard is smoother while snow is moving: each redraw during the circle's light takes about 5-6 ms of processor time instead of 18-28 ms, measured on the developer's PC.
-- Thoth 0.9.1: the glow stays under WhatsApp's panels and dialogs and hides while a picture is open, and the WhatsApp theme does less work in the background.
-- Apps Manager, Optimize & Repair and Ptah Mods use one style of cards, lit by your theme under the mouse.
-
-### Changed
-- Without the internet, a paid plan now works for up to 7 days and the free trial for 24 hours; connecting once renews it.
-
-### Fixed
-- A long spoken reply was cut into pieces at full stops, and the voice could change in the middle. It is now read in one go.
-- The memory figure after a cleanup is now the real difference between before and after.
-- "CPU usage" sometimes answered 0%.
-- Icons on the program map moved away from the mouse or flickered in two places.
-- The program's animation dropped to about 10 frames a second when its window lost focus.
-- A description bubble covered the card beside it in Mobile Tools and other card pages.
-- Frost was drawn as square corners on Anubis's chat bubbles.
-- Setup starts the mod engine again when it could not be replaced.
-
-### Coming in AnkhCore 5.0.0.0
-- The AnkhCore mobile app, AnkhCore Guardian and ANUBIS Omega. قريباً في AnkhCore 5.0.0.0 — الموبايل وAnkhCore Guardian وANUBIS Ω.
-
-*Built and sandbox-tested (isolated test build and test installer) before release.*
-
-## What is new in 4.7.2.4
-
-### New
-- Anubis: remote replies and a remote screenshot action, understanding of spoken folder/place names and file paths, and a rewritten chat text box with a real caret, text selection, mouse drag-select and keyboard shortcuts.
-- Anubis: a pooled free-provider cloud router (no key needed, daily quota), a learning library that is now read back into live chat for style, better-formatted replies, a non-repeating identity engine, and smoother voice pacing.
-- A first-run Setup Wizard with a pre-recorded Egyptian-Arabic Anubis narration.
-- Process Manager, Recovery History and Software Restore redesigned as full-width cards with glass popups.
-- The remaining Utilities pages are now fully in Arabic or English. Full list in [CHANGELOG.md](CHANGELOG.md).
-
-*Built and sandbox-tested (isolated test build and test installer) before release.*
-
-## What is new in 4.7.0.0
-
-### New
-- 100 new engines added under the hood: visuals and quality-of-life, Anubis power tools (including an Archive Password Recovery page), security and system-repair tools, and hardware tuning. Full list in [CHANGELOG.md](CHANGELOG.md).
-- Anubis: 25 further engines for multi-step commands, follow-up suggestion chips, an Undo for its last action, and finding a spoken folder chain by name even when it does not match exactly.
-- Anubis: a User Gender setting, and a continuous hands-free mic.
-- A fresh install now applies the agreed default theme (Neutral Windows Glass).
-- A compatibility guard keeps the Start Menu styler mod off on Windows 11 23H2/24H2 and on Windows 10 (it only works on 25H2/26H2), and keeps Windows-11-only mods off on Windows 10.
-
-### Fixed
-- Ptah mods could fail to inject ("windhawk-mod.exe is not excluded") on a PC that never ran the real Windhawk before; AnkhCore now seeds the missing mod-runtime files itself.
-- The website's Quick Install "Copy" button now works.
-
-*Built and sandbox-tested (isolated test build and test installer, 122+ checks) before release.*
-
-## What is new in 4.6.7.7
-
-### New
-- Accounts: sign in at [ankhcore.app](https://ankhcore.app), press "Generate Link Code", and paste the code in the "Log in" button at the top of AnkhCore. The button then shows your name and plan.
-- Every new PC gets all the paid features free for 30 days (Anubis Cloud is not part of the trial). It counts once per PC, not per Windows install or per account.
-- Paid features: App backup, Auto Installer, CPU heat guard, the browser extension features (Facebook theme, hiding, WhatsApp privacy; linking Anubis stays free), and your own name and picture for Anubis.
-- Winter frost now sits on the cards of every page, not only the Dashboard.
-- The browser extension guide shows the steps in Arabic or English and checks that the link worked.
-- The "Last update / Live" sensor mark moved to the bottom-left of the Dashboard, which leaves room for the account button.
-
-*Built and checked by code and on pictures of the test build. The 30-day trial and the plan button were not yet seen on a PC that installed this version.*
-
-## What is new in 4.6.1.5
-
-### New
-- Window darkness: a slider in Settings, Appearance (also in the lamp's right-click menu) darkens the window. It is separate from the blur, the tint and the background picture, and is off by default.
-- Reveal glow mod: the "AnkhCore only" button on its row in Ptah Mods keeps the light on AnkhCore and removes it from Windows. "Windows too" brings it back.
-
-*Built and tested by code, and the slider and the button were checked on pictures of the test build. The new version of the glow mod has not yet been tried on a running system.*
-
-## What is new in 4.6.1.3
-
-### Fixed
-- The Thoth browser extension installs again. Its files could not be written because of the new icons, so Install did nothing and Load unpacked reported an error.
-- After adding an API key, Anubis asks to allow online answers if they are not on yet. Without that the key was saved but the voice kept asking for one.
-
-### Anubis
-- Settings is also beside the chat buttons.
-- The key rows follow your choice: Gemini, Groq, or both on Automatic.
-- With the program in English, these settings show English text.
-
-*Built and tested by code, and the extension files were written into an empty folder. Not yet tried on a second PC.*
-
-## What is new in 4.6.0.8
-
-### Anubis settings
-- The Voice tab shows the Google Gemini keys row again beside the voice choice, so keys for Shared keys can be added there.
-
-*Built and tested by code; replies were spoken through the shared server from one PC. Not yet tried: sharing between two devices.*
-
-## What is new in 4.6.0.7
-
-### Shared keys (opt-in)
-- A **Shared keys** switch in Anubis settings: people who switch it on use each other's Gemini voice allowance through the Anubis server. It is off until you switch it on and accept what it does.
-- A shared key is checked with Google first, works from one device only, and is removed when you switch off.
-- The settings row counts the keys connected, and the connections drawing has a road for them.
-
-### Anubis
-- The connections drawing is in English.
-- An apology is read by meaning: a refusal, a question or a quoted apology no longer counts.
-- After an insult he offers apology buttons, and you can always write your own.
-
-*Built and tested by code; the server was checked with a fake key only. Not yet tried: sharing with a real key, and hearing a reply spoken through the server. Sharing a key is not something Google's terms provide for, and Google may limit or close the account it belongs to: use a free key on an account without billing.*
-
-## What is new in 4.5.9.9
-
-### Anubis
-- His replies and notices follow the language you type in, so an Arabic user gets Arabic.
-- Fan speed by command: ask him to read it or change it. He applies only a configuration that matches this device or one you chose; otherwise he says so and offers the fan page.
-- Processor heat guard by command: on, off, or a limit from 70 to 90 °C.
-- With a key of your own, only your key answers; AnkhCore's proxy is used when you have none or it fails.
-- With several Google keys, each model is now asked with every key before a slower voice model is used.
-- "احا" is ordinary Egyptian slang to him, not an insult.
-- Recording a voice message answers in seconds again: the retired voice model was replaced and one time limit covers all keys.
-- The connections drawing opens in a window from his picture on the title bar.
-- His notification card shows his name in hieroglyphs, and the voice bar moves while he speaks.
-
-### Mods
-- Wobbly Windows 0.115.4.3: a new **Jelly** shape and a larger deformation range.
-
-### Dashboard
-- Snow gathers on the cards, and the pointer knocks it to the card below and then to the floor.
-- The pile at the bottom has a smooth edge instead of blocks.
-
-### Looks
-- Export a picture of your look, and share or receive it as a short code.
-
-### Safety
-- A list of mods that break a Windows build can switch them off. It is used only when signed with AnkhCore's key.
-
-*Built and tested by code; the card, the connections window and the snow were checked on a test build picture. Not yet tried on a real PC: the fan and heat guard commands, the voice with several keys, a recorded message, the Jelly shape from the new package, the moving voice bar, the snow falling under the pointer, and the look picture and share code.*
-
-## What is new in 4.5.8.2
-
-### Anubis 2 and the browsers
-- Anubis works as a team and names who is answering; **Seshat** (Edge) joins **Bastet** (Chrome).
-- The connections drawing, and Bastet and Seshat marks on the top button.
-- One button sets up Edge's AI; the browser is woken with no window while you use Anubis.
-- Invisible characters that browser models put inside answers are removed.
-- Witty is the default tone.
-- Anubis says who has joined him: Bastet, Seshat, and when your API key is linked for spoken replies.
-- **Three faces** (Gamer, Customization, Work) in the looks page: each arranges the Dashboard and wears its look, after you agree.
-- A short vague complaint gets choices; cleaning temporary files now warns that it cannot be undone; a cancelled
-  request never reports success; keys and tokens are blanked in the local action history.
-
-### Also
-- Thoth has a new blue ankh icon.
-- Readable Office mod 1.2, with a dark page mode *(not yet tried on a real accounting program)*.
-- Settings, Store and Task Manager glass no longer stops the mouse in Task Manager.
-
-*Built and tested by code, and the connections drawing was checked on screen in English. Not yet tried: the Edge setup button, the three faces, the arrival messages and the drawing in Arabic.*
-
-## Since 4.0.2.0
-
-Everything that changed from 4.0.2.0 to 4.5.0.8, in one place. The version-by-version list is in [CHANGELOG.md](https://github.com/ankhcore/AnkhCore/blob/main/CHANGELOG.md). This is a Beta: items marked as not yet seen live are tested by code and builds only. Please report what does not work.
-
-**Once after updating:** restart Windows, then open your browser's extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`) and press **Reload** on AnkhCore Thoth.
-
-### Fixed in this version
-- The taskbar Dock no longer stops after a click (it moved once and then stayed still until the mod was reloaded). Dock 2.0.5.
-- After an in-app update, Anubis no longer reports mods as missing when they are installed under their new names, and a full uninstall removes them too.
-
-### Ptah, the mod engine
-- AnkhCore now has its own mod engine, **AnkhCore Ptah** (built on the Windhawk engine, GPL-3.0). Setup removes an installed Windhawk after asking, and keeps your mod settings.
-- **Magic Mods is now Ptah Mods**, with a new icon for every mod, search, a "running only" filter, a preview of what a mod does, and an active count that stops the engine.
-- Each Explorer mod shows whether it is really loaded, and known conflicts are pointed out.
-- A mod that keeps crashing Explorer or the window manager is switched off by itself, with the reason and the way back. The last working set is saved before every change and can be restored, also from `AnkhCore.exe --recovery`.
-- After a new Windows build, mods pause until you turn them back on. *(The guard has not yet been exercised by a real mod crash or a real Windows feature update.)*
-- Safe mod packs (Calm, Egyptian, Performance), mod descriptions in Arabic, and "stop all".
-- Restarting Ptah waits for every mod host to close first, which fixes "Running the wintips-osd mod failed" and Ptah staying stopped.
-- Duplicate mods are removed and your settings move to the new copy.
-
-### Mods
-- **New:** Readable Excel and Office, glass for Settings, Microsoft Store and Task Manager, updated Translucent Windows, a glass terminal switch for CMD and PowerShell.
-- **Taskbar Dock 2.0.5:** icons no longer shift or hide while dragging.
-- **Anubis Windows Animations 6.0.3:** Egyptian emblems, an Egyptian Matrix effect and hieroglyph rain.
-- **Explorer light 1.0.2 and later:** the light stays on the items under the mouse, no dark squares around menus, no click effect on the Desktop.
-- **Dynamic Island:** AnkhCore's live numbers, a moving ring of colours that also shows charging and low battery, and it takes the top back from the taskbar.
-- Lit edges on notifications, quick settings, the calendar and the Start right-click menu.
-- Explorer opens with its animation from a desktop double-click, and full-screen detection no longer treats the plain desktop as a game.
-
-### Anubis
-- Far better understanding of Arabic and Egyptian, including typing mistakes; he asks when two things could be meant instead of guessing, follows up ("close it"), and keeps your latest message in long talks.
-- Answers at once from your PC: processor, graphics, memory, free space, uptime, sums and percentages, and "what can you do?".
-- Says what an action will change before doing it, then offers to undo it.
-- Step-by-step help for sound, network, slowness, heat and disk space, "why was the PC slow?", and a local weekly health summary.
-- In the chat: stop, say again, copy, shorter, translate, Retry, edit and resend a message, Up arrow for your last message, Esc to stop, Ctrl+L for a new chat, time under every reply.
-- A redesigned floating window with a reply panel and a writing box, Listen and Copy under every reply, a profile card, and a bar that shows when he listens, thinks or speaks.
-- **A new notification bar:** three transparency levels, three sizes, drag and pin, grouping, history, "stop reminding me" and meeting mode.
-- **Voice:** with a browser running AnkhCore Thoth he speaks without a key (English); an Arabic voice needs your own key (Gemini for Egyptian, Groq for Saudi). Several keys can be added and he moves to the next when one fails.
-- Three ways to connect: your API key, the AI built into Chrome or Edge, or **Bastet**, who keeps Chrome ready in the background.
-- While a key or the browser link is missing, his button shows the steps and the buttons for them.
-- Insults: the first one stops the Sidebar and the effects, the second stops AnkhCore until you apologise.
-
-### Dashboard and app
-- A new dashboard with a large Scan circle, topic circles around it, live readings while scanning, and a Simple or Full choice.
-- A compact Anubis chat header, the **Eye of Horus** watch card, shortcuts from CPU and memory readings to the Process Manager, and from "slow PC" findings to the page that fixes them.
-- Change timeline with result and Undo, saved snapshots and before/after comparison.
-- Component health, file check, repair preview, targeted reset, per-component usage, a privacy page and a sanitized support report.
-- Setting search with synonyms, favorites, shortcuts, "What is running", effect preview, section restore and a restart indicator.
-- Start by goal, a welcome guide, a release tour and a "What's new" card. **Home, Back and Forward** under the menu.
-- Trying a layout for 30 seconds, then keeping it or going back. Cancel for cleanup tasks.
-- More of the app in Arabic with mirrored layout (not complete yet), keyboard and screen reader support, no clipped buttons from 100% to 200% scaling.
-- Fan Control shows target, applied and measured speed separately. The CPU heat guard is on by default at 85°C.
-- A damaged settings file is recovered instead of resetting everything; a crash leaves a local note that is mentioned once. Nothing is sent.
-
-### Looks and performance
-- Eight looks (Ankh Original, Pharaoh Gold, Nile Glass, Obsidian, Horus, Cyber Egypt, Pure Windows, Performance), saved to a file, imported, and compared in history.
-- **Lamp button:** off, on, or on with click effects; strength, style, and it drives the Explorer light too. A **Refresh** button refreshes Windows and restarts Explorer.
-- **Winter frost and snow** (December to February, on by default): ice grows from card edges and snow settles on the buttons.
-- Smoother animation, cheaper drawing, sharper text on high-DPI screens, lower background use, a "Light" effects option for slower PCs.
-- A theme gallery with search, icon packs with real samples before applying, and an icon theme that leaves Explorer unstable is rolled back.
-
-### Game Mode and profiles
-- One button: closes the Sidebar and heavy background programs, pauses background services and effects, uses High performance, silences pop-ups, and restores everything exactly afterwards.
-- Profiles for gaming, creation, streaming, cinema, battery, silence and your own, with a daily schedule and a before/after comparison.
-
-### Thoth (تحوت), the browser extension
-- WhatsApp and Facebook themes, glass menus and edge light (with distance, strength, thickness and preview), dark mode with exceptions and a schedule.
-- Screen privacy mode, quick replies, scheduled messages, export and statistics for WhatsApp; dark glass menus in Gmail.
-- Page reader with Arabic support, saved snippets and excerpts, explain or proofread a selection, translate or summarise with the browser's own model.
-- Tabs: search, sleep, find duplicates, save sessions.
-- The edge light now draws around Facebook cards even without a background picture. *(Not yet seen live on Facebook in this build.)*
-
-### Setup and updates
-- Setup is one file that downloads what it needs and checks it against a signed list; icon themes, PowerToys and After Dark download only when needed.
-- One press installs the recommended settings, the plan is said in plain steps, a check list shows progress, and leftovers of older versions are cleared while your files stay.
-- Effects, icons and agreement pages: switch off any mod or animation, look inside icon packs, read the full terms.
-- The update is shown before it downloads, low space and locked files are found first, an interrupted update resumes, and a failed one rolls back.
-- AnkhCore checks for updates by itself and updates from inside the app, without the wizard.
-- PowerToys 0.102.3290.
+See [GitHub Releases](https://github.com/ankhcore/AnkhCore/releases) for individual builds and earlier versions. Screenshots illustrate the tools and may show earlier layouts.
 
 ## About this repository
 
-This repository contains the **application source** only. **Anubis** (his character, his commands and everything that makes him who he is), the **mods** and the server side are deliberately **not** here: the base and the idea are, but part of it is missing on purpose.
-
-- `src/` - application and installer source (UI and engines)
-- `tests/` - unit tests and benchmarks
-- `tools/` - build and test scripts (MSVC)
-- `docs/` - feature reference, requirements, decisions, screenshots
-- `installer/` - third-party notices
-
-Visual effects, Windhawk mods, cursor sets, themes, icon packs, brand artwork and bundled third-party
-tools are **not** included, so a full installer cannot be built from this repository alone.
+The public repository contains selected Windows sources, tests and documentation. Some Anubis components, server code, mods, artwork and third-party packages are distributed separately. Building the full installer requires additional assets.
 
 ## Support the project
 
@@ -775,6 +545,8 @@ AnkhCore is built on top of the work of these projects and their authors. Thank 
 - **The NoteBook FanControl (NBFC) authors and contributors** - for the notebook fan configurations.
 - **The community theme, cursor and icon-pack creators** - niivu, Mr GRiM, Moonnique, Dark Knight, Mr Blade,
   Razorsedge and everyone behind BIB, HUD Evolution, Tech Icons, Magnum Dark, Sweet Paranoia and Big Sur 2.
+
+- **ZXing-C++ and ZXing contributors** for barcode decoding and QR support.
 
 Every component stays under its own licence; see
 [installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt).

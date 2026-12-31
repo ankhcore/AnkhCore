@@ -2,6 +2,72 @@
 
 All notable changes to AnkhCore Control Center.
 
+## AnkhCore 5.0.9.0 Beta
+
+**بالعربي باختصار:** أكبر تحديث لعنخ كور لحد دلوقتي. مدير مهام خاص (عنخ تاسك)، واستوديو بتاح لشكل ويندوز كله، وتطبيق للموبايل، وشريط جانبي جديد ببرنامج لوحده، وصياد بيقرا رسايل الأخطاء والأكواد، وأدوات موبايل أكتر، ونور وطقس متحركين، وتحديث آمن بيرجّع القديم لو الجديد ماشتغلش، وداشبورد أسرع وأهدى.
+
+### New: the desktop
+- AnkhTask (Ctrl+Alt+S): a task manager of its own. Programs and their child processes, performance, network and ports, which program is holding a file, and Flight Recorder, which shows what the PC was doing before you looked.
+- Ptah Studio: taskbar, Start, File Explorer, glass and motion in one place, with mood packs and looks you can save. Nothing changes until you press Apply, and there is an Undo.
+- One screen for every mod, with plain names, simple and advanced settings, and a program can be left out of Ptah's effects.
+- Sidebar 2.1: a program of its own beside your windows. Six cards with 25 styles, shapes, colours, two-in-one cards, a right-click menu, fans by name with moving blades, and it stays live after AnkhCore's window is closed.
+- Light & Motion: one pulse of light through the background with twelve looks and Random, speed and strength, and weather over it: snow in two styles, sand (Khamsin), rain and summer. The weather can follow your city.
+- Liquid Glass: one glass in every AnkhCore window, theme packs, mixes of up to three, your own colour and flowing RGB.
+- The living circle: the PC's health from its own readings, with Anubis inside it while he works.
+- Personalization gathers everything about the look in one page. The main window has seven sections with fewer nested tabs.
+- Game, Work, Quiet and Balanced profiles, calmer effects while gaming, and settings for several screens.
+- Command Center (Ctrl+Alt+Z), and one place for all the shortcuts around Ctrl+Alt.
+
+### New: Hunter and Anubis
+- Hunter (Ctrl+Alt+X) is in the middle of Quick Orbit. Point at a window and pass the same program to AnkhTask or Anubis.
+- Hunter reads the error a window shows and gathers it in one card. Searching GitHub or the web happens only when you press.
+- Ankh Lens: read a QR code or barcode from the screen and send the result to your phone, or from the phone to the PC.
+- "What is this?" (Ctrl+Alt+G) explains the thing under the mouse.
+- Anubis looks at evidence before he answers, remembers the last subject and target, keeps his chat after closing, and understands more Egyptian Arabic. Optional live Google search shows its sources.
+- Mission Mode: longer jobs in steps you approve, with checkpoints.
+- Anubis's notice is real glass that you can drag and resize, and "be quiet" stops only the voice.
+- A morning brief and the last hour of the PC.
+
+### New: the phone
+- AnkhCore Remote for Android (0.5.5, trial): the PC's readings on the phone, questions to Anubis, a quick scan and locking the PC. Pairing is by a QR code on your own network. Sensitive commands need a PIN or an approval at the PC.
+- See the PC's screen on the paired phone, to look only, with a strip on the PC that stops it at one press. Viewing by PIN is off until you allow it.
+- Mobile Tools rearranged: one phone bar, clear sections, and a transfer in three steps.
+- Phone drivers: find, back up, clean and restore them. Nothing is ticked until you tick it.
+- WhatsApp and WhatsApp Business folders, media, apps, contacts and messages between phones, depending on what the phone allows.
+- Wireless debugging, and the phone's screen on the PC through scrcpy.
+
+### New: safety and updates
+- Safe update: a full copy is kept before every update. If the new version does not start, the old one comes back, and you can go back yourself.
+- Safe Mode after repeated crashes, a check at start, and Repair Installation.
+- Setup brings the mods up to date on a PC that already has them.
+
+### Improved
+- The Dashboard with snow is drawn in about 7-10 ms instead of 26-29 ms, measured on the developer's PC.
+- A calmer look: one card leads, the others keep a quiet edge, and the background drawing dims behind text.
+- Dialogs open from the place you clicked. Circles and the Sidebar no longer over-bounce.
+- Less memory held while minimised, and the Sidebar gives its memory back.
+- Fan page in Arabic, a warning when a fan has stopped, and a 40% minimum.
+- The Mini Monitor has a right-click menu.
+- Thoth: the WhatsApp dark theme and the Facebook text follow your theme.
+- PowerToys 0.103 as the optional component.
+
+### Fixed
+- Anubis's first spoken sentence could be skipped when Windows was slow to start the sound.
+- The light on the cards got stuck or flickered after the mouse left, and the snow disappeared while buttons moved under the mouse.
+- The program redrew itself when nothing had changed.
+- A lost mouse release held the next slider.
+- "Freed memory" now says memory in use before and after.
+- The Sidebar slides in the same time when the PC is busy, and moves with the hand from any card.
+- The Windows permission settings button opens again.
+- The Health Center no longer holds the window while it reads.
+
+### Known limits
+- This is a Beta. AnkhCore Remote is a trial app, and the phone tools depend on the phone, its Android version and its maker.
+- The full-device Arabization pack is not included in this version.
+- Fan control and some sensors depend on the PC.
+
+*Built and tested on an isolated test build and a test installer before release.*
+
 ## AnkhCore 4.8.0.0 Beta
 
 ### New
